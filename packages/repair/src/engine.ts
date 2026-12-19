@@ -986,7 +986,7 @@ async function checkBaseline(
 ): Promise<DurableStepResult<ReturnType<typeof baselineSchema.parse>>> {
   const stepKey = 'candidate.good.baseline_regression';
   const execute = async () => {
-    prepareCandidateWorkspaceDependencies(candidate.workspacePath);
+    prepareCandidateWorkspaceDependencies(candidate.workspacePath, input.repoRoot);
     const result = await buildCandidateAndRunBaselineRegression({
       candidateRoot: candidate.workspacePath,
       repoRoot: input.repoRoot,
@@ -1199,8 +1199,16 @@ async function runGoodCandidateVerification(
     input,
     existingStepKey,
     objectSchema((value) => asRecord(value) as unknown as ExistingTestEvidence).parse,
-    async () => await runExistingCandidateTests({ candidateRoot: candidate.workspacePath }),
-    async () => await runExistingCandidateTests({ candidateRoot: candidate.workspacePath })
+    async () =>
+      await runExistingCandidateTests({
+        candidateRoot: candidate.workspacePath,
+        repoRoot: input.repoRoot,
+      }),
+    async () =>
+      await runExistingCandidateTests({
+        candidateRoot: candidate.workspacePath,
+        repoRoot: input.repoRoot,
+      })
   );
   const finalScopeStepKey = 'candidate.good.final_scope_audit';
   const finalScopeStep = await storedCandidateStep(

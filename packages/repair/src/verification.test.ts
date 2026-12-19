@@ -1,5 +1,55 @@
-import { describe, expect, it } from 'vitest';
-import { isSeededFixtureRepairExpectation } from './verification.js';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  isSeededFixtureRepairExpectation,
+  prepareCandidateWorkspaceDependencies,
+} from './verification.js';
+
+const temporaryDirectories: string[] = [];
+
+function makeTemporaryDirectory(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'afterlife-candidate-dependencies-'));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
+function createPackage(packageRoot: string): void {
+  mkdirSync(packageRoot, { recursive: true });
+  writeFileSync(join(packageRoot, 'package.json'), '{}\n');
+}
+
+function createCandidateWorkspaces(root: string): void {
+  for (const path of [
+    'packages/domain',
+    'packages/storage',
+    'fixtures/checkout',
+    'packages/experiments',
+    'packages/integrations',
+    'packages/agents',
+    'packages/orchestration',
+    'apps/worker',
+    'apps/cli',
+  ]) {
+    mkdirSync(join(root, path), { recursive: true });
+  }
+}
+
+afterEach(() => {
+  for (const directory of temporaryDirectories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 describe('seeded fixture repair test expectation', () => {
   it('recognizes the unchanged integration assertion in colored Vitest output', () => {
@@ -22,5 +72,68 @@ describe('seeded fixture repair test expectation', () => {
     ].join('\n');
 
     expect(isSeededFixtureRepairExpectation(output)).toBe(false);
+  });
+});
+
+describe('candidate workspace dependencies', () => {
+  it('links installed packages and keeps @afterlife workspaces local', () => {
+    const root = makeTemporaryDirectory();
+    const dependencyRoot = join(root, 'dependency-root');
+    const dependencyModules = join(root, 'real-node-modules');
+    const candidateRoot = join(root, 'candidate');
+    mkdirSync(dependencyRoot, { recursive: true });
+    mkdirSync(dependencyModules, { recursive: true });
+    symlinkSync(dependencyModules, join(dependencyRoot, 'node_modules'), 'dir');
+    createPackage(join(dependencyModules, 'zod'));
+    mkdirSync(join(dependencyModules, '.bin'), { recursive: true });
+    writeFileSync(join(dependencyModules, '.bin', 'vitest'), '#!/usr/bin/env node\n');
+    createPackage(join(dependencyModules, '@scope', 'x'));
+    createPackage(join(dependencyModules, '@afterlife', 'domain'));
+    mkdirSync(candidateRoot, { recursive: true });
+    createCandidateWorkspaces(candidateRoot);
+
+    prepareCandidateWorkspaceDependencies(candidateRoot, dependencyRoot);
+
+    const candidateModules = join(candidateRoot, 'node_modules');
+    const zodLink = join(candidateModules, 'zod');
+    const binLink = join(candidateModules, '.bin');
+    const scopedNamespace = join(candidateModules, '@scope');
+    const scopedPackageLink = join(scopedNamespace, 'x');
+    const afterlifeDomainLink = join(candidateModules, '@afterlife', 'domain');
+    expect(lstatSync(candidateModules).isDirectory()).toBe(true);
+    expect(lstatSync(candidateModules).isSymbolicLink()).toBe(false);
+    expect(lstatSync(zodLink).isSymbolicLink()).toBe(true);
+    expect(resolve(dirname(zodLink), readlinkSync(zodLink))).toBe(join(dependencyModules, 'zod'));
+    expect(lstatSync(binLink).isSymbolicLink()).toBe(true);
+    expect(resolve(dirname(binLink), readlinkSync(binLink))).toBe(join(dependencyModules, '.bin'));
+    expect(lstatSync(scopedNamespace).isDirectory()).toBe(true);
+    expect(lstatSync(scopedNamespace).isSymbolicLink()).toBe(false);
+    expect(lstatSync(scopedPackageLink).isSymbolicLink()).toBe(true);
+    expect(realpathSync(scopedPackageLink)).toBe(
+      realpathSync(join(dependencyModules, '@scope', 'x'))
+    );
+    expect(lstatSync(afterlifeDomainLink).isSymbolicLink()).toBe(true);
+    expect(realpathSync(afterlifeDomainLink)).toBe(
+      realpathSync(join(candidateRoot, 'packages/domain'))
+    );
+    expect(realpathSync(afterlifeDomainLink)).not.toBe(
+      realpathSync(join(dependencyModules, '@afterlife', 'domain'))
+    );
+  });
+
+  it('rejects conflicting pre-existing dependency entries', () => {
+    const root = makeTemporaryDirectory();
+    const dependencyRoot = join(root, 'dependency-root');
+    const dependencyModules = join(dependencyRoot, 'node_modules');
+    const candidateRoot = join(root, 'candidate');
+    createPackage(join(dependencyModules, 'zod'));
+    mkdirSync(join(dependencyModules, '.bin'), { recursive: true });
+    mkdirSync(candidateRoot, { recursive: true });
+    createCandidateWorkspaces(candidateRoot);
+    createPackage(join(candidateRoot, 'node_modules', 'zod'));
+
+    expect(() => prepareCandidateWorkspaceDependencies(candidateRoot, dependencyRoot)).toThrow(
+      'Candidate dependency conflicts with zod.'
+    );
   });
 });

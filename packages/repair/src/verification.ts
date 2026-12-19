@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, realpathSync, symlinkSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+} from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { resolveExecutable } from '@afterlife/integrations';
 import { runCandidateCommand, type CandidateCommandResult } from './workspace.js';
@@ -52,6 +59,48 @@ function assertWithin(parent: string, child: string): void {
   }
 }
 
+function pathStat(path: string) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function ensureDirectory(path: string, conflict: string): void {
+  const existing = pathStat(path);
+  if (existing === undefined) {
+    mkdirSync(path, { mode: 0o700 });
+    return;
+  }
+  if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error(conflict);
+}
+
+function ensureDependencyLink(link: string, target: string, name: string): void {
+  const existing = pathStat(link);
+  if (existing !== undefined) {
+    if (!existing.isSymbolicLink()) {
+      throw new Error(`Candidate dependency conflicts with ${name}.`);
+    }
+    let existingTarget: string;
+    try {
+      existingTarget = realpathSync(link);
+    } catch {
+      throw new Error(`Candidate dependency conflicts with ${name}.`);
+    }
+    if (existingTarget !== realpathSync(target)) {
+      throw new Error(`Candidate dependency conflicts with ${name}.`);
+    }
+    return;
+  }
+  symlinkSync(
+    relative(dirname(link), target),
+    link,
+    statSync(target).isDirectory() ? 'dir' : 'file'
+  );
+}
+
 function commandEvidence(
   result: CandidateCommandResult,
   output: string,
@@ -76,16 +125,37 @@ function commandEvidence(
   };
 }
 
-export function prepareCandidateWorkspaceDependencies(candidateRoot: string): void {
+export function prepareCandidateWorkspaceDependencies(
+  candidateRoot: string,
+  dependencyRoot: string
+): void {
   const root = realpathSync(candidateRoot);
-  const namespace = resolve(root, 'node_modules', '@afterlife');
-  mkdirSync(namespace, { recursive: true, mode: 0o700 });
+  const dependencyModulesRoot = realpathSync(resolve(realpathSync(dependencyRoot), 'node_modules'));
+  const candidateModulesRoot = resolve(root, 'node_modules');
+  ensureDirectory(candidateModulesRoot, 'Candidate node_modules conflicts with an existing path.');
+  for (const entry of readdirSync(dependencyModulesRoot)) {
+    if (entry === '@afterlife') continue;
+    const source = resolve(dependencyModulesRoot, entry);
+    if (entry.startsWith('@')) {
+      const namespace = resolve(candidateModulesRoot, entry);
+      ensureDirectory(namespace, `Candidate dependency namespace conflicts with ${entry}.`);
+      for (const child of readdirSync(source)) {
+        const target = resolve(source, child);
+        ensureDependencyLink(resolve(namespace, child), target, `${entry}/${child}`);
+      }
+    } else {
+      ensureDependencyLink(resolve(candidateModulesRoot, entry), source, entry);
+    }
+  }
+  const namespace = resolve(candidateModulesRoot, '@afterlife');
+  ensureDirectory(namespace, 'Candidate @afterlife namespace conflicts with an existing path.');
   for (const [name, relativeTarget] of CANDIDATE_WORKSPACES) {
     const target = resolve(root, relativeTarget);
     assertWithin(root, target);
     const link = resolve(namespace, name);
-    if (existsSync(link)) {
-      if (!lstatSync(link).isSymbolicLink() || realpathSync(link) !== realpathSync(target)) {
+    const existing = pathStat(link);
+    if (existing !== undefined) {
+      if (!existing.isSymbolicLink() || realpathSync(link) !== realpathSync(target)) {
         throw new Error(`Candidate workspace dependency conflicts with ${name}.`);
       }
       continue;
@@ -208,6 +278,7 @@ export function isSeededFixtureRepairExpectation(input: string): boolean {
 
 export async function runExistingCandidateTests(input: {
   readonly candidateRoot: string;
+  readonly repoRoot: string;
 }): Promise<ExistingTestEvidence> {
   const npmExecutable = resolveExecutable('npm');
   if (npmExecutable === undefined) {
@@ -230,6 +301,7 @@ export async function runExistingCandidateTests(input: {
       timeoutMs: 180_000,
       maxOutputBytes: 2_000_000,
       candidateVerification: true,
+      candidateDependencyRoot: input.repoRoot,
     });
     const output = `${result.stdout}\n${result.stderr}`;
     suiteResults.push({ name, command: commandEvidence(result, output), output });

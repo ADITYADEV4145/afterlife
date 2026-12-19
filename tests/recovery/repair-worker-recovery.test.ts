@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -56,7 +57,12 @@ function revisionAtRoot(): string {
 function prepareSourceFixture(sourceRoot: string, sourceRevision: string): string {
   const fixtureRoot = join(sourceRoot, 'fixtures', 'checkout');
   mkdirSync(dirname(fixtureRoot), { recursive: true });
-  symlinkSync(resolve(root, 'node_modules'), join(sourceRoot, 'node_modules'), 'dir');
+  const dependencyRoot = process.env.AFTERLIFE_REPAIR_DEPENDENCY_ROOT ?? root;
+  symlinkSync(
+    realpathSync(resolve(dependencyRoot, 'node_modules')),
+    join(sourceRoot, 'node_modules'),
+    'dir'
+  );
   cpSync(resolve(root, 'fixtures/checkout'), fixtureRoot, { recursive: true });
   rmSync(join(fixtureRoot, 'src/repair-idempotency.regression.test.ts'), { force: true });
 
