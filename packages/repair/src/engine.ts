@@ -1195,20 +1195,22 @@ async function runGoodCandidateVerification(
   const build = regressionStep.result.build;
   const regression = regressionStep.result.regression;
   const existingStepKey = 'candidate.good.existing_tests';
+  const runExistingTests = () =>
+    runExistingCandidateTests({
+      candidateRoot: candidate.workspacePath,
+      repoRoot: input.repoRoot,
+      persistSuiteOutputArtifact: (suites) =>
+        writeJsonArtifact(input, `repair-candidate-suite-output-${candidate.candidateId}`, {
+          schemaVersion: 1,
+          suites,
+        }),
+    });
   const existingStep = await storedCandidateStep(
     input,
     existingStepKey,
     objectSchema((value) => asRecord(value) as unknown as ExistingTestEvidence).parse,
-    async () =>
-      await runExistingCandidateTests({
-        candidateRoot: candidate.workspacePath,
-        repoRoot: input.repoRoot,
-      }),
-    async () =>
-      await runExistingCandidateTests({
-        candidateRoot: candidate.workspacePath,
-        repoRoot: input.repoRoot,
-      })
+    runExistingTests,
+    runExistingTests
   );
   const finalScopeStepKey = 'candidate.good.final_scope_audit';
   const finalScopeStep = await storedCandidateStep(

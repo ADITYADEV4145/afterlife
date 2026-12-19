@@ -6,6 +6,22 @@ import { runCandidateCommand, type CandidateCommandResult } from './workspace.js
 
 const REGRESSION_TEST_PATH = 'fixtures/checkout/src/repair-idempotency.regression.test.ts';
 const EXPECTED_BASELINE_FAILURE = 'invariant I1: one successful payment per logical intent';
+const MAX_SUITE_OUTPUT_TAIL_BYTES = 16 * 1024;
+const SECRET_ENV_NAME = /_(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
+
+export interface ExistingTestSuiteOutput {
+  readonly name: 'unit' | 'integration' | 'recovery';
+  readonly stdoutTail: string;
+  readonly stderrTail: string;
+}
+
+export interface ExistingTestOutputArtifactReference {
+  readonly artifactId: string;
+  readonly logicalReference: string;
+  readonly name: string;
+  readonly digestSha256: string;
+  readonly sizeBytes: number;
+}
 
 const CANDIDATE_WORKSPACES = [
   ['domain', 'packages/domain'],
@@ -37,6 +53,7 @@ export interface RegressionEvidence {
 export interface ExistingTestEvidence {
   readonly status: 'passed' | 'failed';
   readonly expectedBehaviorChange: 'seeded_fixture_repaired' | null;
+  readonly outputArtifact: ExistingTestOutputArtifactReference;
   readonly suites: readonly {
     readonly name: 'unit' | 'integration' | 'recovery';
     readonly command: CandidateCommandEvidence;
@@ -262,6 +279,33 @@ export function stripSgrColors(input: string): string {
   return output;
 }
 
+export function sanitizeSuiteOutputTail(
+  input: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  let output = stripSgrColors(input);
+  const secretValues = [
+    ...new Set(
+      Object.entries(env)
+        .filter(
+          ([name, value]) => SECRET_ENV_NAME.test(name) && value !== undefined && value.length > 0
+        )
+        .map(([, value]) => value!)
+    ),
+  ].sort((left, right) => right.length - left.length);
+  for (const secretValue of secretValues) {
+    output = output.split(secretValue).join('[REDACTED_SECRET]');
+  }
+
+  const bytes = Buffer.from(output, 'utf8');
+  if (bytes.byteLength <= MAX_SUITE_OUTPUT_TAIL_BYTES) return output;
+  let start = bytes.byteLength - MAX_SUITE_OUTPUT_TAIL_BYTES;
+  while (start < bytes.byteLength && ((bytes[start] ?? 0) & 0b11000000) === 0b10000000) {
+    start += 1;
+  }
+  return bytes.subarray(start).toString('utf8');
+}
+
 export function isSeededFixtureRepairExpectation(input: string): boolean {
   const output = stripSgrColors(input);
   return (
@@ -275,6 +319,9 @@ export function isSeededFixtureRepairExpectation(input: string): boolean {
 export async function runExistingCandidateTests(input: {
   readonly candidateRoot: string;
   readonly repoRoot: string;
+  readonly persistSuiteOutputArtifact: (
+    suites: readonly ExistingTestSuiteOutput[]
+  ) => ExistingTestOutputArtifactReference;
 }): Promise<ExistingTestEvidence> {
   const npmExecutable = resolveExecutable('npm');
   if (npmExecutable === undefined) {
@@ -284,6 +331,8 @@ export async function runExistingCandidateTests(input: {
     readonly name: ExistingTestEvidence['suites'][number]['name'];
     readonly command: CandidateCommandEvidence;
     readonly output: string;
+    readonly stdout: string;
+    readonly stderr: string;
   }[] = [];
   for (const [name, args] of [
     ['unit', ['test']],
@@ -300,9 +349,22 @@ export async function runExistingCandidateTests(input: {
       candidateDependencyRoot: input.repoRoot,
     });
     const output = `${result.stdout}\n${result.stderr}`;
-    suiteResults.push({ name, command: commandEvidence(result, output), output });
+    suiteResults.push({
+      name,
+      command: commandEvidence(result, output),
+      output,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    });
   }
   const suites = suiteResults.map(({ name, command }) => ({ name, command }));
+  const outputArtifact = input.persistSuiteOutputArtifact(
+    suiteResults.map(({ name, stdout, stderr }) => ({
+      name,
+      stdoutTail: sanitizeSuiteOutputTail(stdout),
+      stderrTail: sanitizeSuiteOutputTail(stderr),
+    }))
+  );
   const totalTestCount = suites.reduce((sum, entry) => sum + entry.command.testCount, 0);
   const allPassed = suites.every((entry) => entry.command.status === 'passed');
   const unit = suiteResults.find((entry) => entry.name === 'unit');
@@ -319,6 +381,7 @@ export async function runExistingCandidateTests(input: {
   return {
     status: allPassed ? 'passed' : 'failed',
     expectedBehaviorChange,
+    outputArtifact,
     suites,
     passedTestCount: allPassed
       ? totalTestCount

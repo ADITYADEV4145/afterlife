@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compareCodeUnits, trustedChildPath } from '@afterlife/domain';
 import { resolveExecutable } from '@afterlife/integrations';
@@ -98,13 +99,8 @@ function assertInside(parent: string, child: string): void {
   }
 }
 
-function createCommandTempDirectory(cwd: string): string {
-  const canonicalCwd = realpathSync(cwd);
-  const tempRoot = resolve(canonicalCwd, '.afterlife', 'tmp');
-  mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
-  const canonicalTempRoot = realpathSync(tempRoot);
-  assertInside(canonicalCwd, canonicalTempRoot);
-  return mkdtempSync(join(canonicalTempRoot, 'afterlife-command-'));
+function createCommandTempDirectory(): string {
+  return mkdtempSync(join(tmpdir(), 'afterlife-cmd-'));
 }
 
 function boundedCommand(input: {
@@ -118,7 +114,7 @@ function boundedCommand(input: {
   readonly candidateDependencyRoot?: string;
 }): Promise<CandidateCommandResult> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const temporaryDirectory = createCommandTempDirectory(input.cwd);
+    const temporaryDirectory = createCommandTempDirectory();
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     const maxOutputBytes = input.maxOutputBytes ?? MAX_COMMAND_OUTPUT_BYTES;

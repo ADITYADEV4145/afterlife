@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   isSeededFixtureRepairExpectation,
   prepareCandidateWorkspaceDependencies,
+  sanitizeSuiteOutputTail,
   stripSgrColors,
 } from './verification.js';
 
@@ -80,6 +81,32 @@ describe('seeded fixture repair test expectation', () => {
     ].join('\n');
 
     expect(isSeededFixtureRepairExpectation(output)).toBe(false);
+  });
+});
+
+describe('candidate suite output diagnostics', () => {
+  it('bounds output to 16 KiB, strips SGR, and redacts secret environment values', () => {
+    const escape = '\u001b';
+    const env = {
+      SERVICE_TOKEN: 'token-value',
+      SIGNING_KEY: 'key-value',
+      API_SECRET: 'secret-value',
+      DB_PASSWORD: 'password-value',
+      EMPTY_TOKEN: '',
+      PUBLIC_SETTING: 'public-value',
+    };
+    const output = sanitizeSuiteOutputTail(
+      `${'x'.repeat(17 * 1024)}${escape}[31m${env.SERVICE_TOKEN} ${env.SIGNING_KEY} ${env.API_SECRET} ${env.DB_PASSWORD} ${env.PUBLIC_SETTING}${escape}[0m`,
+      env
+    );
+
+    expect(Buffer.byteLength(output, 'utf8')).toBeLessThanOrEqual(16 * 1024);
+    expect(output).not.toContain(escape);
+    expect(output).toContain('[REDACTED_SECRET]');
+    for (const secret of [env.SERVICE_TOKEN, env.SIGNING_KEY, env.API_SECRET, env.DB_PASSWORD]) {
+      expect(output).not.toContain(secret);
+    }
+    expect(output).toContain(env.PUBLIC_SETTING);
   });
 });
 

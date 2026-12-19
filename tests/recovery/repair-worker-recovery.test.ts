@@ -35,6 +35,44 @@ function capturedOutput(child: ChildProcess): string {
   return workerOutput.get(child)?.join('') ?? '';
 }
 
+function repairWorkflowDiagnostics(
+  store: AfterlifeStore,
+  runId: string,
+  taskId: string,
+  artifactsPath: string
+): string {
+  const artifactStore = new RunArtifactStore(store, artifactsPath);
+  const candidateSuiteOutputs = store
+    .listArtifacts(runId)
+    .filter((artifact) => artifact.name.startsWith('repair-candidate-suite-output-'))
+    .map((artifact) => {
+      let content: unknown;
+      try {
+        content = JSON.parse(artifactStore.read(runId, artifact.id).toString('utf8')) as unknown;
+      } catch {
+        content = { readError: 'candidate_suite_output_artifact_unavailable' };
+      }
+      return {
+        artifactId: artifact.id,
+        logicalReference: artifact.logicalReference,
+        name: artifact.name,
+        content,
+      };
+    });
+  return JSON.stringify(
+    {
+      run: store.getRun(runId),
+      workflow: store.getRepairWorkflow(taskId),
+      steps: store.listRepairWorkflowSteps(taskId),
+      events: store.listRepairWorkflowEvents(taskId),
+      externalOperations: store.listExternalOperations(runId),
+      candidateSuiteOutputs,
+    },
+    null,
+    2
+  );
+}
+
 function makeDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), 'afterlife-repair-recovery-'));
   directories.push(directory);
@@ -399,16 +437,11 @@ describe('repair worker recovery', () => {
       const failedStore = new AfterlifeStore(dbPath);
       let failureDiagnostics: string;
       try {
-        failureDiagnostics = JSON.stringify(
-          {
-            run: failedStore.getRun(repairRunId),
-            workflow: failedStore.getRepairWorkflow(evidence.task.taskId),
-            steps: failedStore.listRepairWorkflowSteps(evidence.task.taskId),
-            events: failedStore.listRepairWorkflowEvents(evidence.task.taskId),
-            externalOperations: failedStore.listExternalOperations(repairRunId),
-          },
-          null,
-          2
+        failureDiagnostics = repairWorkflowDiagnostics(
+          failedStore,
+          repairRunId,
+          evidence.task.taskId,
+          artifactsPath
         );
       } finally {
         failedStore.close();
@@ -418,16 +451,11 @@ describe('repair worker recovery', () => {
 
     const recoveredStore = new AfterlifeStore(dbPath);
     try {
-      const diagnostics = JSON.stringify(
-        {
-          run: recoveredStore.getRun(repairRunId),
-          workflow: recoveredStore.getRepairWorkflow(evidence.task.taskId),
-          steps: recoveredStore.listRepairWorkflowSteps(evidence.task.taskId),
-          events: recoveredStore.listRepairWorkflowEvents(evidence.task.taskId),
-          externalOperations: recoveredStore.listExternalOperations(repairRunId),
-        },
-        null,
-        2
+      const diagnostics = repairWorkflowDiagnostics(
+        recoveredStore,
+        repairRunId,
+        evidence.task.taskId,
+        artifactsPath
       );
       expect(recoveredStore.getRepairWorkflowStep(evidence.task.taskId, blockedStep)).toEqual(
         completedStep
