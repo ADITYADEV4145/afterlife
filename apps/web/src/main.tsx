@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import './black-box.css';
+import { ExecutionLine } from './execution-line';
 import { Empty, Icon, Panel, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
@@ -20,7 +22,9 @@ import { sample } from './sample';
 import { Overview, Experiments, Incidents, Repairs } from './views/operations';
 import { ReplayView } from './views/replay';
 import { Blackout, MorningReport } from './views/handovers';
+import { Dispatch } from './views/dispatch';
 
+const AgentTopology = lazy(() => import('./views/topology'));
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -33,14 +37,16 @@ type Data = {
   report: Report | null;
   issues: string[];
 };
-const nav: { id: IconName; label: string }[] = [
+const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'overview', label: 'Overview' },
+  { id: 'topology', label: 'Agent Topology', icon: 'activity' },
   { id: 'experiments', label: 'Experiments' },
   { id: 'incidents', label: 'Incidents' },
   { id: 'replay', label: 'Replay' },
   { id: 'repairs', label: 'Repairs' },
   { id: 'blackout', label: 'Blackout Mode' },
   { id: 'report', label: 'Morning Report' },
+  { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
   { id: 'settings', label: 'Settings' },
 ];
 const details = (error: unknown) =>
@@ -282,7 +288,7 @@ function App() {
                 className={`nav-item ${view === item.id ? 'active' : ''}`}
                 aria-current={view === item.id ? 'page' : undefined}
               >
-                <Icon name={item.id} />
+                <Icon name={item.icon ?? (item.id as IconName)} />
                 {item.label}
               </a>
             ))}
@@ -315,6 +321,7 @@ function App() {
             </a>
           </header>
           <main id="content" className="content">
+            <ExecutionLine events={data?.events ?? []} />
             {isSample && (
               <div className="notice">
                 <strong>SAMPLE FIXTURE</strong> · Illustrative evidence only. No live execution,
@@ -410,10 +417,18 @@ function App() {
             {view === 'experiments' && (
               <Experiments experiments={data?.experiments ?? []} link={link} />
             )}
-            {view === 'incidents' && <Incidents incidents={data?.incidents ?? []} link={link} />}
+            {view === 'incidents' && (
+              <Incidents
+                incidents={data?.incidents ?? []}
+                link={link}
+                selectedId={incidentId}
+                artifact={artifact}
+              />
+            )}
             {view === 'repairs' && (
               <Repairs
                 candidates={data?.candidates ?? []}
+                selectedId={incidentId}
                 link={link}
                 artifact={artifact}
                 readArtifact={readArtifact}
@@ -447,13 +462,73 @@ function App() {
               />
             )}
             {view === 'report' && (
-              <MorningReport report={data?.report ?? null} artifact={artifact} />
+              <MorningReport report={data?.report ?? null} artifact={artifact} source={mode} />
+            )}
+            {view === 'topology' && (
+              <Suspense fallback={<p role="status">Loading agent topology…</p>}>
+                <AgentTopology run={run ?? null} artifact={artifact} />
+              </Suspense>
+            )}
+            {view === 'dispatch' && (
+              <Dispatch
+                report={data?.report ?? null}
+                isSample={isSample}
+                mode={run?.mode ?? 'live'}
+              />
             )}
             {view === 'settings' && (
               <>
                 <header className="page-head">
                   <h1>Settings</h1>
                 </header>
+                <Panel title="Control plane readiness">
+                  <dl className="readiness-list">
+                    <div>
+                      <dt>API</dt>
+                      <dd>
+                        {isSample
+                          ? 'Not contacted in sample mode'
+                          : index
+                            ? index.health.status
+                            : loadError
+                              ? 'Unavailable'
+                              : 'Connecting'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Local Blackout demo</dt>
+                      <dd>
+                        {!isSample && index?.health.localDemoEnabled
+                          ? 'Enabled by supervisor API'
+                          : 'Not enabled'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Omega worker</dt>
+                      <dd>
+                        {isSample
+                          ? 'Unavailable in sample mode'
+                          : (data?.supervisor?.status ?? 'Unavailable')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Tirion</dt>
+                      <dd>
+                        {isSample
+                          ? 'Unavailable in sample mode'
+                          : (run?.integrations.tirion ?? 'Unavailable')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>SonarQube</dt>
+                      <dd>
+                        {isSample
+                          ? 'Unavailable in sample mode'
+                          : (run?.integrations.sonar ?? 'unknown')}
+                      </dd>
+                    </div>
+                  </dl>
+                </Panel>
                 <Panel title="Project and run">
                   {isSample ? (
                     <p>
@@ -486,7 +561,9 @@ function App() {
                           value={run?.id ?? ''}
                           onChange={(event) =>
                             window.location.assign(
-                              '?view=overview&run=' + encodeURIComponent(event.target.value)
+                              event.target.value
+                                ? '?view=overview&run=' + encodeURIComponent(event.target.value)
+                                : '?view=settings&project=' + encodeURIComponent(project?.id ?? '')
                             )
                           }
                         >

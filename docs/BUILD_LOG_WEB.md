@@ -21,3 +21,10 @@
 | [15](build-log/tirion/web-15-unit-tests.json) | Schema and reducer tests | File written; turn cancelled during quota retry |
 | [16](build-log/tirion/web-16-browser-tests.json) | Browser journeys and screenshot harness | Completed |
 | [17](build-log/tirion/web-17-product-docs.json) | Product and operational documentation | Completed |
+| [18](build-log/tirion/web-18-black-box.json) | Black Box theme and execution line | Cancelled during provider quota retry; no feature changes |
+| [19](build-log/tirion/web-19-dispatch.json) | Morning Report channel previews and redaction | Cancelled during provider quota retry; wrote an incomplete draft |
+| [20](build-log/tirion/web-20-evidence-explorer.json) | Agent topology, incident table, and event stream | Turn completed but did not implement the requested modules |
+| [21](build-log/tirion/web-21-dispatch-redaction.json) | Dispatch export and redaction revision | Partial view written; turn failed on provider daily quota |
+| [22](build-log/tirion/web-22-black-box-finish.json) | Black Box theme revision | Failed on provider daily quota |
+| [23](build-log/tirion/web-23-topology-line.json) | Agent topology and evidence execution line | Failed on provider daily quota |
+| [24](build-log/tirion/web-24-black-box-tokens.json) | Standalone Black Box styling | Provider refused request before tools ran; daily quota exhausted |

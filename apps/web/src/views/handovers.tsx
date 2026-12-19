@@ -253,9 +253,10 @@ export function Blackout({
 export interface MorningReportProps {
   report: Report | null;
   artifact: (id: string) => string | undefined;
+  source: string;
 }
 
-export function MorningReport({ report, artifact }: MorningReportProps) {
+export function MorningReport({ report, artifact, source }: MorningReportProps) {
   if (!report) {
     return (
       <div className="paper p-8 max-w-4xl mx-auto my-6 bg-amber-50/30 border shadow-sm rounded-lg">
@@ -270,7 +271,8 @@ export function MorningReport({ report, artifact }: MorningReportProps) {
 
   const handleExportJson = () => {
     const dataStr =
-      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(report, null, 2));
+      'data:text/json;charset=utf-8,' +
+      encodeURIComponent(JSON.stringify({ ...report, source }, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
     downloadAnchor.setAttribute('download', `morning_report_${report.runId}.json`);
@@ -280,7 +282,30 @@ export function MorningReport({ report, artifact }: MorningReportProps) {
   };
 
   const handleExportMarkdown = () => {
-    const mdContent = `# Morning Report: ${report.headline}\n\n**Run ID:** ${report.runId}\n**Generated At:** ${report.generatedAt}\n\n## Summary\n${report.summary}\n\n## Stats\n- Application Interruptions: ${report.stats.applicationInterruptions}\n- Worker Interruptions: ${report.stats.workerInterruptions}\n- Unique Defects: ${report.stats.uniqueDefects}\n- Repeated Failures: ${report.stats.repeatedFailures}\n- Candidates: ${report.stats.candidates}\n- Accepted For Review: ${report.stats.acceptedForReview}\n`;
+    const list = (items: string[]) =>
+      items.length ? items.map((item) => '- ' + item).join('\n') : 'None recorded.';
+    const { stats } = report;
+    const mdContent =
+      [
+        `# The Morning After: ${report.headline}\n\nSource: ${source}\n\nRun: ${report.runId} · Manifest v${report.version} · UTC: ${report.generatedAt}`,
+        `## Executive summary\n${report.summary}`,
+        `## Overnight statistics\n${list([
+          `Application interruptions: ${stats.applicationInterruptions ?? 'Not measured'}`,
+          `Worker interruptions: ${stats.workerInterruptions ?? 'Not measured'}`,
+          `Unique defects: ${stats.uniqueDefects ?? 'Not measured'}`,
+          `Repeated failures: ${stats.repeatedFailures ?? 'Not measured'}`,
+          `Candidates: ${stats.candidates ?? 'Not measured'}`,
+          `Accepted for review: ${stats.acceptedForReview ?? 'Not measured'}`,
+        ])}`,
+        `## Incident\n${report.incident ? report.incident.title + ' — ' + report.incident.severityReason : 'None recorded.'}`,
+        `## Verified items\n${report.verified.title}\n\n${list(report.verified.evidence)}`,
+        `## Rejected items\n${report.rejected.title}\n\n${list(report.rejected.evidence)}`,
+        `## Recovery receipts\n${list(report.recoveryReceipts.map((receipt) => `${receipt.id}: duration ${receipt.durationMs === null ? 'not measured' : receipt.durationMs + ' ms'}; duplicate completed effects ${receipt.duplicateEffects ?? 'not measured'}`))}`,
+        `## SonarQube\n${report.sonar}`,
+        `## Decisions\n${list(report.decisions)}`,
+        `## Evidence IDs\n${list(report.evidence)}`,
+        `## Limitations\n${list(report.limitations)}`,
+      ].join('\n\n') + '\n';
     const dataStr = 'data:text/markdown;charset=utf-8,' + encodeURIComponent(mdContent);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
@@ -300,6 +325,7 @@ export function MorningReport({ report, artifact }: MorningReportProps) {
       <div className="flex justify-between items-start border-b border-amber-900/20 pb-4">
         <div>
           <div className="eyebrow">THE MORNING AFTER / ENGINEERING HANDOVER</div>
+          <div className="eyebrow report-source">{source}</div>
           <h1 className="text-3xl font-bold tracking-tight mt-1 font-serif">{report.headline}</h1>
           <p className="text-sm text-muted-foreground mt-1 font-sans">{report.summary}</p>
         </div>

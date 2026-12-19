@@ -153,6 +153,12 @@ export const experimentSchema = z.object({
   attempts: z.array(experimentAttemptSchema),
   evaluations: z.array(experimentEvaluationSchema).max(100),
   incidentId: z.string().optional(),
+  agentRunId: z.string().optional(),
+  reproductionFrequency: z
+    .object({ reproduced: count, attempted: count })
+    .refine(({ reproduced, attempted }) => reproduced <= attempted)
+    .optional(),
+  snapshotDifferences: z.array(z.string()).optional(),
 });
 export type Experiment = z.infer<typeof experimentSchema>;
 

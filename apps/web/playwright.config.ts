@@ -8,7 +8,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: 'list',
   use: {
-    baseURL: 'http://127.0.0.1:3000',
+    baseURL: 'http://127.0.0.1:13000',
     trace: 'on-first-retry',
   },
   projects: [
@@ -23,9 +23,15 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://127.0.0.1:3000',
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: [
+    {
+      command: 'node --experimental-strip-types e2e/contract-server.ts',
+      url: 'http://127.0.0.1:18787/ready',
+    },
+    {
+      command: 'npm run dev -- --port 13000 --strictPort',
+      url: 'http://127.0.0.1:13000',
+      env: { VITE_API_URL: 'http://127.0.0.1:18787' },
+    },
+  ],
 });

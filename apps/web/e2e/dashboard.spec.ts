@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 
 test('live API without runs is honest and never starts a run', async ({ page }) => {
   let posts = 0;
@@ -48,7 +49,67 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
   ).toBeVisible();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'JSON Export' }).click();
-  expect((await download).suggestedFilename()).toContain('.json');
+  const manifest = await download;
+  expect(manifest.suggestedFilename()).toContain('.json');
+  expect(JSON.parse(await readFile(await manifest.path(), 'utf8')).source).toBe('SAMPLE FIXTURE');
+  const markdown = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Markdown Export' }).click();
+  expect(await readFile(await (await markdown).path(), 'utf8')).toContain(
+    'Worker interruptions: Not measured'
+  );
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('navigation', { name: 'Mission control' })).toBeHidden();
+  await expect(
+    page.getByRole('heading', { name: 'The payment outlived the checkout' })
+  ).toBeVisible();
+});
+
+test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
+  await page.goto('/?sample=1&view=dispatch');
+  await expect(page.getByRole('heading', { name: 'Public Redacted Digest' })).toBeVisible();
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download SVG Social Card' }).click();
+  const svg = await readFile(await (await pending).path(), 'utf8');
+  expect(svg).toContain('SAMPLE FIXTURE');
+  expect(svg).toContain('Not measured');
+  expect(svg).not.toContain('The payment outlived the checkout');
+  expect(svg).not.toContain('sample-checkout-run');
+  const email = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Generate React-Email Private HTML Email' }).click();
+  const html = await readFile(await (await email).path(), 'utf8');
+  expect(html).toContain('The payment outlived the checkout');
+  expect(html).toContain('SAMPLE FIXTURE');
+});
+
+test('contract server drives fixture mode, recorded replay, and read-only settings', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: /Operations Overview/ })).toBeVisible();
+  await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
+  await expect(page.getByText('Stream connected')).toBeVisible();
+  await page.getByRole('link', { name: 'Agent Topology' }).click();
+  await expect(page.getByRole('heading', { name: 'Persisted agent observations' })).toBeVisible();
+  await page.getByRole('link', { name: 'Experiments' }).click();
+  await page.getByRole('button', { name: /: violated$/ }).click();
+  await expect(page.getByText('Snapshot differences:')).toBeVisible();
+  await page.getByRole('link', { name: 'Open recording' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Payment interrupted after authorization' })
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Incidents', exact: true }).click();
+  const search = page.getByRole('searchbox', { name: 'Find incident' });
+  await search.fill('unmatched record');
+  await expect(page.getByText('No incidents match these filters.')).toBeVisible();
+  await search.clear();
+  await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();
+  await expect(page.getByText('EXECUTION TRACE / RECOVERY OBSERVED')).toBeVisible();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Control plane readiness' })).toBeVisible();
+  await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
 });
 
 for (const [size, width, height] of [
@@ -85,10 +146,31 @@ for (const [size, width, height] of [
       page.getByRole('heading', { name: 'Authorization has no persisted order' })
     ).toBeVisible();
     await screenshot('replay-sample');
-    await page.goto('/?sample=1&view=blackout');
+    await page.getByRole('link', { name: 'Blackout Mode', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Blackout Mode', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'PULL THE PLUG', exact: true })).toBeDisabled();
     await screenshot('blackout-sample');
+    await page.goto('/?sample=1&view=incidents');
+    await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();
+    await screenshot('incidents-sample');
+    await page.goto('/?sample=1&view=report');
+    await expect(
+      page.getByRole('heading', { name: 'The payment outlived the checkout' })
+    ).toBeVisible();
+    await screenshot('morning-report-sample');
+    await page.goto('/?sample=1&view=dispatch');
+    await expect(page.getByRole('heading', { name: 'Public Redacted Digest' })).toBeVisible();
+    await screenshot('dispatch-sample');
+    for (const [view, heading] of [
+      ['topology', 'Agent Topology'],
+      ['experiments', 'Experiments Matrix'],
+      ['repairs', 'Repairs'],
+      ['settings', 'Settings'],
+    ] as const) {
+      await page.goto('/?sample=1&view=' + view);
+      await expect(page.getByRole('heading', { name: new RegExp(heading) }).first()).toBeVisible();
+      await screenshot(view + '-sample');
+    }
     expect(errors).toEqual([]);
   });
 }

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Status, Panel, Empty, Metric } from '../ui';
 import type {
   Project,
@@ -9,6 +10,50 @@ import type {
   Candidate,
   Receipt,
 } from '../api/contract';
+
+function EventList({ events }: { events: RunEvent[] }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const virtual = useVirtualizer({
+    count: events.length,
+    getScrollElement: () => scroll.current,
+    estimateSize: () => 52,
+    overscan: 5,
+    getItemKey: (index) => events[events.length - 1 - index].id,
+  });
+  return (
+    <div
+      className="event-scroll"
+      ref={scroll}
+      role="region"
+      aria-label="Recorded events"
+      tabIndex={0}
+    >
+      <ol style={{ height: virtual.getTotalSize(), position: 'relative' }}>
+        {virtual.getVirtualItems().map(({ index, key, start }) => {
+          const ev = events[events.length - 1 - index];
+          return (
+            <li
+              key={key}
+              data-index={index}
+              aria-posinset={index + 1}
+              aria-setsize={events.length}
+              ref={virtual.measureElement}
+              style={{ position: 'absolute', insetInline: 0, top: start }}
+            >
+              <time dateTime={ev.timestamp}>{new Date(ev.timestamp).toLocaleTimeString()}</time>
+              <div>
+                <strong>
+                  #{ev.sequence} · {ev.title}
+                </strong>
+                {ev.detail && <p>{ev.detail}</p>}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
 export function Overview({
   run,
@@ -278,48 +323,11 @@ export function Overview({
         </Panel>
       </div>
 
-      <Panel title="Recent Events">
+      <Panel title="Recorded Events">
         {events.length === 0 ? (
           <Empty title="No Events" description="Run has produced no events." />
         ) : (
-          <div
-            className="evidence-table"
-            style={{
-              maxHeight: '200px',
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '4px',
-            }}
-          >
-            {events
-              .slice(-15)
-              .reverse()
-              .map((ev) => (
-                <div
-                  key={ev.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '4px 8px',
-                    background: 'rgba(255,255,255,0.01)',
-                    borderRadius: '3px',
-                    fontSize: '0.9em',
-                  }}
-                >
-                  <div>
-                    <span style={{ opacity: 0.6, marginRight: '8px' }}>[{ev.sequence}]</span>
-                    <strong>{ev.title}</strong>
-                    {ev.detail && (
-                      <span style={{ opacity: 0.8, marginLeft: '8px' }}>- {ev.detail}</span>
-                    )}
-                  </div>
-                  <span style={{ opacity: 0.5, fontSize: '0.8em' }}>
-                    {new Date(ev.timestamp).toLocaleTimeString()}
-                  </span>
-                </div>
-              ))}
-          </div>
+          <EventList events={events} />
         )}
       </Panel>
     </div>
@@ -336,19 +344,51 @@ export function Experiments({
   const [filterClass, setFilterClass] = useState<string>('');
   const [filterInvariant, setFilterInvariant] = useState<string>('');
   const [filterOutcome, setFilterOutcome] = useState<string>('');
-  const [selectedCell, setSelectedCell] = useState<Experiment | null>(null);
+  const [boundary, setBoundary] = useState('');
+  const [revision, setRevision] = useState('');
+  const [agentRun, setAgentRun] = useState('');
+  const [frequency, setFrequency] = useState('');
+  const [selection, setSelection] = useState<{ id: string; invariant: string } | null>(null);
 
   const filtered = experiments.filter((ex) => {
     if (filterClass && ex.class !== filterClass) return false;
-    if (filterInvariant && !ex.evaluations.some((ev) => ev.invariant.includes(filterInvariant)))
+    if (boundary && ex.boundary !== boundary) return false;
+    if (revision && ex.revision !== revision) return false;
+    if (agentRun && ex.agentRunId !== agentRun) return false;
+    if (
+      frequency &&
+      `${ex.reproductionFrequency?.reproduced}/${ex.reproductionFrequency?.attempted}` !== frequency
+    )
       return false;
-    if (filterOutcome && !ex.evaluations.some((ev) => ev.outcome === filterOutcome)) return false;
+    if (
+      (filterInvariant || filterOutcome) &&
+      !ex.evaluations.some(
+        (ev) =>
+          (!filterInvariant ||
+            ev.invariant.toLowerCase().includes(filterInvariant.trim().toLowerCase())) &&
+          (!filterOutcome || ev.outcome === filterOutcome)
+      )
+    )
+      return false;
     return true;
   });
+  const invariants = [
+    ...new Set(filtered.flatMap((ex) => ex.evaluations.map((ev) => ev.invariant))),
+  ].sort();
+  const selectedCell = filtered.find((item) => item.id === selection?.id);
+  const selectedEvaluation = selectedCell?.evaluations.find(
+    (item) => item.invariant === selection?.invariant
+  );
 
   return (
     <div className="stack">
-      <h2>Experiments Matrix</h2>
+      <header className="page-head">
+        <div>
+          <div className="eyebrow">Experiment ledger / boundary coverage</div>
+          <h1>Experiments Matrix</h1>
+          <p>Outcomes by boundary and invariant. Missing evaluations are not passes.</p>
+        </div>
+      </header>
       <div
         className="toolbar"
         style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}
@@ -356,6 +396,7 @@ export function Experiments({
         <input
           type="text"
           placeholder="Filter class..."
+          aria-label="Experiment class"
           value={filterClass}
           onChange={(e) => setFilterClass(e.target.value)}
           style={{
@@ -369,6 +410,7 @@ export function Experiments({
         <input
           type="text"
           placeholder="Filter invariant..."
+          aria-label="Invariant"
           value={filterInvariant}
           onChange={(e) => setFilterInvariant(e.target.value)}
           style={{
@@ -382,6 +424,7 @@ export function Experiments({
         <input
           type="text"
           placeholder="Filter outcome..."
+          aria-label="Outcome"
           value={filterOutcome}
           onChange={(e) => setFilterOutcome(e.target.value)}
           style={{
@@ -392,12 +435,50 @@ export function Experiments({
             color: 'inherit',
           }}
         />
+        {(
+          [
+            ['Boundary', boundary, setBoundary, experiments.map((item) => item.boundary)],
+            ['Revision', revision, setRevision, experiments.map((item) => item.revision)],
+            [
+              'Agent run',
+              agentRun,
+              setAgentRun,
+              experiments.flatMap((item) => (item.agentRunId ? [item.agentRunId] : [])),
+            ],
+            [
+              'Reproduction frequency',
+              frequency,
+              setFrequency,
+              experiments.flatMap((item) =>
+                item.reproductionFrequency
+                  ? [
+                      `${item.reproductionFrequency.reproduced}/${item.reproductionFrequency.attempted}`,
+                    ]
+                  : []
+              ),
+            ],
+          ] as const
+        ).map(([label, value, change, options]) => (
+          <label className="filter-field" key={label}>
+            {label}
+            <select value={value} onChange={(event) => change(event.target.value)}>
+              <option value="">All</option>
+              {[...new Set(options)].sort().map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+        ))}
       </div>
 
       {filtered.length === 0 ? (
         <Empty
-          title="No Experiments Found"
-          description="No experiments match the selected filters."
+          title={experiments.length ? 'No Experiments Found' : 'No Experiments Recorded'}
+          description={
+            experiments.length
+              ? 'No experiments match the selected filters.'
+              : 'No experiment coverage has been recorded for this run.'
+          }
         />
       ) : (
         <div className="evidence-table" style={{ overflowX: 'auto' }}>
@@ -409,7 +490,11 @@ export function Experiments({
                 <th style={{ padding: '8px' }}>Boundary</th>
                 <th style={{ padding: '8px' }}>Revision</th>
                 <th style={{ padding: '8px' }}>Seed</th>
-                <th style={{ padding: '8px' }}>Evaluations</th>
+                {invariants.map((invariant) => (
+                  <th scope="col" key={invariant} style={{ padding: '8px' }}>
+                    {invariant}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -428,24 +513,34 @@ export function Experiments({
                   <td style={{ padding: '8px' }}>{ex.boundary}</td>
                   <td style={{ padding: '8px' }}>{ex.revision}</td>
                   <td style={{ padding: '8px' }}>{ex.seed}</td>
-                  <td style={{ padding: '8px' }}>
-                    {ex.evaluations.map((ev, i) => (
-                      <button
-                        key={i}
-                        onClick={() => setSelectedCell(ex)}
-                        style={{
-                          display: 'inline-block',
-                          marginRight: '4px',
-                          padding: '2px 6px',
-                          background: 'rgba(255,255,255,0.05)',
-                          borderRadius: '3px',
-                          fontSize: '0.85em',
-                        }}
-                      >
-                        {ev.invariant}: {ev.outcome}
-                      </button>
-                    ))}
-                  </td>
+                  {invariants.map((invariant) => {
+                    const ev = ex.evaluations.find((item) => item.invariant === invariant);
+                    return (
+                      <td key={invariant} style={{ padding: '8px' }}>
+                        {ev ? (
+                          <button
+                            aria-label={invariant + ': ' + ev.outcome}
+                            aria-pressed={
+                              selection?.id === ex.id && selection.invariant === invariant
+                            }
+                            onClick={() => setSelection({ id: ex.id, invariant })}
+                            style={{
+                              display: 'inline-block',
+                              marginRight: '4px',
+                              padding: '2px 6px',
+                              background: 'rgba(255,255,255,0.05)',
+                              borderRadius: '3px',
+                              fontSize: '0.85em',
+                            }}
+                          >
+                            <Status value={ev.outcome} />
+                          </button>
+                        ) : (
+                          'Not recorded'
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -456,6 +551,21 @@ export function Experiments({
       {selectedCell && (
         <Panel title={`Experiment Detail: ${selectedCell.id}`}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <p>
+              <strong>Evaluation:</strong> {selectedEvaluation?.invariant} —{' '}
+              {selectedEvaluation?.outcome}
+            </p>
+            <p>
+              <strong>Evidence:</strong> {selectedEvaluation?.evidence ?? 'Not recorded'}
+            </p>
+            <p>
+              <strong>Seed:</strong> {selectedCell.seed} · <strong>Revision:</strong>{' '}
+              {selectedCell.revision}
+            </p>
+            <p>
+              <strong>Snapshot differences:</strong>{' '}
+              {selectedCell.snapshotDifferences?.join('; ') || 'Not recorded'}
+            </p>
             <div>
               <strong>Configuration:</strong>{' '}
               <code>{JSON.stringify(selectedCell.configuration)}</code>
@@ -498,21 +608,108 @@ export function Experiments({
 export function Incidents({
   incidents,
   link,
+  selectedId,
+  artifact,
 }: {
   incidents: Incident[];
   link: (view: string, id?: string) => string;
+  selectedId: string | null;
+  artifact: (id: string) => string | undefined;
 }) {
+  const [query, setQuery] = useState('');
+  const [severity, setSeverity] = useState('');
+  const [sort, setSort] = useState<'title' | 'severity'>('title');
+  const [descending, setDescending] = useState(false);
+  const visible = incidents
+    .filter(
+      (item) =>
+        (!severity || item.severity === severity) &&
+        `${item.title} ${item.invariant} ${item.fingerprint}`
+          .toLowerCase()
+          .includes(query.trim().toLowerCase())
+    )
+    .sort((a, b) => (descending ? -1 : 1) * a[sort].localeCompare(b[sort]));
+  const selected = selectedId ? incidents.find((item) => item.id === selectedId) : visible[0];
+  function orderBy(field: 'title' | 'severity') {
+    setDescending(sort === field && !descending);
+    setSort(field);
+  }
   return (
     <div className="stack">
-      <h2>Incidents & Replays</h2>
+      <header className="page-head">
+        <div>
+          <div className="eyebrow">Investigation / persisted evidence</div>
+          <h1>Incident Explorer</h1>
+          <p>Find recorded violations and trace them to the original execution.</p>
+        </div>
+      </header>
       {incidents.length === 0 ? (
         <Empty
           title="No Incidents Recorded"
           description="No incident evidence is available for this selection."
         />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {incidents.map((inc) => (
+        <div className="stack">
+          <div className="row">
+            <label className="filter-field">
+              Find incident
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <label className="filter-field">
+              Severity
+              <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
+                <option value="">All severities</option>
+                {[...new Set(incidents.map((item) => item.severity))].sort().map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="table-scroll">
+            <table aria-label="Recorded incidents">
+              <thead>
+                <tr>
+                  {(['title', 'severity'] as const).map((field) => (
+                    <th
+                      key={field}
+                      scope="col"
+                      aria-sort={
+                        sort === field ? (descending ? 'descending' : 'ascending') : undefined
+                      }
+                    >
+                      <button onClick={() => orderBy(field)}>
+                        {field === 'title' ? 'Incident' : 'Severity'}
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <a
+                        href={link('incidents', item.id)}
+                        aria-current={item.id === selected?.id || undefined}
+                      >
+                        {item.title}
+                      </a>
+                    </td>
+                    <td>{item.severity}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!visible.length && <p role="status">No incidents match these filters.</p>}
+          {selectedId && !selected && (
+            <p role="status">The requested incident was not recorded for this run.</p>
+          )}
+          {(selected ? [selected] : []).map((inc) => (
             <Panel key={inc.id} title={`${inc.title} [Severity: ${inc.severity}]`}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <div>
@@ -528,7 +725,28 @@ export function Incidents({
                   <strong>Reproduction:</strong> {inc.reproduction}
                 </div>
                 <div>
-                  <strong>Evidence IDs:</strong> {inc.evidence.join(', ')}
+                  <strong>Evidence:</strong>{' '}
+                  {inc.evidence.length
+                    ? inc.evidence.map((id) => {
+                        const url = artifact(id);
+                        return (
+                          <div key={id}>
+                            {url ? (
+                              <a href={url} download>
+                                {id}
+                              </a>
+                            ) : (
+                              <code>{id} (unavailable)</code>
+                            )}
+                          </div>
+                        );
+                      })
+                    : 'None recorded'}
+                </div>
+                <div>
+                  <strong>Original revision:</strong> <code>{inc.originalRevision}</code> ·{' '}
+                  <strong>Candidate:</strong>{' '}
+                  <code>{inc.candidateRevision ?? 'Not evaluated'}</code>
                 </div>
                 <div style={{ marginTop: '8px' }}>
                   <a
@@ -556,16 +774,20 @@ export function Incidents({
 
 export function Repairs({
   candidates,
+  selectedId,
   link,
   artifact,
   readArtifact,
 }: {
   candidates: Candidate[];
+  selectedId: string | null;
   link: (view: string, id?: string) => string;
   artifact: (artifactId: string) => string | undefined;
   readArtifact: (artifactId: string) => Promise<string>;
 }) {
-  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(null);
+  const selectedCandidate = selectedId
+    ? candidates.find((item) => item.id === selectedId)
+    : candidates[0];
   const [diff, setDiff] = useState<{ id: string; content: string } | null>(null);
   const handleDiff = async (id: string) => {
     setDiff({ id, content: 'Loading recorded diff…' });
@@ -583,7 +805,13 @@ export function Repairs({
 
   return (
     <div className="stack">
-      <h2>Repairs & Candidates</h2>
+      <header className="page-head">
+        <div>
+          <div className="eyebrow">Independent verification / human approval</div>
+          <h1>Repairs &amp; Candidates</h1>
+          <p>Review recorded repair evidence before accepting a candidate.</p>
+        </div>
+      </header>
       {candidates.length === 0 ? (
         <Empty title="No Candidates" description="No repair candidates generated." />
       ) : (
@@ -591,9 +819,10 @@ export function Repairs({
           <Panel title="Candidates">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {candidates.map((cand) => (
-                <button
+                <a
                   key={cand.id}
-                  onClick={() => setSelectedCandidate(cand)}
+                  href={link('repairs', cand.id)}
+                  aria-current={selectedCandidate?.id === cand.id || undefined}
                   style={{
                     padding: '8px',
                     background:
@@ -607,7 +836,7 @@ export function Repairs({
                 >
                   <div style={{ fontWeight: 'bold' }}>{cand.title}</div>
                   <div style={{ fontSize: '0.85em', opacity: 0.8 }}>{candidateVerdict(cand)}</div>
-                </button>
+                </a>
               ))}
             </div>
           </Panel>
@@ -616,10 +845,10 @@ export function Repairs({
             {selectedCandidate ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div>
-                  <strong>Investigation:</strong> {selectedCandidate.investigation}
+                  <strong>PHOENIX investigation:</strong> {selectedCandidate.investigation}
                 </div>
                 <div>
-                  <strong>Reason:</strong> {selectedCandidate.reason}
+                  <strong>ARGUS decision reason:</strong> {selectedCandidate.reason}
                 </div>
                 <div className="row">
                   <Status value={candidateVerdict(selectedCandidate)} />

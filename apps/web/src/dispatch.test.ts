@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { validateDispatchProps } from '../api/dispatch';
+import { validateDispatchProps } from './api/dispatch';
 
 describe('Dispatch view & contract', () => {
   it('validates dispatch props correctly', () => {
