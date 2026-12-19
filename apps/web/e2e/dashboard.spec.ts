@@ -41,7 +41,7 @@ test('sample incident scrubs measured state and preserves a deep link', async ({
 
 test('sample blackout cannot mutate; report exports its manifest', async ({ page }) => {
   await page.goto('/?sample=1&view=blackout');
-  await expect(page.getByRole('button', { name: 'PULL THE PLUG', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Interrupt agents', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'RESTORE WORKER', exact: true })).toBeDisabled();
   await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
   await expect(
@@ -93,6 +93,13 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await expect(page.getByRole('heading', { name: /Operations Overview/ })).toBeVisible();
   await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();
+  await page
+    .getByRole('searchbox', { name: 'Find a command or recorded item' })
+    .fill('change theme');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.getByRole('link', { name: 'Agent Topology' }).click();
   await expect(page.getByRole('heading', { name: 'Persisted agent observations' })).toBeVisible();
   await expect(page.getByText('Last observed: 02:00:06 UTC')).toBeVisible();
@@ -130,6 +137,7 @@ for (const [size, width, height] of [
   ['mobile', 390, 844],
 ] as const) {
   test(`dashboard evidence • ${size}`, async ({ page }) => {
+    test.setTimeout(90000);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.setViewportSize({ width, height });
@@ -140,7 +148,7 @@ for (const [size, width, height] of [
       expect(await page.locator('main').evaluate((main) => main.scrollWidth)).toBeLessThanOrEqual(
         await page.locator('main').evaluate((main) => main.clientWidth)
       );
-      if (size === 'mobile') {
+      if (size === 'mobile' && !name.startsWith('command-palette')) {
         await page.getByRole('button', { name: 'Toggle navigation' }).click();
         const navTargets = await page
           .getByRole('navigation')
@@ -149,12 +157,22 @@ for (const [size, width, height] of [
         expect(Math.min(...navTargets)).toBeGreaterThanOrEqual(38);
         await page.keyboard.press('Escape');
       }
-      if (process.env.SCREENSHOT_DIR)
-        await page.screenshot({
-          path: join(process.env.SCREENSHOT_DIR, name + '-' + size + '.png'),
-          animations: 'disabled',
-          fullPage: size === 'mobile',
+      if (process.env.SCREENSHOT_DIR) {
+        for (const theme of ['dark', 'light']) {
+          await page.locator('html').evaluate((element, appearance) => {
+            element.dataset.theme = appearance;
+          }, theme);
+          await page.screenshot({
+            path: join(process.env.SCREENSHOT_DIR, name + '-' + size + '-' + theme + '.png'),
+            animations: 'disabled',
+            fullPage: size === 'mobile' && !name.startsWith('command-palette'),
+            timeout: 12000,
+          });
+        }
+        await page.locator('html').evaluate((element) => {
+          element.dataset.theme = 'dark';
         });
+      }
     };
     await page.route('**/api/v1/**', async (route) =>
       route.fulfill({
@@ -166,6 +184,12 @@ for (const [size, width, height] of [
     await page.goto('/');
     await expect(page.getByText('No runs recorded', { exact: true })).toBeVisible();
     await screenshot('overview-live-empty-api-harness');
+    await page.goto('/?sample=1');
+    await expect(page.getByRole('heading', { name: 'Execution timeline' })).toBeVisible();
+    await screenshot('overview-sample');
+    await page.getByRole('button', { name: 'Jump to incident' }).click();
+    await expect(page.getByRole('complementary', { name: 'Event details' })).toBeVisible();
+    await screenshot('execution-timeline-sample');
     await page.goto('/?sample=1&view=replay&event=sample-violated');
     await expect(
       page.getByRole('heading', { name: 'Authorization has no persisted order' })
@@ -173,11 +197,21 @@ for (const [size, width, height] of [
     await screenshot('replay-sample');
     await page.goto('/?sample=1&view=blackout');
     await expect(page.getByRole('heading', { name: 'Blackout Mode', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'PULL THE PLUG', exact: true })).toBeDisabled();
+    await expect(
+      page.getByRole('button', { name: 'Interrupt agents', exact: true })
+    ).toBeDisabled();
     await screenshot('blackout-sample');
+    await expect(page.getByText('Receipt ID: sample-reconciliation-receipt')).toBeVisible();
+    await page.getByText('Reconciled operation identities').click();
+    if (size === 'desktop')
+      await page.getByText('Receipt ID: sample-reconciliation-receipt').scrollIntoViewIfNeeded();
+    await screenshot('recovery-receipt-sample');
     await page.goto('/?sample=1&view=incidents');
     await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();
     await screenshot('incidents-sample');
+    await page.getByRole('link', { name: 'Open full incident' }).click();
+    await expect(page.getByRole('link', { name: 'Back to incident list' })).toBeVisible();
+    await screenshot('incident-full-sample');
     await page.goto('/?sample=1&view=report');
     await expect(
       page.getByRole('heading', { name: 'The payment outlived the checkout' })
@@ -186,17 +220,42 @@ for (const [size, width, height] of [
     await page.goto('/?sample=1&view=dispatch');
     await expect(page.getByRole('heading', { name: 'Public Redacted Digest' })).toBeVisible();
     await screenshot('dispatch-sample');
+    await page.getByRole('combobox', { name: 'Channel' }).selectOption('WhatsApp Business');
+    await expect(
+      page.getByText('Not configured. No delivery is available for this channel.')
+    ).toBeVisible();
     for (const [view, heading] of [
       ['topology', 'Agent Topology'],
       ['experiments', 'Experiments Matrix'],
       ['repairs', 'Repairs'],
       ['settings', 'Settings'],
+      ['campaigns', 'Campaigns'],
+      ['agents', 'Agents'],
+      ['events', 'Event log'],
+      ['verification', 'Repairs'],
+      ['integrations', 'Integrations'],
     ] as const) {
       await page.goto('/?sample=1&view=' + view);
       await expect(page.getByRole('heading', { name: new RegExp(heading) }).first()).toBeVisible();
       if (view === 'topology') await expect(page.locator('.agent-node')).toHaveCount(4);
       await screenshot(view + '-sample');
     }
+    await page.goto('/?sample=1&view=campaigns&id=new');
+    await expect(page.getByRole('button', { name: 'Start campaign' })).toBeDisabled();
+    await screenshot('campaign-creation-sample');
+    await page.goto('/?sample=1&view=agents&id=CHAOS');
+    await expect(page.getByRole('link', { name: 'Close inspector' })).toBeVisible();
+    await screenshot('agent-inspector-sample');
+    await page.goto('/?sample=1&view=repairs');
+    await page.getByRole('button', { name: 'Inspect source diff' }).click();
+    await expect(page.getByText('awaiting reconciliation', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Side by side' }).click();
+    await screenshot('code-diff-sample');
+    await page.keyboard.press('Control+k');
+    await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();
+    await screenshot('command-palette-sample');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Command menu' })).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 }
