@@ -1,6 +1,6 @@
 # AFTERLIFE Phase 01 Recovery
 
-> **Implementation status:** Recovery mechanisms and the process-level SIGKILL test are implemented. Their verification results are recorded in `docs/acceptance.md`.
+> **Implementation status:** Recovery mechanisms and process-level SIGKILL tests are implemented and passed 3/3 on 2026-12-19, including repair-worker resume. Their results are recorded in `docs/acceptance.md`.
 
 ## Checkpoints and resume
 
@@ -17,3 +17,12 @@ Run events are append-only. JSONL exports reconcile against database history aft
 ## SIGKILL acceptance test
 
 The recovery test starts a worker, persists completed agent and sample-observation work, sends `SIGKILL` while CHAOS is in progress, then starts a fresh worker to resume. It checks completed work is not repeated, attempt history is preserved, and the run reaches a terminal state. This does not claim that arbitrary application recovery has been tested.
+
+Repair steps persist started, completed, failed, and ambiguous states. Idempotent local work can be
+reconciled from its workspace and recorded digest; an uncertain live Tirion invocation is held for
+human review rather than repeated. Live PHOENIX and ARGUS model requests use the same durable
+operation journal: completed responses are replayed from integrity-checked artifacts, while a
+request with no recorded response remains blocked for human review. The Phase 03 process-level test
+kills the worker after the candidate regression baseline step has completed, resumes it in a fresh
+process, and compares the persisted step result to verify it was not repeated.
+The recovery suite runs these worker-process tests serially to avoid overlapping subprocess work.

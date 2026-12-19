@@ -8,5 +8,6 @@ export default defineConfig({
       'apps/**/*.recovery.test.ts',
     ],
     exclude: ['**/node_modules/**', '**/dist/**'],
+    fileParallelism: false,
   },
 });

@@ -58,3 +58,52 @@ unit tests, 2/2 integration tests, and 2/2 recovery tests. The final CLI fixture
 - [x] **Measured campaigns**
   - [x] Reference campaign completed with zero violations
   - [x] Seeded-teaching campaign completed with measured violations and failure groups
+
+## Phase 03 — Autonomous investigation, repair, and verification
+
+Implementation is manual. Local verification and the measured fixture repair run completed on
+2026-12-19. The good candidate is reviewable but not fully verified: its expected behavior change
+and unavailable external quality evidence remain visible to human reviewers.
+
+- [x] **Evidence and task**
+  - [x] Build a deterministic, secret-free versioned RepairTask from persisted Phase 02 records
+  - [x] Validate PHOENIX source references and keep its analysis advisory
+- [x] **Candidate isolation**
+  - [x] Verify the regression fails on the original revision for the intended invariant
+  - [x] Apply candidate changes only in `.afterlife/worktrees/<candidateId>`
+  - [x] Enforce forbidden-path, test-content, diff-budget, and final-scope checks on candidate changes
+- [x] **Independent verification**
+  - [x] Run candidate tests, original failure replay, controls, and boundary cases through Phase 02
+  - [x] Keep unavailable SonarQube/Vortex evidence distinct from passing evidence
+  - [x] Demonstrate a good fixture candidate and a rejected bad fixture candidate
+- [x] **Durability and review**
+  - [x] SIGKILL the worker mid-repair and resume without repeating a completed step
+  - [x] Export a reviewable patch and integrity-checked evidence bundle without merging
+
+### Measured repair run
+
+Run `d780ba5b-fd9e-4473-a91a-c05a9f654a4a`, task
+`dcdb3e75-2847-5f54-a4f3-d195174a4800`, used `fixture_test` mode against source campaign
+`4ccd4c82-456c-4104-a10d-3ad27d2df58a`.
+
+| Candidate                                                 | Verdict                                                    | ARGUS / scope result                                                                                                                                                    |
+| :-------------------------------------------------------- | :--------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Good fixture candidate `a818249c2d2895befeabeaa6e4649847` | `ready_for_review` (`review_required`, not fully verified) | 15/15 experiments and 30 attempts; 10/10 original failures, 4/4 controls, 9/9 boundary cases passed; zero violated experiments, invariant violations, or failure groups |
+| Bad fixture candidate `d604ef4db28d172953034380062d9d35`  | `rejected_scope`                                           | Rejected for forbidden and out-of-scope changes to `packages/experiments/src/evaluation.ts`                                                                             |
+
+The regression failed as expected on the original revision and passed in the candidate worktree.
+The candidate's existing unit and recovery commands passed. Its existing integration command retained
+one failed seeded-teaching assertion classified as the expected `seeded_fixture_repaired` behavior
+change; it is not counted as passing. SonarQube was unavailable because `SONAR_TOKEN` was not
+configured, and Vortex was unavailable. These quality checks remain blockers, and `fullyVerified`
+remains false.
+
+Local verification passed: `npm ci --ignore-scripts`, typecheck, lint, Prettier check, build, 95/95
+unit tests, 2/2 integration tests, and 3/3 recovery tests. The recovery suite serializes its
+process-level tests. The install reported 7 audit vulnerabilities (3 moderate, 1 high, 3 critical).
+
+Evidence: `/home/ubuntu/phase3-evidence/repair-start-final4.json`,
+`/home/ubuntu/phase3-evidence/repair-inspect-final4.json`,
+`/home/ubuntu/phase3-evidence/repair-export-final4.json`,
+`/home/ubuntu/phase3-evidence/repair-export-final4.md`, and
+`/home/ubuntu/phase3-evidence/repair-export-final4.patch`.

@@ -10,6 +10,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const directories: string[] = [];
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+const workerOutput = new WeakMap<ChildProcess, string[]>();
+
+function capturedOutput(child: ChildProcess): string {
+  return workerOutput.get(child)?.join('') ?? '';
+}
 
 function createFixtureDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), 'afterlife-worker-recovery-'));
@@ -79,7 +84,7 @@ function launchWorker(options: {
       : { AFTERLIFE_FIXTURE_RELEASE_FILE: options.releaseFile }),
     ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
   };
-  return spawn(
+  const child = spawn(
     process.execPath,
     [
       '--import',
@@ -92,9 +97,14 @@ function launchWorker(options: {
       cwd: resolve('.'),
       env,
       shell: false,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
     }
   );
+  const output: string[] = [];
+  child.stdout?.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  child.stderr?.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  workerOutput.set(child, output);
+  return child;
 }
 
 afterEach(() => {
@@ -165,7 +175,7 @@ describe('worker process recovery', () => {
       callLog,
       blockChaos: false,
     });
-    expect(await waitForExit(resumedWorker, 20_000)).toBe(0);
+    expect(await waitForExit(resumedWorker, 20_000), capturedOutput(resumedWorker)).toBe(0);
 
     const recoveredStore = new AfterlifeStore(dbPath);
     try {

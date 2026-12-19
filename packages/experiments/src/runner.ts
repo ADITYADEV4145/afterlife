@@ -53,6 +53,7 @@ export interface RunCheckoutCampaignOptions {
   readonly runAttemptNumber: number;
   readonly ownerId: string;
   readonly workspaceRoot: string;
+  readonly fixtureRoot?: string;
   readonly preferredCaseIds: readonly string[];
   readonly signal?: AbortSignal;
   readonly assertLease?: () => void;
@@ -491,6 +492,7 @@ async function executeAttempt(
       attempt,
       ownerId: options.ownerId,
       request,
+      ...(options.fixtureRoot === undefined ? {} : { fixtureRoot: options.fixtureRoot }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       maxDurationMs: Math.max(
         1,
@@ -1127,8 +1129,11 @@ export async function runCheckoutExperimentCampaign(
   input: RunCheckoutCampaignOptions
 ): Promise<CheckoutCampaignReport> {
   const plan = checkoutExperimentPlanSchema.parse(input.plan);
-  const manifest = loadCheckoutFixtureManifest();
-  if (plan.fixtureId !== manifest.fixtureId || plan.fixtureRevision !== checkoutFixtureRevision()) {
+  const manifest = loadCheckoutFixtureManifest(input.fixtureRoot);
+  if (
+    plan.fixtureId !== manifest.fixtureId ||
+    plan.fixtureRevision !== checkoutFixtureRevision(input.fixtureRoot)
+  ) {
     throw new Error('Fixture revision does not match the pinned campaign configuration.');
   }
   if (plan.contractVersion !== CHECKOUT_CONTRACT.version) {

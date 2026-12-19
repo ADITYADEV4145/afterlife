@@ -145,7 +145,31 @@ describe('checkout experiment workflow integration', () => {
       model: 'google/gemini-3.5-flash-lite',
     });
     const teachingReport = buildCheckoutCampaignReport(optionsFor(teaching));
-    expect(teachingRun.status).toBe('completed');
+    const infrastructureFailures = teachingReport.cases.flatMap((experimentCase) =>
+      teaching.store
+        .listExperimentCaseAttempts(experimentCase.experimentId)
+        .filter((attempt) => attempt.status === 'infrastructure_error')
+        .map((attempt) => ({
+          experimentId: experimentCase.experimentId,
+          caseDigest: experimentCase.caseDigest,
+          caseClass: experimentCase.caseClass,
+          errorCode: attempt.resultJson?.errorCode,
+          errorMessage: attempt.resultJson?.errorMessage,
+        }))
+    );
+    expect(
+      teachingRun.status,
+      JSON.stringify(
+        {
+          teachingRun,
+          campaignStatus: teachingReport.status,
+          totals: teachingReport.totals,
+          infrastructureFailures,
+        },
+        null,
+        2
+      )
+    ).toBe('completed');
     expect(teachingReport.status).toBe('completed');
     expect(teachingReport.totals.experiments).toBe(15);
     expect(teachingReport.totals.attempts).toBe(30);

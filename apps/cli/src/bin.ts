@@ -14,6 +14,7 @@ import { AfterlifeStore, RunArtifactStore, exportRunEventsJsonl } from '@afterli
 import { resolveExecutable, TirionAdapter, VortexAdapter } from '@afterlife/integrations';
 import { runAfterlifeWorker } from '@afterlife/worker';
 import { ProviderRegistry } from '@future-agi/omega-core';
+import { buildRepairEvidencePackage } from '@afterlife/repair';
 import {
   CHECKOUT_CONTRACT,
   DEFAULT_EXPERIMENT_BUDGET,
@@ -46,6 +47,7 @@ const COMMANDS = [
   'failures',
   'replay',
   'evidence',
+  'repair',
 ] as const;
 
 function optionValue(args: readonly string[], name: string): string | undefined {
@@ -456,6 +458,184 @@ async function runOrResume(
   }
 }
 
+function findRepairWorkflow(store: AfterlifeStore, identifier: string) {
+  const byTask = store.getRepairWorkflow(identifier);
+  if (byTask !== null) return byTask;
+  return store.listRepairWorkflows(identifier)[0] ?? null;
+}
+
+async function handleRepairCommand(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const action = args[0];
+  if (action === 'start') {
+    const sourceRunId = args[1];
+    const modeValue = optionValue(args, '--mode');
+    if (sourceRunId === undefined || modeValue === undefined) {
+      throw new Error(
+        'Usage: afterlife repair start <source-run-id> --mode <live|fixture_test|recorded_replay>.'
+      );
+    }
+    const sourceRun = store.getRun(sourceRunId);
+    const campaign = store.getExperimentCampaignForRun(sourceRunId);
+    if (
+      sourceRun === null ||
+      sourceRun.status !== 'completed' ||
+      campaign === null ||
+      campaign.status !== 'completed'
+    ) {
+      throw new Error('Repair requires a completed Phase 02 campaign.');
+    }
+    const mode = executionModeSchema.parse(modeValue);
+    const model = optionValue(args, '--model') ?? configuredModel();
+    const project = getOrCreateProject(store, root, model);
+    const runId = createRun(store, project, mode, root, {
+      sourceRevision: sourceRun.sourceRevision,
+      configurationHash: createConfigurationHash(root, model),
+      metadata: {
+        workflowType: 'repair',
+        sourceExperimentRunId: sourceRunId,
+      },
+    });
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const evidence = buildRepairEvidencePackage({
+      store,
+      artifactStore,
+      repairRunId: runId,
+      sourceExperimentRunId: sourceRunId,
+      sourceRoot: root,
+    });
+    const requestedCandidates = optionValue(args, '--candidates');
+    const candidateKinds: ('good' | 'bad')[] =
+      requestedCandidates === undefined
+        ? ['good', 'bad']
+        : requestedCandidates.split(',').map((kind) => {
+            if (kind !== 'good' && kind !== 'bad') {
+              throw new Error('--candidates must contain good, bad, or both.');
+            }
+            return kind;
+          });
+    if (
+      candidateKinds.length === 0 ||
+      candidateKinds.length > 2 ||
+      new Set(candidateKinds).size !== candidateKinds.length
+    ) {
+      throw new Error('--candidates must contain good, bad, or both.');
+    }
+    const createdAt = new Date().toISOString();
+    store.createRepairWorkflow({
+      taskId: evidence.task.taskId,
+      runId,
+      failureFingerprint: evidence.task.failureFingerprint,
+      status: 'planned',
+      payload: { task: evidence.task, candidateKinds },
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const result = await runAfterlifeWorker({
+      store,
+      runId,
+      artifactsRoot: artifactsPath(dbPath),
+      model,
+    });
+    writeOutput(
+      {
+        runId,
+        taskId: evidence.task.taskId,
+        sourceExperimentRunId: sourceRunId,
+        executionMode: mode,
+        candidateKinds,
+        result,
+      },
+      json,
+      optionValue(args, '--output')
+    );
+    if (result.status === 'failed') process.exitCode = 1;
+    return;
+  }
+  if (action === 'inspect') {
+    const identifier = args[1];
+    if (identifier === undefined)
+      throw new Error('Usage: afterlife repair inspect <task-id|run-id>.');
+    const workflow = findRepairWorkflow(store, identifier);
+    if (workflow === null) throw new Error('Repair workflow was not found.');
+    const artifacts = store.listArtifacts(workflow.runId);
+    writeOutput(
+      {
+        workflow,
+        run: store.getRun(workflow.runId),
+        steps: store.listRepairWorkflowSteps(workflow.taskId),
+        events: store.listRepairWorkflowEvents(workflow.taskId),
+        externalOperations: store.listExternalOperations(workflow.runId),
+        artifacts: artifacts.map((artifact) => ({
+          id: artifact.id,
+          name: artifact.name,
+          logicalReference: artifact.logicalReference,
+          digestSha256: artifact.digestSha256,
+          sizeBytes: artifact.sizeBytes,
+        })),
+      },
+      json,
+      optionValue(args, '--output')
+    );
+    return;
+  }
+  if (action === 'export') {
+    const identifier = args[1];
+    if (identifier === undefined)
+      throw new Error('Usage: afterlife repair export <task-id|run-id>.');
+    const workflow = findRepairWorkflow(store, identifier);
+    if (workflow === null) throw new Error('Repair workflow was not found.');
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const artifact = store
+      .listArtifacts(workflow.runId)
+      .find((entry) => entry.name === `repair-review-bundle-${workflow.taskId}`);
+    if (artifact === undefined) throw new Error('The repair review bundle is not available yet.');
+    const bundle = JSON.parse(
+      artifactStore.read(workflow.runId, artifact.id).toString('utf8')
+    ) as unknown;
+    const outputPath = resolve(
+      optionValue(args, '--output') ??
+        join(dirname(dbPath), 'exports', 'repairs', `${workflow.taskId}.json`)
+    );
+    const basePath = outputPath.endsWith('.json') ? outputPath.slice(0, -5) : outputPath;
+    const reviewArtifact = store
+      .listArtifacts(workflow.runId)
+      .find((entry) => entry.name === `repair-review-${workflow.taskId}`);
+    if (reviewArtifact === undefined)
+      throw new Error('The Markdown review document is not available.');
+    const markdownPath = `${basePath}.md`;
+    const markdown = artifactStore.read(workflow.runId, reviewArtifact.id).toString('utf8');
+    const reviewablePatch = (
+      bundle as { readonly reviewablePatch?: readonly { readonly patch?: unknown }[] }
+    ).reviewablePatch?.find((entry) => typeof entry.patch === 'string')?.patch;
+    const patchPath = `${basePath}.patch`;
+    writeOutput(bundle, json, outputPath);
+    writeOutput(markdown, false, markdownPath);
+    if (typeof reviewablePatch === 'string' && reviewablePatch.length > 0) {
+      writeOutput(reviewablePatch, false, patchPath);
+    }
+    if (json) {
+      console.log(
+        JSON.stringify({
+          taskId: workflow.taskId,
+          evidenceBundle: outputPath,
+          reviewDocument: markdownPath,
+          ...(typeof reviewablePatch === 'string' && reviewablePatch.length > 0
+            ? { patch: patchPath }
+            : {}),
+        })
+      );
+    }
+    return;
+  }
+  throw new Error('Usage: afterlife repair <start|inspect|export> [source-run-id|task-id|run-id].');
+}
+
 async function handleCommand(command: string, args: readonly string[]): Promise<void> {
   const root = workspaceRoot(args);
   const dbPath = databasePath(root);
@@ -481,6 +661,11 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
 
     if (command === 'run') {
       await runOrResume(store, root, dbPath, args);
+      return;
+    }
+
+    if (command === 'repair') {
+      await handleRepairCommand(store, root, dbPath, args, json);
       return;
     }
 

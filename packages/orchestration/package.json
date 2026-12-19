@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@afterlife/domain": "*",
+    "@afterlife/repair": "*",
     "@afterlife/storage": "*",
     "@afterlife/experiments": "*",
     "@afterlife/integrations": "*",

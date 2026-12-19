@@ -8,5 +8,6 @@ export default defineConfig({
       'apps/**/*.integration.test.ts',
     ],
     exclude: ['**/node_modules/**', '**/dist/**'],
+    fileParallelism: false,
   },
 });

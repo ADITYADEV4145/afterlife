@@ -61,3 +61,40 @@ experiments and 30 attempts. `reference` recorded 0 violated experiments, 0 inva
 and 0 failure groups; `seeded_teaching` recorded 10 violated experiments, 56 invariant violations,
 and 28 application failure groups. Both campaigns recorded 0 infrastructure failure groups.
 Campaign exports and representative recorded evidence are saved under `/home/ubuntu/phase2-evidence/`.
+
+## Phase 03
+
+The Phase 03 repair workflow, contracts, candidate workspace controls, CLI commands, tests, and
+documentation were written manually at the user's direction. Tirion and Gemini were not used to
+author Phase 03, and no live candidate-generation or SonarQube request was made for this phase.
+The workflow retains the Phase 01 Tirion runtime adapter for explicitly requested live repair
+operations. Fixture candidates use the recorded patch and regression test and are labeled `fixture`.
+
+On 2026-12-19, fixture run `d780ba5b-fd9e-4473-a91a-c05a9f654a4a` for task
+`dcdb3e75-2847-5f54-a4f3-d195174a4800` completed from Phase 02 campaign
+`4ccd4c82-456c-4104-a10d-3ad27d2df58a`. The good candidate
+`a818249c2d2895befeabeaa6e4649847` failed its regression on the original revision as expected,
+passed it in the candidate worktree, and reached `ready_for_review` with policy verdict
+`review_required` and `fullyVerified: false`. ARGUS replay completed 15/15 experiments and 30
+attempts: all 10/10 original failure cases, 4/4 controls, and 9/9 boundary cases passed, with zero
+violated experiments, invariant violations, or failure groups. The known existing integration
+assertion remained a recorded failure classified as `seeded_fixture_repaired`; it was not changed
+or counted as passing. SonarQube was unavailable because `SONAR_TOKEN` was not configured, and
+Vortex was unavailable. Neither was treated as a pass. The deliberately bad fixture candidate
+`d604ef4db28d172953034380062d9d35` was rejected for modifying the forbidden
+`packages/experiments/src/evaluation.ts` path.
+
+The inspect, evidence bundle, review document, and patch are saved as
+`/home/ubuntu/phase3-evidence/repair-inspect-final4.json`,
+`/home/ubuntu/phase3-evidence/repair-export-final4.json`,
+`/home/ubuntu/phase3-evidence/repair-export-final4.md`, and
+`/home/ubuntu/phase3-evidence/repair-export-final4.patch`; the start record is
+`/home/ubuntu/phase3-evidence/repair-start-final4.json`.
+
+Local verification passed on 2026-12-19: `npm ci --ignore-scripts`, typecheck, lint, Prettier
+check, build, 95/95 unit tests, 2/2 integration tests, and 3/3 recovery tests. The install reported
+7 audit vulnerabilities (3 moderate, 1 high, 3 critical). The recovery suite runs its worker
+process tests serially. An initial integration-suite attempt failed without preserving the temporary
+campaign diagnostics; a focused rerun and the full suite passed. An initial parallel recovery-suite
+attempt failed in the existing worker recovery test; that test passed in isolation, and all three
+recovery tests passed in the serialized suite. No tests were skipped, weakened, or removed.

@@ -24,6 +24,14 @@ Sonar status checks use the following vocabulary:
 
 Vortex readiness is queried independently from the SonarQube quality gate. The adapter reports `ready`, `not_configured`, `unavailable`, or `unknown`; readiness is not evidence of application behavior.
 
+## Phase 03 Candidate Evidence
+
+Repair workflows query SonarQube against the candidate fixture revision and request Vortex feedback
+in the candidate worktree. Candidate-level integration results are persisted with the review
+bundle. An unavailable or unconfigured service is not a pass; behaviorally verified candidates may
+remain reviewable with external-verification blockers. The AFTERLIFE repository's own SonarQube
+project is not evidence for a candidate application.
+
 ## Default AFTERLIFE Model
 
 - **Default Model**: `google/gemini-3.5-flash-lite`

@@ -2,9 +2,11 @@ import type { AgentSpec, ModelRequest } from '@future-agi/omega-core';
 import { describe, expect, it } from 'vitest';
 import {
   AFTERLIFE_AGENT_IDS,
+  AFTERLIFE_REPAIR_AGENT_IDS,
   DEFAULT_AFTERLIFE_MODEL,
   createAfterlifeAgents,
   createExecutionProvider,
+  createRepairAgents,
   modelForExecutionMode,
   omegaModelId,
 } from './index.js';
@@ -34,6 +36,30 @@ describe('AFTERLIFE agents', () => {
     );
     expect(omegaModelId('vendor:model-name')).toBe('vendor:model-name');
     expect(omegaModelId('vendor/model-name')).toBe('vendor:model-name');
+  });
+
+  it('defines separate structured PHOENIX and ARGUS repair agents with fixture responses', async () => {
+    const agents = createRepairAgents();
+    const provider = createExecutionProvider('fixture_test');
+    expect(agents.map((each) => each.spec.id)).toEqual([
+      AFTERLIFE_REPAIR_AGENT_IDS.phoenix,
+      AFTERLIFE_REPAIR_AGENT_IDS.argus,
+    ]);
+    expect(agents.map((each) => each.spec.name)).toEqual(['PHOENIX', 'ARGUS']);
+
+    const phoenix = await provider.generate(modelRequest(AFTERLIFE_REPAIR_AGENT_IDS.phoenix));
+    const argus = await provider.generate(modelRequest(AFTERLIFE_REPAIR_AGENT_IDS.argus));
+    expect(JSON.parse(String(phoenix.content))).toMatchObject({
+      observedFailure: expect.any(String),
+      sourceReferences: [expect.objectContaining({ path: 'fixtures/checkout/src/process.ts' })],
+    });
+    expect(JSON.parse(String(argus.content))).toMatchObject({
+      behavioralVerdict: 'passed',
+      checkResults: expect.arrayContaining([
+        expect.objectContaining({ checkId: 'quality_gate', outcome: 'unavailable' }),
+        expect.objectContaining({ checkId: 'existing_tests', outcome: 'inconclusive' }),
+      ]),
+    });
   });
 
   it('keeps fixture execution deterministic and separate from live model routing', async () => {

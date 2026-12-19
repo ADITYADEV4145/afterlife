@@ -39,6 +39,8 @@ import type { TirionVortexStatus } from '@afterlife/integrations';
 import { TirionAdapter } from '@afterlife/integrations';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 
+export * from './repair-workflow.js';
+
 export interface AfterlifeWorkflowInput {
   readonly application: string;
   readonly sourceRevision: string;

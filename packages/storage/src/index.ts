@@ -218,6 +218,39 @@ export interface ExperimentFailureGroupRecord {
   readonly payload: Record<string, unknown>;
 }
 
+export type RepairWorkflowStatus =
+  'planned' | 'running' | 'recovering' | 'blocked' | 'failed' | 'rejected' | 'ready_for_review';
+
+export type RepairWorkflowStepStatus = 'started' | 'completed' | 'failed' | 'ambiguous' | 'skipped';
+
+export interface RepairWorkflowRecord {
+  readonly taskId: string;
+  readonly runId: string;
+  readonly failureFingerprint: string;
+  readonly status: RepairWorkflowStatus;
+  readonly payload: Record<string, unknown>;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RepairWorkflowStepRecord {
+  readonly taskId: string;
+  readonly stepKey: string;
+  readonly status: RepairWorkflowStepStatus;
+  readonly result: Record<string, unknown> | null;
+  readonly operationKey: string | null;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RepairWorkflowEventRecord {
+  readonly taskId: string;
+  readonly sequenceNumber: number;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
+
 export interface CompleteExperimentCaseAttemptInput {
   readonly attemptId: string;
   readonly experimentId: string;
@@ -858,6 +891,62 @@ export class AfterlifeStore {
           );
           CREATE INDEX idx_experiment_failure_groups_campaign
             ON experiment_failure_groups(campaign_id, failure_kind, invariant_id);
+        `,
+      },
+      {
+        version: 4,
+        name: 'durable_autonomous_repair_workflows',
+        sql: `
+          CREATE TABLE repair_workflows (
+            task_id TEXT PRIMARY KEY CHECK(length(task_id) > 0),
+            run_id TEXT NOT NULL,
+            failure_fingerprint TEXT NOT NULL CHECK(length(failure_fingerprint) = 64),
+            status TEXT NOT NULL CHECK(status IN (
+              'planned', 'running', 'recovering', 'blocked', 'failed', 'rejected', 'ready_for_review'
+            )),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_repair_workflows_run_status
+            ON repair_workflows(run_id, status, created_at);
+
+          CREATE TABLE repair_workflow_steps (
+            task_id TEXT NOT NULL,
+            step_key TEXT NOT NULL CHECK(length(step_key) > 0),
+            status TEXT NOT NULL CHECK(status IN (
+              'started', 'completed', 'failed', 'ambiguous', 'skipped'
+            )),
+            result_json TEXT,
+            operation_key TEXT,
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            PRIMARY KEY(task_id, step_key),
+            FOREIGN KEY (task_id) REFERENCES repair_workflows(task_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_repair_steps_status
+            ON repair_workflow_steps(task_id, status, step_key);
+
+          CREATE TABLE repair_workflow_events (
+            task_id TEXT NOT NULL,
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            occurred_at TEXT NOT NULL CHECK(length(occurred_at) > 0),
+            event_type TEXT NOT NULL CHECK(length(event_type) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            PRIMARY KEY(task_id, sequence_number),
+            FOREIGN KEY (task_id) REFERENCES repair_workflows(task_id) ON DELETE CASCADE
+          );
+          CREATE TRIGGER trg_repair_events_no_update
+            BEFORE UPDATE ON repair_workflow_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Repair workflow events are append-only');
+            END;
+          CREATE TRIGGER trg_repair_events_no_delete
+            BEFORE DELETE ON repair_workflow_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Repair workflow events are append-only');
+            END;
         `,
       },
     ];
@@ -2284,6 +2373,331 @@ export class AfterlifeStore {
       'run_id = ? ORDER BY sequence_number ASC',
       [runId]
     );
+  }
+
+  public createRepairWorkflow(record: RepairWorkflowRecord): RepairWorkflowRecord {
+    this.validateRepairWorkflow(record);
+    assertPersistable(record);
+    this.db
+      .prepare(
+        `INSERT INTO repair_workflows
+          (task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.taskId,
+        record.runId,
+        record.failureFingerprint,
+        record.status,
+        JSON.stringify(record.payload),
+        record.createdAt,
+        record.updatedAt
+      );
+    return record;
+  }
+
+  public getRepairWorkflow(taskId: string): RepairWorkflowRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at
+         FROM repair_workflows WHERE task_id = ?`
+      )
+      .get(taskId) as
+      | {
+          task_id: string;
+          run_id: string;
+          failure_fingerprint: string;
+          status: RepairWorkflowStatus;
+          payload_json: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (row === undefined) return null;
+    return {
+      taskId: row.task_id,
+      runId: row.run_id,
+      failureFingerprint: row.failure_fingerprint,
+      status: row.status,
+      payload: parseStoredJsonObject(row.payload_json),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listRepairWorkflows(runId: string): RepairWorkflowRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at
+         FROM repair_workflows WHERE run_id = ? ORDER BY created_at, task_id`
+      )
+      .all(runId) as {
+      task_id: string;
+      run_id: string;
+      failure_fingerprint: string;
+      status: RepairWorkflowStatus;
+      payload_json: string;
+      created_at: string;
+      updated_at: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      runId: row.run_id,
+      failureFingerprint: row.failure_fingerprint,
+      status: row.status,
+      payload: parseStoredJsonObject(row.payload_json),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public updateRepairWorkflow(
+    taskId: string,
+    status: RepairWorkflowStatus,
+    payload: Record<string, unknown>,
+    updatedAt = new Date().toISOString()
+  ): RepairWorkflowRecord {
+    assertPersistable(payload);
+    const result = this.db
+      .prepare(
+        'UPDATE repair_workflows SET status = ?, payload_json = ?, updated_at = ? WHERE task_id = ?'
+      )
+      .run(status, JSON.stringify(payload), updatedAt, taskId);
+    if (Number(result.changes) !== 1) {
+      throw new Error(`Repair workflow was not found: ${taskId}`);
+    }
+    const updated = this.getRepairWorkflow(taskId);
+    if (updated === null) throw new Error(`Repair workflow disappeared: ${taskId}`);
+    return updated;
+  }
+
+  public beginRepairWorkflowStep(input: {
+    readonly taskId: string;
+    readonly stepKey: string;
+    readonly operationKey?: string;
+    readonly now?: string;
+  }): {
+    readonly disposition: 'started' | 'completed' | 'ambiguous';
+    readonly step: RepairWorkflowStepRecord;
+  } {
+    const now = input.now ?? new Date().toISOString();
+    return this.transaction(() => {
+      const existing = this.getRepairWorkflowStep(input.taskId, input.stepKey);
+      if (existing !== null) {
+        return {
+          disposition: existing.status === 'completed' ? 'completed' : 'ambiguous',
+          step: existing,
+        };
+      }
+      const step: RepairWorkflowStepRecord = {
+        taskId: input.taskId,
+        stepKey: input.stepKey,
+        status: 'started',
+        result: null,
+        operationKey: input.operationKey ?? null,
+        startedAt: now,
+        updatedAt: now,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO repair_workflow_steps
+            (task_id, step_key, status, result_json, operation_key, started_at, updated_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?)`
+        )
+        .run(
+          step.taskId,
+          step.stepKey,
+          step.status,
+          step.operationKey,
+          step.startedAt,
+          step.updatedAt
+        );
+      return { disposition: 'started', step };
+    });
+  }
+
+  public getRepairWorkflowStep(taskId: string, stepKey: string): RepairWorkflowStepRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT task_id, step_key, status, result_json, operation_key, started_at, updated_at
+         FROM repair_workflow_steps WHERE task_id = ? AND step_key = ?`
+      )
+      .get(taskId, stepKey) as
+      | {
+          task_id: string;
+          step_key: string;
+          status: RepairWorkflowStepStatus;
+          result_json: string | null;
+          operation_key: string | null;
+          started_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (row === undefined) return null;
+    return {
+      taskId: row.task_id,
+      stepKey: row.step_key,
+      status: row.status,
+      result: row.result_json === null ? null : parseStoredJsonObject(row.result_json),
+      operationKey: row.operation_key,
+      startedAt: row.started_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listRepairWorkflowSteps(taskId: string): RepairWorkflowStepRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, step_key, status, result_json, operation_key, started_at, updated_at
+         FROM repair_workflow_steps WHERE task_id = ? ORDER BY step_key`
+      )
+      .all(taskId) as {
+      task_id: string;
+      step_key: string;
+      status: RepairWorkflowStepStatus;
+      result_json: string | null;
+      operation_key: string | null;
+      started_at: string;
+      updated_at: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      stepKey: row.step_key,
+      status: row.status,
+      result: row.result_json === null ? null : parseStoredJsonObject(row.result_json),
+      operationKey: row.operation_key,
+      startedAt: row.started_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public completeRepairWorkflowStep(
+    taskId: string,
+    stepKey: string,
+    result: Record<string, unknown>,
+    now = new Date().toISOString()
+  ): RepairWorkflowStepRecord {
+    assertPersistable(result);
+    const current = this.getRepairWorkflowStep(taskId, stepKey);
+    if (current === null) {
+      throw new Error(`Repair workflow step was not started: ${taskId}/${stepKey}`);
+    }
+    if (current.status === 'completed') {
+      if (JSON.stringify(current.result) !== JSON.stringify(result)) {
+        throw new Error(`Completed repair step result conflicts: ${taskId}/${stepKey}`);
+      }
+      return current;
+    }
+    const updated = this.db
+      .prepare(
+        `UPDATE repair_workflow_steps
+         SET status = 'completed', result_json = ?, updated_at = ?
+         WHERE task_id = ? AND step_key = ?`
+      )
+      .run(JSON.stringify(result), now, taskId, stepKey);
+    if (Number(updated.changes) !== 1) {
+      throw new Error(`Repair workflow step could not be completed: ${taskId}/${stepKey}`);
+    }
+    return this.getRepairWorkflowStep(taskId, stepKey)!;
+  }
+
+  public markRepairWorkflowStep(
+    taskId: string,
+    stepKey: string,
+    status: Extract<RepairWorkflowStepStatus, 'failed' | 'ambiguous' | 'skipped'>,
+    result: Record<string, unknown> | null = null,
+    now = new Date().toISOString()
+  ): RepairWorkflowStepRecord {
+    const current = this.getRepairWorkflowStep(taskId, stepKey);
+    if (current === null) {
+      throw new Error(`Repair workflow step was not found: ${taskId}/${stepKey}`);
+    }
+    if (current.status === 'completed') {
+      throw new Error(`Completed repair workflow step cannot be changed: ${taskId}/${stepKey}`);
+    }
+    if (result !== null) assertPersistable(result);
+    const updated = this.db
+      .prepare(
+        `UPDATE repair_workflow_steps
+         SET status = ?, result_json = ?, updated_at = ?
+         WHERE task_id = ? AND step_key = ?`
+      )
+      .run(status, result === null ? null : JSON.stringify(result), now, taskId, stepKey);
+    if (Number(updated.changes) !== 1) {
+      throw new Error(`Repair workflow step was not found: ${taskId}/${stepKey}`);
+    }
+    return this.getRepairWorkflowStep(taskId, stepKey)!;
+  }
+
+  public appendRepairWorkflowEvent(input: RepairWorkflowEventRecord): RepairWorkflowEventRecord {
+    assertPersistable(input.payload);
+    this.transaction(() => {
+      const latest = this.db
+        .prepare(
+          'SELECT sequence_number FROM repair_workflow_events WHERE task_id = ? ORDER BY sequence_number DESC LIMIT 1'
+        )
+        .get(input.taskId) as { sequence_number: number } | undefined;
+      if (latest !== undefined && input.sequenceNumber <= latest.sequence_number) {
+        throw new Error('Repair workflow event sequence must increase monotonically.');
+      }
+      this.db
+        .prepare(
+          `INSERT INTO repair_workflow_events
+            (task_id, sequence_number, occurred_at, event_type, payload_json)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.taskId,
+          input.sequenceNumber,
+          input.occurredAt,
+          input.eventType,
+          JSON.stringify(input.payload)
+        );
+    });
+    return input;
+  }
+
+  public listRepairWorkflowEvents(taskId: string): RepairWorkflowEventRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, sequence_number, occurred_at, event_type, payload_json
+         FROM repair_workflow_events WHERE task_id = ? ORDER BY sequence_number`
+      )
+      .all(taskId) as {
+      task_id: string;
+      sequence_number: number;
+      occurred_at: string;
+      event_type: string;
+      payload_json: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      sequenceNumber: row.sequence_number,
+      occurredAt: row.occurred_at,
+      eventType: row.event_type,
+      payload: parseStoredJsonObject(row.payload_json),
+    }));
+  }
+
+  private validateRepairWorkflow(record: RepairWorkflowRecord): void {
+    if (
+      record.taskId.trim().length === 0 ||
+      record.runId.trim().length === 0 ||
+      !/^[a-f0-9]{64}$/.test(record.failureFingerprint) ||
+      !Number.isFinite(Date.parse(record.createdAt)) ||
+      !Number.isFinite(Date.parse(record.updatedAt)) ||
+      ![
+        'planned',
+        'running',
+        'recovering',
+        'blocked',
+        'failed',
+        'rejected',
+        'ready_for_review',
+      ].includes(record.status)
+    ) {
+      throw new Error('Repair workflow record is invalid.');
+    }
   }
 
   // --- 20. MorningReport ---

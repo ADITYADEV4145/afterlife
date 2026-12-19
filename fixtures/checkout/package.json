@@ -16,6 +16,7 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
+    "@afterlife/domain": "*",
     "zod": "^3.24.1"
   },
   "devDependencies": {

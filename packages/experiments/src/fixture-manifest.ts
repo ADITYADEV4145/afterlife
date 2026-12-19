@@ -12,12 +12,13 @@ import {
 const checkoutRoot = realpathSync(
   resolve(fileURLToPath(new URL('../../../fixtures/checkout', import.meta.url)))
 );
-const manifestPath = resolve(checkoutRoot, 'manifest.json');
 const sourcePaths = ['manifest.json', 'package.json', 'src/index.ts', 'src/process.ts'].sort(
   compareCodeUnits
 );
 
-export function loadCheckoutFixtureManifest(): CheckoutFixtureManifest {
+export function loadCheckoutFixtureManifest(root = checkoutRoot): CheckoutFixtureManifest {
+  const fixtureRoot = realpathSync(root);
+  const manifestPath = resolve(fixtureRoot, 'manifest.json');
   const manifest = checkoutFixtureManifestSchema.parse(
     JSON.parse(readFileSync(manifestPath, 'utf8')) as unknown
   );
@@ -31,21 +32,22 @@ export function loadCheckoutFixtureManifest(): CheckoutFixtureManifest {
   return manifest;
 }
 
-export function checkoutFixtureRevision(): string {
+export function checkoutFixtureRevision(root = checkoutRoot): string {
+  const fixtureRoot = realpathSync(root);
   const hash = createHash('sha256');
   for (const relativePath of sourcePaths) {
     hash.update(relativePath);
     hash.update('\0');
-    hash.update(readFileSync(resolve(checkoutRoot, relativePath)));
+    hash.update(readFileSync(resolve(fixtureRoot, relativePath)));
     hash.update('\0');
   }
   return hash.digest('hex');
 }
 
-export function checkoutFixtureRoot(): string {
-  return checkoutRoot;
+export function checkoutFixtureRoot(root = checkoutRoot): string {
+  return realpathSync(root);
 }
 
-export function checkoutFixtureProcessEntry(): string {
-  return resolve(checkoutRoot, 'dist/process.js');
+export function checkoutFixtureProcessEntry(root = checkoutRoot): string {
+  return resolve(realpathSync(root), 'dist/process.js');
 }

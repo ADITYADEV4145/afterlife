@@ -8,6 +8,7 @@
   "include": ["src/**/*"],
   "references": [
     { "path": "../domain" },
+    { "path": "../repair" },
     { "path": "../storage" },
     { "path": "../experiments" },
     { "path": "../integrations" },

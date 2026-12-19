@@ -10,7 +10,11 @@ import {
   type CheckoutBoundaryId,
   type CheckoutVariant,
 } from './contract.js';
-import { checkoutFixtureProcessEntry, checkoutFixtureRoot } from './fixture-manifest.js';
+import {
+  checkoutFixtureProcessEntry,
+  checkoutFixtureRoot,
+  loadCheckoutFixtureManifest,
+} from './fixture-manifest.js';
 import type { CheckoutSnapshot } from './evaluation.js';
 import {
   type AfterlifeStore,
@@ -111,6 +115,7 @@ export interface RunFixtureRequestOptions {
   readonly attempt: ExperimentCaseAttemptRecord;
   readonly ownerId: string;
   readonly request: FixtureProcessRequest;
+  readonly fixtureRoot?: string;
   readonly maxDurationMs: number;
   readonly signal?: AbortSignal;
   readonly onStarted?: () => Promise<void>;
@@ -197,10 +202,20 @@ export async function runFixtureRequest(
   if (options.signal?.aborted) {
     throw new Error('Fixture request was cancelled before process start.');
   }
-  const executablePath = checkoutFixtureProcessEntry();
+  const fixtureRoot =
+    options.fixtureRoot === undefined
+      ? checkoutFixtureRoot()
+      : checkoutFixtureRoot(options.fixtureRoot);
+  if (options.fixtureRoot !== undefined) {
+    loadCheckoutFixtureManifest(fixtureRoot);
+  }
+  const executablePath = checkoutFixtureProcessEntry(fixtureRoot);
+  if (!existsSync(executablePath)) {
+    throw new Error('The registered checkout fixture process has not been built.');
+  }
   const ownerToken = randomUUID();
   const child = spawn(process.execPath, [executablePath], {
-    cwd: checkoutFixtureRoot(),
+    cwd: fixtureRoot,
     env: {
       PATH: trustedChildPath(),
       AFTERLIFE_FIXTURE_OWNER_TOKEN: ownerToken,

@@ -14,7 +14,7 @@ AFTERLIFE is an autonomous software resilience engineering platform. Its intende
 - **Agents:** ATLAS, CHAOS, PHOENIX, and ARGUS are represented with `agent` from `@future-agi/omega-sdk`; provider registration uses the package's `ProviderRegistry` API.
 - **Orchestration:** The published Omega 1.3.0 `AgentWorkflowRunner` owns execution. Checkpoints are persisted synchronously. Omega's SQLite tool journal and AFTERLIFE's external-operation journal prevent unsafe repetition of completed tools and ambiguous Tirion calls.
 - **Worker:** A separate process executes durable runs under leases and fencing tokens, and supports graceful shutdown and restart.
-- **CLI:** Operator commands include `doctor`, `init`, `run`, `status`, `runs`, `resume`, `events`, `inspect`, `export`, and `cancel`.
+- **CLI:** Operator commands include `doctor`, `init`, `run`, `status`, `runs`, `resume`, `events`, `inspect`, `export`, `cancel`, and `repair start|inspect|export`.
 
 ## Durable evidence
 
@@ -27,3 +27,9 @@ SQLite uses versioned migrations, foreign keys, WAL mode, and `synchronous=FULL`
 - **`recorded_replay`:** Replays recorded evidence without calling live providers.
 
 These modes remain separate so fixture or replay results cannot be reported as live model calls. The included checkout sample is a deterministic local artifact, not an application runtime experiment.
+
+Phase 03 creates a separate repair run linked to a completed Phase 02 campaign. It packages
+persisted evidence, executes bounded PHOENIX and ARGUS agents through Omega, verifies a baseline
+regression before candidate repair, and isolates every candidate in a deterministic Git worktree.
+Deterministic policy evaluates measured evidence; agent claims cannot select a verdict. The workflow
+exports a review bundle and patch but never merges a candidate.

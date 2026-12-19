@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_AFTERLIFE_MODEL } from '@afterlife/agents';
@@ -15,6 +15,7 @@ import { checkoutExperimentPlanSchema } from '@afterlife/experiments';
 import {
   executeAfterlifeWorkflow,
   executeCheckoutExperimentWorkflow,
+  executeRepairWorkflow,
   type AfterlifeWorkflowInput,
 } from '@afterlife/orchestration';
 
@@ -38,6 +39,25 @@ function configuredModel(): string {
   return (
     process.env.AFTERLIFE_MODEL ?? process.env.AFTERLIFE_OMEGA_MODEL ?? DEFAULT_AFTERLIFE_MODEL
   );
+}
+
+async function waitAtRepairTestStep(stepKey: string, executionMode: string): Promise<void> {
+  const blockedStep = process.env.AFTERLIFE_TEST_BLOCK_REPAIR_STEP;
+  const reachedFile = process.env.AFTERLIFE_TEST_REPAIR_STEP_REACHED_FILE;
+  const releaseFile = process.env.AFTERLIFE_TEST_REPAIR_STEP_RELEASE_FILE;
+  if (
+    process.env.NODE_ENV !== 'test' ||
+    executionMode !== 'fixture_test' ||
+    blockedStep !== stepKey ||
+    reachedFile === undefined ||
+    releaseFile === undefined
+  ) {
+    return;
+  }
+  writeFileSync(reachedFile, `${stepKey}\n`, { mode: 0o600 });
+  while (!existsSync(releaseFile)) {
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
+  }
 }
 
 export async function runAfterlifeWorker(options: WorkerOptions): Promise<WorkerResult> {
@@ -205,31 +225,71 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
               assertLease,
             });
           })()
-        : await executeAfterlifeWorkflow({
-            store: options.store,
-            artifactStore,
-            toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
-            run,
-            input: {
-              application: project.name,
-              sourceRevision: run.sourceRevision,
-              configurationHash: run.configurationHash,
-              executionMode: run.executionMode,
-              workspaceRoot,
-              qualityStatus,
-              vortexStatus,
-            } satisfies AfterlifeWorkflowInput,
-            model: options.model ?? configuredModel(),
-            signal: cancellation.signal,
-            drainSignal: drain.signal,
-            ...(options.replayResponses === undefined
-              ? {}
-              : { replayResponses: options.replayResponses }),
-            ...(options.resume === undefined ? {} : { resume: options.resume }),
-            allowLiveTirionRepair: process.env.AFTERLIFE_ALLOW_TIRION_REPAIR === 'true',
-            ...(repairAdapter === undefined ? {} : { tirionAdapterFactory: () => repairAdapter }),
-            assertLease,
-          });
+        : run.metadata.workflowType === 'repair'
+          ? await (async () => {
+              const repairWorkflows = options.store.listRepairWorkflows(run.id);
+              if (repairWorkflows.length !== 1) {
+                throw new Error('A repair run must have exactly one persisted RepairTask.');
+              }
+              const record = repairWorkflows[0];
+              if (record === undefined || workspaceRoot.length === 0) {
+                throw new Error('The persisted repair task or workspace root is unavailable.');
+              }
+              const candidateKinds: ('good' | 'bad')[] = Array.isArray(
+                record.payload.candidateKinds
+              )
+                ? record.payload.candidateKinds.filter(
+                    (kind): kind is 'good' | 'bad' => kind === 'good' || kind === 'bad'
+                  )
+                : ['good', 'bad'];
+              return executeRepairWorkflow({
+                store: options.store,
+                artifactStore,
+                toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
+                run,
+                taskId: record.taskId,
+                repoRoot: workspaceRoot,
+                workspaceRoot: resolve(workspaceRoot, '.afterlife', 'repair-experiments'),
+                ownerId,
+                candidateKinds,
+                model: options.model ?? configuredModel(),
+                ...(options.replayResponses === undefined
+                  ? {}
+                  : { replayResponses: options.replayResponses }),
+                signal: cancellation.signal,
+                drainSignal: drain.signal,
+                ...(options.resume === undefined ? {} : { resume: options.resume }),
+                ...(repairAdapter === undefined ? {} : { tirionAdapter: repairAdapter }),
+                afterStep: async (stepKey) =>
+                  await waitAtRepairTestStep(stepKey, run.executionMode),
+                assertLease,
+              });
+            })()
+          : await executeAfterlifeWorkflow({
+              store: options.store,
+              artifactStore,
+              toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
+              run,
+              input: {
+                application: project.name,
+                sourceRevision: run.sourceRevision,
+                configurationHash: run.configurationHash,
+                executionMode: run.executionMode,
+                workspaceRoot,
+                qualityStatus,
+                vortexStatus,
+              } satisfies AfterlifeWorkflowInput,
+              model: options.model ?? configuredModel(),
+              signal: cancellation.signal,
+              drainSignal: drain.signal,
+              ...(options.replayResponses === undefined
+                ? {}
+                : { replayResponses: options.replayResponses }),
+              ...(options.resume === undefined ? {} : { resume: options.resume }),
+              allowLiveTirionRepair: process.env.AFTERLIFE_ALLOW_TIRION_REPAIR === 'true',
+              ...(repairAdapter === undefined ? {} : { tirionAdapterFactory: () => repairAdapter }),
+              assertLease,
+            });
 
     const currentRun = options.store.getRun(run.id);
     if (currentRun === null) {
@@ -238,10 +298,16 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     if (currentRun.status !== 'cancelled') {
       options.store.assertWorkerLease(run.id, ownerId, lease.fencingToken);
       const campaignStatus = options.store.getExperimentCampaignForRun(run.id)?.status;
+      const repairStatus =
+        run.metadata.workflowType === 'repair'
+          ? options.store.listRepairWorkflows(run.id)[0]?.status
+          : undefined;
       const nextStatus =
         workflowResult.status === 'succeeded' &&
         (campaignStatus === undefined || campaignStatus === null || campaignStatus === 'completed')
-          ? 'completed'
+          ? repairStatus === 'blocked'
+            ? 'blocked'
+            : 'completed'
           : workflowResult.status === 'waiting'
             ? 'blocked'
             : 'failed';

@@ -15,7 +15,7 @@ npm run dev -- init --workspace .
 npm run dev -- run --workspace . --mode fixture_test --json
 ```
 
-Fixture runs use deterministic local responses and do not call external providers. For live runs, configure `GOOGLE_API_KEY`; SonarQube and Tirion checks are optional integrations. Candidate repair is disabled by default and can be explicitly enabled with `AFTERLIFE_ALLOW_TIRION_REPAIR=true`; only use it with a disposable workspace.
+Fixture runs use deterministic local responses and do not call external providers. For live agent runs, configure `GOOGLE_API_KEY`. A live repair explicitly started with `repair start` delegates candidate generation to Tirion; fixture repair uses the recorded candidate patch and regression test. SonarQube and Vortex remain optional external integrations and are reported unavailable when not configured.
 
 The registered checkout fixture at `fixtures/checkout/` is a local-only synthetic application
 with separate application and payment-ledger databases. Phase 02 interrupts only this fixture at
@@ -41,10 +41,15 @@ declared boundaries; it does not execute arbitrary application code.
 | `npm run dev -- replay <experiment-id>`                                                       | Reconstruct recorded evidence without executing the fixture                                  |
 | `npm run dev -- replay <experiment-id> --execute`                                             | Create a new attempt using the original pinned configuration                                 |
 | `npm run dev -- evidence <experiment-id> --output <directory>`                                | Export integrity-checked recorded evidence                                                   |
+| `npm run dev -- repair start <source-run-id> --mode <live\|fixture_test\|recorded_replay>`    | Start a bounded repair workflow from a completed seeded-teaching campaign                    |
+| `npm run dev -- repair inspect <task-id\|run-id> [--json]`                                    | Inspect persisted repair steps, external operations, status, and artifacts                   |
+| `npm run dev -- repair export <task-id\|run-id> [--output <file>]`                            | Export JSON evidence, Markdown review, and a reviewable patch sidecar                        |
 
 Use `--json` for machine-readable output. `--replay-file` supplies a JSON array of recorded response strings for `recorded_replay`.
 See [experiment engine](docs/experiment-engine.md), [behavioral contracts](docs/behavioral-contracts.md),
 [coverage](docs/coverage.md), and [replay](docs/replay.md) for the Phase 02 workflow and semantics.
+See [repair engine](docs/repair-engine.md), [verification policy](docs/verification-policy.md),
+and [candidate isolation](docs/candidate-isolation.md) for Phase 03 safety and review behavior.
 
 ## Phase status
 
@@ -55,6 +60,11 @@ violations and failure groups, while `seeded_teaching` recorded 10 violated expe
 invariant violations, and 28 application failure groups. Both reported zero infrastructure failure
 groups. See `STATUS.md`, `docs/acceptance.md`, and `docs/BUILD_LOG.md` for verification and evidence
 details.
+
+The Phase 03 fixture repair run measured 10/10 original failures, 4/4 controls, and 9/9 boundaries
+passing; the good candidate reached `ready_for_review` and the deliberately bad candidate was
+rejected. The good candidate is not fully verified because its expected test behavior change and
+unavailable SonarQube/Vortex evidence require human review.
 
 ## Architecture
 

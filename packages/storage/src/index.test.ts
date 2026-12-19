@@ -113,10 +113,53 @@ describe('AfterlifeStore & Migration Core', () => {
       { version: 1, name: 'initial_schema' },
       { version: 2, name: 'durable_leases_artifact_versions_and_operation_attempts' },
       { version: 3, name: 'systematic_checkout_experiment_journal' },
+      { version: 4, name: 'durable_autonomous_repair_workflows' },
     ]);
     store2.close();
 
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('persists repair workflow steps and refuses to repeat ambiguous started effects', () => {
+    const runId = seedRun();
+    const taskId = randomUUID();
+    const now = new Date().toISOString();
+    store.createRepairWorkflow({
+      taskId,
+      runId,
+      failureFingerprint: 'a'.repeat(64),
+      status: 'planned',
+      payload: { candidateId: 'candidate-fixture-good' },
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const started = store.beginRepairWorkflowStep({ taskId, stepKey: 'evidence', now });
+    expect(started.disposition).toBe('started');
+    expect(
+      store.beginRepairWorkflowStep({
+        taskId,
+        stepKey: 'evidence',
+        now: new Date(Date.parse(now) + 1).toISOString(),
+      }).disposition
+    ).toBe('ambiguous');
+    store.completeRepairWorkflowStep(taskId, 'evidence', { digest: 'b'.repeat(64) }, now);
+    expect(store.beginRepairWorkflowStep({ taskId, stepKey: 'evidence' })).toMatchObject({
+      disposition: 'completed',
+      step: { status: 'completed', result: { digest: 'b'.repeat(64) } },
+    });
+
+    store.appendRepairWorkflowEvent({
+      taskId,
+      sequenceNumber: 0,
+      occurredAt: now,
+      eventType: 'repair.started',
+      payload: { executionMode: 'fixture_test' },
+    });
+    expect(store.listRepairWorkflowEvents(taskId)).toHaveLength(1);
+    expect(store.getRepairWorkflow(taskId)?.payload).toEqual({
+      candidateId: 'candidate-fixture-good',
+    });
   });
 
   it('durably journals experiment plans, claims, events, process ownership, evaluations and recovery', () => {
