@@ -925,6 +925,12 @@ button:not(:disabled) {
   margin: 8px 0;
 }
 @media (max-width: 768px) {
+  html,
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
   .shell {
     display: block;
     height: auto;
