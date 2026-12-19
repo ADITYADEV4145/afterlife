@@ -12,6 +12,7 @@ import {
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import type { QualityStatus } from '@afterlife/domain';
 import { checkoutExperimentPlanSchema } from '@afterlife/experiments';
+import { classifyWorkerFailure, formatWorkerFailureDiagnostic } from './diagnostics.js';
 import {
   executeAfterlifeWorkflow,
   executeCheckoutExperimentWorkflow,
@@ -93,6 +94,7 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     fencingToken: lease.fencingToken,
   });
   let leaseLost = false;
+  let leaseRenewalClassification: ReturnType<typeof classifyWorkerFailure> | null = null;
   let cancelRequested = false;
   const cancellation = new AbortController();
   const drain = new AbortController();
@@ -100,7 +102,8 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     () => {
       try {
         options.store.renewWorkerLease(leaseToken());
-      } catch {
+      } catch (error) {
+        leaseRenewalClassification = classifyWorkerFailure(error);
         leaseLost = true;
         cancellation.abort();
       }
@@ -325,14 +328,43 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
       status: run.status,
       workflowStatus: workflowResult.status,
     };
-  } catch {
-    const currentRun = options.store.getRun(run.id);
+  } catch (error) {
+    const classification = leaseRenewalClassification ?? classifyWorkerFailure(error);
+    let currentRun: typeof run | null = null;
+    try {
+      currentRun = options.store.getRun(run.id);
+    } catch {
+      currentRun = null;
+    }
     let stillOwnsLease = false;
     try {
       options.store.assertWorkerLease(run.id, ownerId, lease.fencingToken);
       stillOwnsLease = true;
     } catch {
       stillOwnsLease = false;
+    }
+    if (stillOwnsLease && !cancelRequested) {
+      try {
+        const sequenceNumber =
+          (options.store.listRunEvents(run.id).at(-1)?.sequenceNumber ?? -1) + 1;
+        options.store.saveRunEvent({
+          id: randomUUID(),
+          schemaVersion: 1,
+          createdAt: new Date().toISOString(),
+          correlationId: run.id,
+          runId: run.id,
+          sequenceNumber,
+          eventType: 'worker.execution_failed',
+          payload: { ...classification },
+          sourceRevision: run.sourceRevision,
+          configurationHash: run.configurationHash,
+          executionMode: run.executionMode,
+          attemptNumber: run.attemptNumber,
+          evidenceReferences: [],
+        });
+      } catch {
+        // Diagnostics must not replace the original workflow failure.
+      }
     }
     if (
       stillOwnsLease &&
@@ -347,7 +379,9 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
       }
     }
     if (!cancelRequested) {
-      throw new Error('Workflow execution failed; sensitive provider details were not persisted.');
+      const diagnostic = formatWorkerFailureDiagnostic(classification);
+      console.error(diagnostic);
+      throw new Error(diagnostic);
     }
     return { runId: run.id, status: 'cancelled' };
   } finally {
