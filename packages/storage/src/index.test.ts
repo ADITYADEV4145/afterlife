@@ -1,0 +1,748 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { AfterlifeStore } from '../src/index.js';
+import { randomUUID } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { ExternalOperation } from '@afterlife/domain';
+
+describe('AfterlifeStore & Migration Core', () => {
+  let store: AfterlifeStore;
+
+  beforeEach(() => {
+    store = new AfterlifeStore(':memory:');
+  });
+
+  afterEach(() => {
+    store.close();
+  });
+
+  const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const validTimestamp = '2026-03-30T12:00:00Z';
+
+  const seedRun = (): string => {
+    const projectId = randomUUID();
+    store.saveProject({
+      id: projectId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_storage',
+      name: 'Storage fixture',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    });
+    const runId = randomUUID();
+    store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_storage',
+      projectId,
+      status: 'running',
+      executionMode: 'fixture_test',
+      sequenceNumber: 0,
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+    return runId;
+  };
+
+  it('supports both path string and options object constructor, and creates parent directories for file-backed databases', () => {
+    const tmpDir = join(tmpdir(), 'afterlife-test-' + randomUUID());
+    const dbFilePath = join(tmpDir, 'nested', 'test.db');
+
+    const fileStore = new AfterlifeStore({ dbPath: dbFilePath });
+    expect(existsSync(dbFilePath)).toBe(true);
+    fileStore.close();
+
+    const stringStore = new AfterlifeStore(dbFilePath);
+    const diag = stringStore.getDiagnostics();
+    expect(diag.foreignKeys).toBe(1);
+    expect(diag.synchronous).toBe(2); // FULL = 2
+    expect(diag.journalMode).toBe('wal');
+    stringStore.close();
+
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('verifies read-only diagnostics for foreign keys, synchronous mode, and journal mode', () => {
+    const diag = store.getDiagnostics();
+    expect(diag.foreignKeys).toBe(1);
+    expect(diag.synchronous).toBe(2); // FULL
+    // In-memory SQLite may report memory or delete/wal depending on build/os, but diagnostics works
+    expect(typeof diag.journalMode).toBe('string');
+  });
+
+  it('increments the durable attempt number when resuming a run', () => {
+    const runId = seedRun();
+
+    const resumed = store.beginRunResume(runId);
+
+    expect(resumed).toMatchObject({ status: 'recovering', attemptNumber: 2 });
+    expect(store.getRun(runId)).toMatchObject({ status: 'recovering', attemptNumber: 2 });
+  });
+
+  it('proves migration idempotency using a single temporary file database, reopening it, and asserting ledger version/count', () => {
+    const tmpDir = join(tmpdir(), 'afterlife-migration-' + randomUUID());
+    const dbPath = join(tmpDir, 'migration.db');
+
+    const store1 = new AfterlifeStore({ dbPath });
+    const diag1 = store1.getDiagnostics();
+    expect(diag1.foreignKeys).toBe(1);
+    expect(diag1.synchronous).toBe(2); // 2 = FULL
+    expect(diag1.journalMode).toBe('wal');
+    store1.close();
+
+    // Reopen same file database
+    const store2 = new AfterlifeStore(dbPath);
+    const diag2 = store2.getDiagnostics();
+    expect(diag2.foreignKeys).toBe(1);
+    expect(diag2.synchronous).toBe(2);
+    expect(diag2.journalMode).toBe('wal');
+
+    // Check migration ledger count and version
+    // @ts-expect-error accessing private db for ledger test
+    const ledgerRows = store2.db
+      .prepare('SELECT version, name FROM migration_ledger ORDER BY version ASC')
+      .all() as { version: number; name: string }[];
+    expect(ledgerRows).toEqual([
+      { version: 1, name: 'initial_schema' },
+      { version: 2, name: 'durable_leases_artifact_versions_and_operation_attempts' },
+      { version: 3, name: 'systematic_checkout_experiment_journal' },
+      { version: 4, name: 'durable_autonomous_repair_workflows' },
+    ]);
+    store2.close();
+
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('persists repair workflow steps and refuses to repeat ambiguous started effects', () => {
+    const runId = seedRun();
+    const taskId = randomUUID();
+    const now = new Date().toISOString();
+    store.createRepairWorkflow({
+      taskId,
+      runId,
+      failureFingerprint: 'a'.repeat(64),
+      status: 'planned',
+      payload: { candidateId: 'candidate-fixture-good' },
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const started = store.beginRepairWorkflowStep({ taskId, stepKey: 'evidence', now });
+    expect(started.disposition).toBe('started');
+    expect(
+      store.beginRepairWorkflowStep({
+        taskId,
+        stepKey: 'evidence',
+        now: new Date(Date.parse(now) + 1).toISOString(),
+      }).disposition
+    ).toBe('ambiguous');
+    store.completeRepairWorkflowStep(taskId, 'evidence', { digest: 'b'.repeat(64) }, now);
+    expect(store.beginRepairWorkflowStep({ taskId, stepKey: 'evidence' })).toMatchObject({
+      disposition: 'completed',
+      step: { status: 'completed', result: { digest: 'b'.repeat(64) } },
+    });
+
+    store.appendRepairWorkflowEvent({
+      taskId,
+      sequenceNumber: 0,
+      occurredAt: now,
+      eventType: 'repair.started',
+      payload: { executionMode: 'fixture_test' },
+    });
+    expect(store.listRepairWorkflowEvents(taskId)).toHaveLength(1);
+    expect(store.getRepairWorkflow(taskId)?.payload).toEqual({
+      candidateId: 'candidate-fixture-good',
+    });
+  });
+
+  it('durably journals experiment plans, claims, events, process ownership, evaluations and recovery', () => {
+    const runId = seedRun();
+    const campaignId = randomUUID();
+    const experimentId = 'a'.repeat(64);
+    const now = validTimestamp;
+    store.saveExperimentCampaign({
+      id: campaignId,
+      runId,
+      fixtureId: 'checkout',
+      variant: 'reference',
+      contractVersion: '1.0.0',
+      fixtureRevision: validSha,
+      planDigest: 'b'.repeat(64),
+      planJson: { fixtureId: 'checkout', caseCount: 1 },
+      status: 'planned',
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.saveExperimentCase({
+      experimentId,
+      campaignId,
+      runId,
+      caseDigest: 'c'.repeat(64),
+      caseClass: 'control',
+      boundaryId: null,
+      status: 'planned',
+      planJson: { scenario: 'normal_success' },
+      activeAttemptId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const firstAttemptId = randomUUID();
+    const firstAttempt = store.beginExperimentCaseAttempt({
+      experimentId,
+      attemptId: firstAttemptId,
+      ownerId: 'worker-one',
+      startedAt: now,
+    });
+    expect(firstAttempt).toMatchObject({ attemptId: firstAttemptId, status: 'claimed' });
+    const ownerToken = randomUUID();
+    store.registerExperimentOwnedProcess({
+      attemptId: firstAttemptId,
+      pid: process.pid,
+      ownerToken,
+      executablePath: process.execPath,
+      startedAt: now,
+    });
+    store.appendExperimentCaseEvent({
+      eventId: randomUUID(),
+      attemptId: firstAttemptId,
+      occurredAt: now,
+      eventType: 'fixture_boundary_observed',
+      payload: { boundaryId: 'before_payment_commit' },
+    });
+    expect(store.listExperimentCaseEvents(firstAttemptId)).toHaveLength(1);
+    expect(store.listActiveExperimentOwnedProcesses(runId)).toMatchObject([
+      { attemptId: firstAttemptId, ownerToken, pid: process.pid },
+    ]);
+    store.markExperimentOwnedProcessStopped(firstAttemptId, process.pid, now);
+    store.interruptExperimentCaseAttempt({
+      attemptId: firstAttemptId,
+      ownerId: 'worker-one',
+      interruptedAt: now,
+      resultJson: { reason: 'worker_restarted' },
+    });
+    expect(store.getExperimentCase(experimentId)).toMatchObject({
+      status: 'planned',
+      activeAttemptId: null,
+    });
+
+    const secondAttemptId = randomUUID();
+    const secondAttempt = store.beginExperimentCaseAttempt({
+      experimentId,
+      attemptId: secondAttemptId,
+      ownerId: 'worker-two',
+      startedAt: now,
+    });
+    expect(secondAttempt).toMatchObject({ attemptNumber: 2, status: 'claimed' });
+    const evaluation = {
+      invariantId: 'I1' as const,
+      contractVersion: '1.0.0',
+      experimentId,
+      attemptId: secondAttemptId,
+      expected: { paymentCount: 1 },
+      observed: { paymentCount: 1 },
+      outcome: 'passed' as const,
+      explanation: 'One logical payment was recorded.',
+      evidenceReferences: ['artifact:synthetic'],
+    };
+    store.completeExperimentCaseAttempt({
+      attemptId: secondAttemptId,
+      experimentId,
+      ownerId: 'worker-two',
+      status: 'completed',
+      outcome: 'passed',
+      finishedAt: now,
+      resultJson: { outcome: 'passed' },
+      artifactId: null,
+      artifactDigest: null,
+      evaluations: [
+        {
+          evaluationId: randomUUID(),
+          attemptId: secondAttemptId,
+          invariantId: 'I1',
+          outcome: 'passed',
+          payload: evaluation,
+        },
+      ],
+      finalCaseStatus: 'completed',
+    });
+    expect(store.getExperimentCase(experimentId)).toMatchObject({ status: 'completed' });
+    expect(store.listExperimentCaseAttempts(experimentId)).toMatchObject([
+      { attemptId: firstAttemptId, status: 'interrupted' },
+      { attemptId: secondAttemptId, status: 'completed', outcome: 'passed' },
+    ]);
+    expect(store.listExperimentInvariantEvaluations(campaignId)).toMatchObject([
+      { attemptId: secondAttemptId, invariantId: 'I1', outcome: 'passed' },
+    ]);
+  });
+
+  it('supports typed round-trips for projects, runs, checkpoints, and other records with Zod validation', () => {
+    const projId = randomUUID();
+    const project = store.saveProject({
+      id: projId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      name: 'Integration Project',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    });
+
+    expect(store.getProject(projId)).toEqual(project);
+    expect(store.listProjects()).toHaveLength(1);
+
+    const runId = randomUUID();
+    const run = store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      projectId: projId,
+      status: 'created',
+      executionMode: 'live',
+      sequenceNumber: 0,
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+
+    expect(store.getRun(runId)).toEqual(run);
+    expect(store.listRuns(projId)).toHaveLength(1);
+
+    // Test explicit run-status update using domain transition function
+    const updatedRun = store.updateRunStatus(runId, 'running', 1);
+    expect(updatedRun.status).toBe('running');
+    expect(updatedRun.sequenceNumber).toBe(1);
+    expect(store.getRun(runId)?.status).toBe('running');
+
+    const cp1 = store.saveWorkflowCheckpoint({
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      runId,
+      sequenceNumber: 1,
+      nodeId: 'node_init',
+      stateData: { step: 'init' },
+      completedNodes: [],
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      executionMode: 'live',
+      attemptNumber: 1,
+      evidenceReferences: [],
+    });
+
+    expect(store.listWorkflowCheckpoints(runId)).toHaveLength(1);
+    expect(store.getWorkflowCheckpoint(cp1.id)).toEqual(cp1);
+    expect(store.getLatestCheckpoint(runId)?.nodeId).toBe('node_init');
+
+    // Enforce strictly increasing sequence numbers for checkpoints
+    expect(() => {
+      store.saveWorkflowCheckpoint({
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_1',
+        runId,
+        sequenceNumber: 1, // equal to last
+        nodeId: 'node_next',
+        stateData: {},
+        completedNodes: ['node_init'],
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        executionMode: 'live',
+        attemptNumber: 1,
+        evidenceReferences: [],
+      });
+    }).toThrow();
+
+    expect(() => {
+      store.saveWorkflowCheckpoint({
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_1',
+        runId,
+        sequenceNumber: 0, // less than last
+        nodeId: 'node_next',
+        stateData: {},
+        completedNodes: ['node_init'],
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        executionMode: 'live',
+        attemptNumber: 1,
+        evidenceReferences: [],
+      });
+    }).toThrow();
+  });
+
+  it('enforces legal run status transitions via transitionRunStatus and rejects illegal transitions', () => {
+    const projId = randomUUID();
+    store.saveProject({
+      id: projId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      name: 'Status Project',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    });
+
+    const runId = randomUUID();
+    store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      projectId: projId,
+      status: 'created',
+      executionMode: 'live',
+      sequenceNumber: 0,
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+
+    const updated = store.updateRunStatus(runId, 'running');
+    expect(updated.status).toBe('running');
+
+    // Illegal transition from 'running' to 'created'
+    expect(() => {
+      store.updateRunStatus(runId, 'created');
+    }).toThrow(/Invalid run status transition/);
+  });
+
+  it('rejects duplicate project IDs without replacing the original record', () => {
+    const projId = randomUUID();
+    const project = {
+      id: projId,
+      schemaVersion: 1 as const,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      name: 'Original Project',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    };
+
+    store.saveProject(project);
+
+    expect(() => {
+      store.saveProject({
+        ...project,
+        name: 'Duplicate Project',
+      });
+    }).toThrow(/Duplicate record ID/);
+
+    expect(store.getProject(projId)?.name).toBe('Original Project');
+  });
+
+  it('handles append-only run events with monotonic ordering, uniqueness, and trigger protection against update and delete', () => {
+    const projId = randomUUID();
+    store.saveProject({
+      id: projId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      name: 'Event Project',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    });
+
+    const runId = randomUUID();
+    store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      projectId: projId,
+      status: 'running',
+      executionMode: 'live',
+      sequenceNumber: 0,
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+
+    const eventId1 = randomUUID();
+    store.saveRunEvent({
+      id: eventId1,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_1',
+      runId,
+      sequenceNumber: 1,
+      eventType: 'started',
+      payload: {},
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      executionMode: 'live',
+      attemptNumber: 1,
+      evidenceReferences: [],
+    });
+
+    expect(store.listRunEvents(runId)).toHaveLength(1);
+
+    // Reject non-monotonic sequence numbers (e.g. sequence number 1 or 0 when last was 1)
+    expect(() => {
+      store.saveRunEvent({
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_1',
+        runId,
+        sequenceNumber: 1, // equal to last
+        eventType: 'eq_seq',
+        payload: {},
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        executionMode: 'live',
+        attemptNumber: 1,
+        evidenceReferences: [],
+      });
+    }).toThrow();
+
+    expect(() => {
+      store.saveRunEvent({
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_1',
+        runId,
+        sequenceNumber: 0, // less than last
+        eventType: 'lower_seq',
+        payload: {},
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        executionMode: 'live',
+        attemptNumber: 1,
+        evidenceReferences: [],
+      });
+    }).toThrow();
+
+    // Verify database triggers prevent run-event UPDATE or DELETE
+    expect(() => {
+      // @ts-expect-error db exec
+      store.db
+        .prepare('UPDATE run_events SET event_type = ? WHERE id = ?')
+        .run('updated', eventId1);
+    }).toThrow();
+
+    expect(() => {
+      // @ts-expect-error db exec
+      store.db.prepare('DELETE FROM run_events WHERE id = ?').run(eventId1);
+    }).toThrow();
+
+    expect(store.listRunEvents(runId)).toHaveLength(1);
+  });
+
+  it('supports transactions with commit on success and rollback/rethrow on failure, and rejects async callbacks', () => {
+    const projId = randomUUID();
+
+    // Successful synchronous transaction
+    store.transaction(() => {
+      store.saveProject({
+        id: projId,
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_1',
+        name: 'Tx Project',
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        evidenceReferences: [],
+      });
+    });
+
+    expect(store.getProject(projId)).not.toBeNull();
+
+    // Reject async / Promise-returning callbacks at runtime
+    expect(() => {
+      // @ts-expect-error async transaction callbacks are rejected by the public signature
+      store.transaction(async () => {
+        return 123;
+      });
+    }).toThrow(/Async callbacks are not permitted/);
+
+    const projId2 = randomUUID();
+    // Failed transaction rolls back
+    expect(() => {
+      store.transaction(() => {
+        store.saveProject({
+          id: projId2,
+          schemaVersion: 1,
+          createdAt: validTimestamp,
+          correlationId: 'corr_1',
+          name: 'Rollback Project',
+          sourceRevision: 'rev_1',
+          configurationHash: validSha,
+          evidenceReferences: [],
+        });
+        throw new Error('Simulated failure');
+      });
+    }).toThrow('Simulated failure');
+
+    expect(store.getProject(projId2)).toBeNull();
+  });
+
+  it('acquires, renews, expires, and fences durable worker leases', () => {
+    const runId = seedRun();
+    const start = '2026-03-30T12:00:00.000Z';
+    const first = store.acquireWorkerLease({
+      runId,
+      ownerId: 'worker-a',
+      leaseDurationMs: 1_000,
+      now: start,
+    });
+    expect(first?.fencingToken).toBe(1);
+    expect(
+      store.acquireWorkerLease({
+        runId,
+        ownerId: 'worker-b',
+        leaseDurationMs: 1_000,
+        now: start,
+      })
+    ).toBeNull();
+
+    const second = store.acquireWorkerLease({
+      runId,
+      ownerId: 'worker-b',
+      leaseDurationMs: 1_000,
+      now: '2026-03-30T12:00:01.001Z',
+    });
+    expect(second?.fencingToken).toBe(2);
+    expect(() => store.assertWorkerLease(runId, 'worker-a', 1, '2026-03-30T12:00:01.002Z')).toThrow(
+      /expired or fenced/
+    );
+
+    const renewed = store.renewWorkerLease({
+      runId,
+      ownerId: 'worker-b',
+      fencingToken: 2,
+      leaseDurationMs: 1_000,
+      now: '2026-03-30T12:00:01.500Z',
+    });
+    expect(renewed.expiresAt).toBe('2026-03-30T12:00:02.500Z');
+    store.releaseWorkerLease(runId, 'worker-b', 2, '2026-03-30T12:00:02.000Z');
+    expect(() => store.assertWorkerLease(runId, 'worker-b', 2, '2026-03-30T12:00:02.001Z')).toThrow(
+      /expired or fenced/
+    );
+  });
+
+  it('holds ambiguous external operations and preserves known-failure attempt history', () => {
+    const runId = seedRun();
+    const operation: ExternalOperation = {
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_storage',
+      runId,
+      logicalKey: 'fixture:effect',
+      serviceName: 'fixture',
+      operationName: 'apply_effect',
+      status: 'planned',
+      attemptNumber: 1,
+      executionMode: 'fixture_test',
+      payload: {},
+      evidenceReferences: [],
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+    };
+
+    const first = store.beginExternalOperation(operation, validTimestamp);
+    expect(first.disposition).toBe('started');
+    if (first.disposition !== 'started') throw new Error('Expected first operation to start');
+    const ambiguous = store.beginExternalOperation(operation, '2026-03-30T12:00:01Z');
+    expect(ambiguous.disposition).toBe('ambiguous');
+    if (ambiguous.disposition !== 'ambiguous')
+      throw new Error('Expected the started operation to be ambiguous');
+    expect(ambiguous.operation.status).toBe('unknown');
+    expect(store.listExternalOperations(runId)).toHaveLength(1);
+
+    store.transitionExternalOperation(first.operation.id, 'reconciled', {}, '2026-03-30T12:00:02Z');
+    expect(store.beginExternalOperation(operation, '2026-03-30T12:00:03Z').disposition).toBe(
+      'already_completed'
+    );
+
+    const interruptedOperation: ExternalOperation = {
+      ...operation,
+      logicalKey: 'fixture:interrupted',
+    };
+    const interrupted = store.beginExternalOperation(interruptedOperation, validTimestamp);
+    if (interrupted.disposition !== 'started')
+      throw new Error('Expected interrupted fixture to start');
+    store.transitionExternalOperation(
+      interrupted.operation.id,
+      'interrupted',
+      {},
+      '2026-03-30T12:00:04Z'
+    );
+    expect(
+      store.beginExternalOperation(interruptedOperation, '2026-03-30T12:00:05Z').disposition
+    ).toBe('ambiguous');
+
+    const retryOperation: ExternalOperation = { ...operation, logicalKey: 'fixture:known-failure' };
+    const retryFirst = store.beginExternalOperation(retryOperation, validTimestamp);
+    if (retryFirst.disposition !== 'started') throw new Error('Expected retry fixture to start');
+    store.transitionExternalOperation(
+      retryFirst.operation.id,
+      'failed',
+      {},
+      '2026-03-30T12:00:05Z'
+    );
+    const retry = store.beginExternalOperation(retryOperation, '2026-03-30T12:00:06Z');
+    expect(retry.disposition).toBe('started');
+    if (retry.disposition !== 'started') throw new Error('Expected failed operation to be retried');
+    expect(retry.operation.attemptNumber).toBe(2);
+    expect(store.listExternalOperations(runId)).toHaveLength(4);
+  });
+
+  it('rejects persisted prompt and private-reasoning fields without writing their values', () => {
+    const projectId = randomUUID();
+    store.saveProject({
+      id: projectId,
+      schemaVersion: 1,
+      createdAt: validTimestamp,
+      correlationId: 'corr_storage',
+      name: 'No private reasoning',
+      sourceRevision: 'rev_1',
+      configurationHash: validSha,
+      evidenceReferences: [],
+    });
+    const runId = randomUUID();
+
+    expect(() =>
+      store.saveRun({
+        id: runId,
+        schemaVersion: 1,
+        createdAt: validTimestamp,
+        correlationId: 'corr_storage',
+        projectId,
+        status: 'created',
+        executionMode: 'fixture_test',
+        sequenceNumber: 0,
+        sourceRevision: 'rev_1',
+        configurationHash: validSha,
+        attemptNumber: 1,
+        evidenceReferences: [],
+        metadata: { private_reasoning: 'do not persist this text' },
+      })
+    ).toThrow(/Private prompt or reasoning data/);
+    expect(store.getRun(runId)).toBeNull();
+  });
+});

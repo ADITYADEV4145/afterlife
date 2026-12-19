@@ -1,0 +1,993 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  executionModeSchema,
+  compareCodeUnits,
+  trustedChildPath,
+  type Project,
+} from '@afterlife/domain';
+import { DEFAULT_AFTERLIFE_MODEL, createExecutionProvider } from '@afterlife/agents';
+import { AfterlifeStore, RunArtifactStore, exportRunEventsJsonl } from '@afterlife/storage';
+import { resolveExecutable, TirionAdapter, VortexAdapter } from '@afterlife/integrations';
+import { runAfterlifeWorker } from '@afterlife/worker';
+import { ProviderRegistry } from '@future-agi/omega-core';
+import { buildRepairEvidencePackage } from '@afterlife/repair';
+import {
+  CHECKOUT_CONTRACT,
+  DEFAULT_EXPERIMENT_BUDGET,
+  buildCheckoutCampaignReport,
+  checkoutCampaignPlanFromJson,
+  checkoutFixtureRevision,
+  checkoutVariantSchema,
+  createCheckoutExperimentPlan,
+  experimentBudgetSchema,
+  replayExperimentWithExecution,
+  replayRecordedExperiment,
+  type ExperimentBudget,
+  type RunCheckoutCampaignOptions,
+} from '@afterlife/experiments';
+
+const COMMANDS = [
+  'doctor',
+  'init',
+  'run',
+  'status',
+  'runs',
+  'resume',
+  'events',
+  'inspect',
+  'export',
+  'cancel',
+  'plan',
+  'experiment',
+  'matrix',
+  'failures',
+  'replay',
+  'evidence',
+  'repair',
+] as const;
+
+function optionValue(args: readonly string[], name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index === -1 ? undefined : args[index + 1];
+}
+
+function hasFlag(args: readonly string[], name: string): boolean {
+  return args.includes(name);
+}
+
+function workspaceRoot(args: readonly string[]): string {
+  return realpathSync(resolve(optionValue(args, '--workspace') ?? process.cwd()));
+}
+
+function databasePath(root: string): string {
+  return resolve(process.env.AFTERLIFE_DB_PATH ?? join(root, '.afterlife', 'afterlife.sqlite'));
+}
+
+function configuredModel(): string {
+  return (
+    process.env.AFTERLIFE_MODEL ?? process.env.AFTERLIFE_OMEGA_MODEL ?? DEFAULT_AFTERLIFE_MODEL
+  );
+}
+
+function artifactsPath(dbPath: string): string {
+  return resolve(process.env.AFTERLIFE_ARTIFACTS_DIR ?? join(dirname(dbPath), 'artifacts'));
+}
+
+function runIdArg(args: readonly string[]): string {
+  const runId = args[0];
+  if (runId === undefined || runId.startsWith('--')) {
+    throw new Error('A run ID is required.');
+  }
+  return runId;
+}
+
+function currentRevision(root: string): string {
+  const git = resolveExecutable('git');
+  if (git === undefined) {
+    return 'unavailable';
+  }
+  const env = gitEnvironment(git);
+  try {
+    const revision = execFileSync(git, ['-C', root, 'rev-parse', 'HEAD'], {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      maxBuffer: 4096,
+      shell: false,
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return revision.length > 0 ? revision : 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+function gitEnvironment(git: string): NodeJS.ProcessEnv {
+  return {
+    PATH: trustedChildPath([git]),
+    ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
+    ...(process.env.LANG === undefined ? {} : { LANG: process.env.LANG }),
+  };
+}
+
+function workspaceDigest(root: string, git: string): string {
+  const env = gitEnvironment(git);
+  const diff = execFileSync(git, ['-C', root, 'diff', '--binary', 'HEAD', '--'], {
+    cwd: root,
+    env,
+    maxBuffer: 64 * 1024 * 1024,
+    shell: false,
+    timeout: 10_000,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const untracked = execFileSync(
+    git,
+    ['-C', root, 'ls-files', '--others', '--exclude-standard', '-z'],
+    {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      shell: false,
+      timeout: 10_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }
+  )
+    .split('\0')
+    .filter((path) => path.length > 0)
+    .sort(compareCodeUnits);
+  const hasher = createHash('sha256').update(diff);
+  for (const path of untracked) {
+    const absolutePath = resolve(root, path);
+    const relativePath = relative(root, absolutePath);
+    if (relativePath === '..' || relativePath.startsWith(`..${sep}`)) {
+      throw new Error('Untracked workspace path escapes its root.');
+    }
+    hasher.update('\0').update(path).update('\0').update(readFileSync(absolutePath));
+  }
+  return hasher.digest('hex');
+}
+
+function createConfigurationHash(root: string, model: string): string {
+  const git = resolveExecutable('git');
+  const workingTree = git === undefined ? 'unavailable' : workspaceDigest(root, git);
+  return createHash('sha256')
+    .update(JSON.stringify({ project: basename(root), model, workingTree, schemaVersion: 1 }))
+    .digest('hex');
+}
+
+function getOrCreateProject(store: AfterlifeStore, root: string, model: string): Project {
+  const name = basename(root);
+  const existing = store.listProjects().find((project) => project.name === name);
+  if (existing !== undefined) {
+    return existing;
+  }
+
+  const now = new Date().toISOString();
+  const project: Project = {
+    id: randomUUID(),
+    schemaVersion: 1,
+    createdAt: now,
+    correlationId: randomUUID(),
+    name,
+    description: 'AFTERLIFE resilience-evaluation target',
+    sourceRevision: currentRevision(root),
+    configurationHash: createConfigurationHash(root, model),
+    evidenceReferences: [],
+  };
+  return store.saveProject(project);
+}
+
+function createRun(
+  store: AfterlifeStore,
+  project: Project,
+  mode: ReturnType<typeof executionModeSchema.parse>,
+  root: string,
+  options: {
+    readonly id?: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+    readonly sourceRevision?: string;
+    readonly configurationHash?: string;
+  } = {}
+): string {
+  const id = options.id ?? randomUUID();
+  const now = new Date().toISOString();
+  store.saveRun({
+    id,
+    schemaVersion: 1,
+    createdAt: now,
+    correlationId: id,
+    projectId: project.id,
+    status: 'created',
+    executionMode: mode,
+    sequenceNumber: 0,
+    sourceRevision: options.sourceRevision ?? project.sourceRevision,
+    configurationHash: options.configurationHash ?? project.configurationHash,
+    attemptNumber: 1,
+    evidenceReferences: [],
+    metadata: { workspaceRoot: root, ...options.metadata },
+  });
+  return id;
+}
+
+function integerOption(args: readonly string[], name: string, fallback: number): number {
+  const value = optionValue(args, name);
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    throw new Error(`${name} must be a safe integer.`);
+  }
+  return parsed;
+}
+
+function experimentBudgetFromArgs(args: readonly string[]): ExperimentBudget {
+  return experimentBudgetSchema.parse({
+    ...DEFAULT_EXPERIMENT_BUDGET,
+    maxUniqueCases: integerOption(args, '--max-cases', DEFAULT_EXPERIMENT_BUDGET.maxUniqueCases),
+    maxRepetitions: integerOption(args, '--repetitions', DEFAULT_EXPERIMENT_BUDGET.maxRepetitions),
+    maxConcurrency: integerOption(args, '--concurrency', DEFAULT_EXPERIMENT_BUDGET.maxConcurrency),
+    maxExperimentDurationMs: integerOption(
+      args,
+      '--experiment-timeout-ms',
+      DEFAULT_EXPERIMENT_BUDGET.maxExperimentDurationMs
+    ),
+    maxTotalRunDurationMs: integerOption(
+      args,
+      '--run-timeout-ms',
+      DEFAULT_EXPERIMENT_BUDGET.maxTotalRunDurationMs
+    ),
+    maxRetainedArtifacts: integerOption(
+      args,
+      '--max-artifacts',
+      DEFAULT_EXPERIMENT_BUDGET.maxRetainedArtifacts
+    ),
+  });
+}
+
+function createCheckoutPlan(args: readonly string[], runId = randomUUID()) {
+  return createCheckoutExperimentPlan({
+    runId,
+    variant: checkoutVariantSchema.parse(optionValue(args, '--variant') ?? 'reference'),
+    fixtureRevision: checkoutFixtureRevision(),
+    seed: integerOption(args, '--seed', 42),
+    contract: CHECKOUT_CONTRACT,
+    budget: experimentBudgetFromArgs(args),
+  });
+}
+
+function checkoutCampaignOptions(
+  store: AfterlifeStore,
+  dbPath: string,
+  runId: string
+): {
+  readonly options: RunCheckoutCampaignOptions;
+  readonly artifactStore: RunArtifactStore;
+} {
+  const run = store.getRun(runId);
+  const campaign = store.getExperimentCampaignForRun(runId);
+  if (run === null || campaign === null) {
+    throw new Error('Checkout experiment campaign was not found.');
+  }
+  const plan = checkoutCampaignPlanFromJson(campaign.planJson);
+  const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+  return {
+    artifactStore,
+    options: {
+      store,
+      artifactStore,
+      plan,
+      sourceRevision: run.sourceRevision,
+      configurationHash: run.configurationHash,
+      runAttemptNumber: run.attemptNumber,
+      ownerId: `report-${process.pid}`,
+      workspaceRoot: resolve(dirname(dbPath), 'checkout-experiments'),
+      preferredCaseIds: [],
+    },
+  };
+}
+
+function matrixText(matrix: ReturnType<typeof buildCheckoutCampaignReport>['matrix']): string {
+  const cases = matrix.experiments;
+  const invariants = matrix.invariants;
+  const recovery = matrix.recovery;
+  return [
+    `Boundary coverage: ${(matrix.boundaries.coverage * 100).toFixed(1)}% (${matrix.boundaries.observed.length}/${matrix.boundaries.reachable.length})`,
+    `Cases: ${cases.completedCases}/${cases.uniqueCases} completed; ${cases.passedCases} passed; ${cases.violatedCases} violated; ${cases.inconclusiveCases} inconclusive; ${cases.unreachableCases} unreachable; ${cases.unattemptedCases} unattempted.`,
+    `Attempts: ${cases.attempts}; ${cases.repetitions} repetitions; ${cases.confirmedViolations} confirmed violating cases.`,
+    `Invariants: ${invariants.passed} passed; ${invariants.violated} violated; ${invariants.inconclusive} inconclusive; ${invariants.notApplicable} not applicable.`,
+    `Recovery: ${recovery.recoveredAttempts}/${recovery.attemptedInterruptionCases} interruption cases recovered; ${recovery.workerInterruptedAttempts} worker-interrupted attempts; ${recovery.recoveryViolations} recovery violations.`,
+    `Declared boundaries: ${matrix.boundaries.declared.join(', ')}`,
+    `Observed boundaries: ${matrix.boundaries.observed.join(', ') || 'none'}`,
+  ].join('\n');
+}
+
+function failuresText(
+  failures: ReturnType<typeof buildCheckoutCampaignReport>['failures']
+): string {
+  if (failures.length === 0) return 'No failure groups recorded.';
+  return failures
+    .map(
+      (failure) =>
+        `${failure.kind} ${failure.invariantId ?? 'infrastructure'} ${failure.classification} ` +
+        `attempts=${failure.attemptCount} violations=${failure.violationCount} ` +
+        `reproduction=${(failure.reproductionRate * 100).toFixed(1)}% fingerprint=${failure.fingerprint}`
+    )
+    .join('\n');
+}
+
+function readReplayResponses(path: string | undefined): readonly string[] | undefined {
+  if (path === undefined || path.length === 0) {
+    return undefined;
+  }
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (!Array.isArray(value) || !value.every((response) => typeof response === 'string')) {
+    throw new Error('Replay file must contain an array of recorded response strings.');
+  }
+  return value;
+}
+
+function writeOutput(value: unknown, json: boolean, outputPath?: string): void {
+  const output =
+    typeof value === 'string' && !json ? value : (JSON.stringify(value, null, 2) ?? 'null');
+  if (outputPath !== undefined) {
+    const target = resolve(outputPath);
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    const temporaryPath = `${target}.${randomUUID()}.tmp`;
+    writeFileSync(temporaryPath, `${output}\n`, { flag: 'wx', mode: 0o600 });
+    renameSync(temporaryPath, target);
+    return;
+  }
+  console.log(output);
+}
+
+async function doctor(root: string, json: boolean): Promise<void> {
+  const tirion = new TirionAdapter({
+    executable: process.env.TIRION_PATH || 'tirion',
+    workspaceRoots: [root],
+  });
+  const tirionDetected = tirion.executable !== undefined;
+  let tirionDoctor: Awaited<ReturnType<TirionAdapter['doctor']>> | undefined;
+  let vortexStatus: Awaited<ReturnType<TirionAdapter['vortexStatus']>> = { status: 'unknown' };
+  if (tirionDetected) {
+    try {
+      tirionDoctor = await tirion.doctor(root);
+    } catch {
+      tirionDoctor = { available: false, missingProvider: false, exitCode: null };
+    }
+    try {
+      vortexStatus = await new VortexAdapter(tirion).detect(root);
+    } catch {
+      vortexStatus = { status: 'unavailable' };
+    }
+  }
+
+  const model = configuredModel();
+  let omega: {
+    readonly available: boolean;
+    readonly providerId?: string;
+    readonly registered: boolean;
+    readonly credentialConfigured: boolean;
+  };
+  try {
+    const provider = createExecutionProvider('live', model);
+    const providers = new ProviderRegistry().register(provider);
+    omega = {
+      available: true,
+      providerId: provider.id,
+      registered: providers.has(provider.id),
+      credentialConfigured: Boolean(process.env.GOOGLE_API_KEY),
+    };
+  } catch {
+    omega = {
+      available: false,
+      registered: false,
+      credentialConfigured: Boolean(process.env.GOOGLE_API_KEY),
+    };
+  }
+  const missingSonarRequirements = [
+    ...(process.env.SONAR_TOKEN ? [] : ['SONAR_TOKEN']),
+    ...(process.env.SONAR_PROJECT_KEY ? [] : ['SONAR_PROJECT_KEY']),
+  ];
+
+  const store = new AfterlifeStore(':memory:');
+  const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+  const result = {
+    node: {
+      version: process.versions.node,
+      supported:
+        nodeMajor !== undefined &&
+        nodeMinor !== undefined &&
+        (nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 18)),
+    },
+    tirion: {
+      detected: tirionDetected,
+      ...(tirion.executable === undefined ? {} : { executable: tirion.executable }),
+      doctorAvailable: tirionDoctor?.available ?? false,
+      missingProvider: tirionDoctor?.missingProvider ?? false,
+    },
+    omega: {
+      ...omega,
+      defaultModel: model,
+    },
+    sonarqube: {
+      configured: missingSonarRequirements.length === 0,
+      missingRequirements: missingSonarRequirements,
+    },
+    vortex: vortexStatus,
+    storage: store.getDiagnostics(),
+  };
+  store.close();
+  writeOutput(result, json);
+  if (!result.node.supported || !result.tirion.detected || !result.omega.registered) {
+    process.exitCode = 1;
+  }
+}
+
+async function runOrResume(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  resumeRunId?: string
+): Promise<void> {
+  const runId =
+    resumeRunId ??
+    createRun(
+      store,
+      getOrCreateProject(store, root, optionValue(args, '--model') ?? configuredModel()),
+      executionModeSchema.parse(optionValue(args, '--mode') ?? 'live'),
+      root
+    );
+  const replayResponses = readReplayResponses(optionValue(args, '--replay-file'));
+  const result = await runAfterlifeWorker({
+    store,
+    runId,
+    artifactsRoot: artifactsPath(dbPath),
+    resume: resumeRunId !== undefined,
+    model: optionValue(args, '--model') ?? configuredModel(),
+    ...(replayResponses === undefined ? {} : { replayResponses }),
+  });
+  writeOutput(result, hasFlag(args, '--json'));
+  if (result.status === 'failed') {
+    process.exitCode = 1;
+  }
+}
+
+function findRepairWorkflow(store: AfterlifeStore, identifier: string) {
+  const byTask = store.getRepairWorkflow(identifier);
+  if (byTask !== null) return byTask;
+  return store.listRepairWorkflows(identifier)[0] ?? null;
+}
+
+async function handleRepairCommand(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const action = args[0];
+  if (action === 'start') {
+    const sourceRunId = args[1];
+    const modeValue = optionValue(args, '--mode');
+    if (sourceRunId === undefined || modeValue === undefined) {
+      throw new Error(
+        'Usage: afterlife repair start <source-run-id> --mode <live|fixture_test|recorded_replay>.'
+      );
+    }
+    const sourceRun = store.getRun(sourceRunId);
+    const campaign = store.getExperimentCampaignForRun(sourceRunId);
+    if (
+      sourceRun === null ||
+      sourceRun.status !== 'completed' ||
+      campaign === null ||
+      campaign.status !== 'completed'
+    ) {
+      throw new Error('Repair requires a completed Phase 02 campaign.');
+    }
+    const mode = executionModeSchema.parse(modeValue);
+    const model = optionValue(args, '--model') ?? configuredModel();
+    const project = getOrCreateProject(store, root, model);
+    const runId = createRun(store, project, mode, root, {
+      sourceRevision: sourceRun.sourceRevision,
+      configurationHash: createConfigurationHash(root, model),
+      metadata: {
+        workflowType: 'repair',
+        sourceExperimentRunId: sourceRunId,
+      },
+    });
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const evidence = buildRepairEvidencePackage({
+      store,
+      artifactStore,
+      repairRunId: runId,
+      sourceExperimentRunId: sourceRunId,
+      sourceRoot: root,
+    });
+    const requestedCandidates = optionValue(args, '--candidates');
+    const candidateKinds: ('good' | 'bad')[] =
+      requestedCandidates === undefined
+        ? ['good', 'bad']
+        : requestedCandidates.split(',').map((kind) => {
+            if (kind !== 'good' && kind !== 'bad') {
+              throw new Error('--candidates must contain good, bad, or both.');
+            }
+            return kind;
+          });
+    if (
+      candidateKinds.length === 0 ||
+      candidateKinds.length > 2 ||
+      new Set(candidateKinds).size !== candidateKinds.length
+    ) {
+      throw new Error('--candidates must contain good, bad, or both.');
+    }
+    const createdAt = new Date().toISOString();
+    store.createRepairWorkflow({
+      taskId: evidence.task.taskId,
+      runId,
+      failureFingerprint: evidence.task.failureFingerprint,
+      status: 'planned',
+      payload: { task: evidence.task, candidateKinds },
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const result = await runAfterlifeWorker({
+      store,
+      runId,
+      artifactsRoot: artifactsPath(dbPath),
+      model,
+    });
+    writeOutput(
+      {
+        runId,
+        taskId: evidence.task.taskId,
+        sourceExperimentRunId: sourceRunId,
+        executionMode: mode,
+        candidateKinds,
+        result,
+      },
+      json,
+      optionValue(args, '--output')
+    );
+    if (result.status === 'failed') process.exitCode = 1;
+    return;
+  }
+  if (action === 'inspect') {
+    const identifier = args[1];
+    if (identifier === undefined)
+      throw new Error('Usage: afterlife repair inspect <task-id|run-id>.');
+    const workflow = findRepairWorkflow(store, identifier);
+    if (workflow === null) throw new Error('Repair workflow was not found.');
+    const artifacts = store.listArtifacts(workflow.runId);
+    writeOutput(
+      {
+        workflow,
+        run: store.getRun(workflow.runId),
+        steps: store.listRepairWorkflowSteps(workflow.taskId),
+        events: store.listRepairWorkflowEvents(workflow.taskId),
+        externalOperations: store.listExternalOperations(workflow.runId),
+        artifacts: artifacts.map((artifact) => ({
+          id: artifact.id,
+          name: artifact.name,
+          logicalReference: artifact.logicalReference,
+          digestSha256: artifact.digestSha256,
+          sizeBytes: artifact.sizeBytes,
+        })),
+      },
+      json,
+      optionValue(args, '--output')
+    );
+    return;
+  }
+  if (action === 'export') {
+    const identifier = args[1];
+    if (identifier === undefined)
+      throw new Error('Usage: afterlife repair export <task-id|run-id>.');
+    const workflow = findRepairWorkflow(store, identifier);
+    if (workflow === null) throw new Error('Repair workflow was not found.');
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const artifact = store
+      .listArtifacts(workflow.runId)
+      .find((entry) => entry.name === `repair-review-bundle-${workflow.taskId}`);
+    if (artifact === undefined) throw new Error('The repair review bundle is not available yet.');
+    const bundle = JSON.parse(
+      artifactStore.read(workflow.runId, artifact.id).toString('utf8')
+    ) as unknown;
+    const outputPath = resolve(
+      optionValue(args, '--output') ??
+        join(dirname(dbPath), 'exports', 'repairs', `${workflow.taskId}.json`)
+    );
+    const basePath = outputPath.endsWith('.json') ? outputPath.slice(0, -5) : outputPath;
+    const reviewArtifact = store
+      .listArtifacts(workflow.runId)
+      .find((entry) => entry.name === `repair-review-${workflow.taskId}`);
+    if (reviewArtifact === undefined)
+      throw new Error('The Markdown review document is not available.');
+    const markdownPath = `${basePath}.md`;
+    const markdown = artifactStore.read(workflow.runId, reviewArtifact.id).toString('utf8');
+    const reviewablePatch = (
+      bundle as { readonly reviewablePatch?: readonly { readonly patch?: unknown }[] }
+    ).reviewablePatch?.find((entry) => typeof entry.patch === 'string')?.patch;
+    const patchPath = `${basePath}.patch`;
+    writeOutput(bundle, json, outputPath);
+    writeOutput(markdown, false, markdownPath);
+    if (typeof reviewablePatch === 'string' && reviewablePatch.length > 0) {
+      writeOutput(reviewablePatch, false, patchPath);
+    }
+    if (json) {
+      console.log(
+        JSON.stringify({
+          taskId: workflow.taskId,
+          evidenceBundle: outputPath,
+          reviewDocument: markdownPath,
+          ...(typeof reviewablePatch === 'string' && reviewablePatch.length > 0
+            ? { patch: patchPath }
+            : {}),
+        })
+      );
+    }
+    return;
+  }
+  throw new Error('Usage: afterlife repair <start|inspect|export> [source-run-id|task-id|run-id].');
+}
+
+async function handleCommand(command: string, args: readonly string[]): Promise<void> {
+  const root = workspaceRoot(args);
+  const dbPath = databasePath(root);
+  const json = hasFlag(args, '--json');
+
+  if (command === 'doctor') {
+    await doctor(root, json);
+    return;
+  }
+
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const store = new AfterlifeStore(dbPath);
+  try {
+    if (command === 'init') {
+      const project = getOrCreateProject(
+        store,
+        root,
+        optionValue(args, '--model') ?? configuredModel()
+      );
+      writeOutput({ initialized: true, projectId: project.id, project: project.name }, json);
+      return;
+    }
+
+    if (command === 'run') {
+      await runOrResume(store, root, dbPath, args);
+      return;
+    }
+
+    if (command === 'repair') {
+      await handleRepairCommand(store, root, dbPath, args, json);
+      return;
+    }
+
+    if (command === 'plan') {
+      if (args[0] !== 'checkout') {
+        throw new Error('Usage: afterlife plan checkout [--variant reference|seeded_teaching].');
+      }
+      const plan = createCheckoutPlan(args);
+      writeOutput(
+        {
+          plan,
+          mandatoryCases: plan.cases.length,
+          plannedBoundaries: plan.cases
+            .filter((entry) => entry.boundaryId !== null)
+            .map((entry) => entry.boundaryId),
+          fixtureRevision: plan.fixtureRevision,
+        },
+        json
+      );
+      return;
+    }
+
+    if (command === 'experiment') {
+      if (args[0] !== 'checkout') {
+        throw new Error(
+          'Usage: afterlife experiment checkout [--variant reference|seeded_teaching].'
+        );
+      }
+      const id = randomUUID();
+      const plan = createCheckoutPlan(args, id);
+      const model = optionValue(args, '--model') ?? configuredModel();
+      const project = getOrCreateProject(store, root, model);
+      const sourceRevision = currentRevision(root);
+      const configurationHash = createConfigurationHash(root, model);
+      createRun(store, project, 'fixture_test', root, {
+        id,
+        sourceRevision,
+        configurationHash,
+        metadata: {
+          workflowType: 'checkout-experiment',
+          experimentPlan: plan,
+        },
+      });
+      const result = await runAfterlifeWorker({
+        store,
+        runId: id,
+        artifactsRoot: artifactsPath(dbPath),
+        model,
+      });
+      const report = buildCheckoutCampaignReport(
+        checkoutCampaignOptions(store, dbPath, id).options
+      );
+      writeOutput(
+        {
+          runId: id,
+          variant: plan.variant,
+          planDigest: plan.planDigest,
+          result,
+          report,
+        },
+        json,
+        optionValue(args, '--output')
+      );
+      if (result.status !== 'completed') process.exitCode = 1;
+      return;
+    }
+
+    if (command === 'matrix') {
+      const runId = runIdArg(args);
+      const context = checkoutCampaignOptions(store, dbPath, runId);
+      const report = buildCheckoutCampaignReport(context.options);
+      writeOutput(
+        json ? report.matrix : matrixText(report.matrix),
+        json,
+        optionValue(args, '--output')
+      );
+      return;
+    }
+
+    if (command === 'failures') {
+      const runId = runIdArg(args);
+      const context = checkoutCampaignOptions(store, dbPath, runId);
+      const report = buildCheckoutCampaignReport(context.options);
+      writeOutput(
+        json ? report.failures : failuresText(report.failures),
+        json,
+        optionValue(args, '--output')
+      );
+      return;
+    }
+
+    if (command === 'replay') {
+      const experimentId = runIdArg(args);
+      if (!/^[a-f0-9]{64}$/.test(experimentId)) {
+        throw new Error('Experiment ID must be a canonical SHA-256 identifier.');
+      }
+      if (!hasFlag(args, '--execute')) {
+        writeOutput(
+          replayRecordedExperiment(
+            store,
+            new RunArtifactStore(store, artifactsPath(dbPath)),
+            experimentId
+          ),
+          json
+        );
+        return;
+      }
+      const experimentCase = store.getExperimentCase(experimentId);
+      if (experimentCase === null) {
+        throw new Error('Experiment case was not found.');
+      }
+      const context = checkoutCampaignOptions(store, dbPath, experimentCase.runId);
+      const ownerId = `replay-${process.pid}-${randomUUID()}`;
+      const lease = store.acquireWorkerLease({
+        runId: experimentCase.runId,
+        ownerId,
+        leaseDurationMs: 30_000,
+      });
+      if (lease === null) throw new Error('Another worker currently owns this campaign.');
+      let leaseLost = false;
+      const renewTimer = setInterval(() => {
+        try {
+          store.renewWorkerLease({
+            runId: experimentCase.runId,
+            ownerId,
+            leaseDurationMs: 30_000,
+            fencingToken: lease.fencingToken,
+          });
+        } catch {
+          leaseLost = true;
+        }
+      }, 10_000);
+      renewTimer.unref();
+      const assertLease = () => {
+        if (leaseLost) throw new Error('The replay worker lease was lost.');
+        store.assertWorkerLease(experimentCase.runId, ownerId, lease.fencingToken);
+      };
+      try {
+        const replay = await replayExperimentWithExecution({
+          ...context.options,
+          ownerId,
+          assertLease,
+          experimentId,
+        });
+        writeOutput(replay, json);
+      } finally {
+        clearInterval(renewTimer);
+        store.releaseWorkerLease(experimentCase.runId, ownerId, lease.fencingToken);
+      }
+      return;
+    }
+
+    if (command === 'evidence') {
+      const experimentId = runIdArg(args);
+      if (!/^[a-f0-9]{64}$/.test(experimentId)) {
+        throw new Error('Experiment ID must be a canonical SHA-256 identifier.');
+      }
+      const replay = replayRecordedExperiment(
+        store,
+        new RunArtifactStore(store, artifactsPath(dbPath)),
+        experimentId
+      );
+      const outputRoot = resolve(
+        optionValue(args, '--output') ?? join(dirname(dbPath), 'exports', 'experiments')
+      );
+      mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
+      const path = join(outputRoot, `${experimentId}.json`);
+      const temporaryPath = `${path}.${randomUUID()}.tmp`;
+      writeFileSync(temporaryPath, JSON.stringify(replay), { flag: 'wx', mode: 0o600 });
+      renameSync(temporaryPath, path);
+      writeOutput(
+        { experimentId, path, attemptCount: replay.attempts.length, mode: replay.mode },
+        json
+      );
+      return;
+    }
+
+    if (command === 'resume') {
+      await runOrResume(store, root, dbPath, args, runIdArg(args));
+      return;
+    }
+
+    if (command === 'runs') {
+      const runs = store
+        .listRuns()
+        .sort((a, b) => compareCodeUnits(a.createdAt, b.createdAt) || compareCodeUnits(a.id, b.id))
+        .map((run) => ({
+          runId: run.id,
+          projectId: run.projectId,
+          status: run.status,
+          executionMode: run.executionMode,
+          sourceRevision: run.sourceRevision,
+          attemptNumber: run.attemptNumber,
+        }));
+      writeOutput(runs, json);
+      return;
+    }
+
+    if (command === 'status') {
+      const run = store.getRun(runIdArg(args));
+      if (run === null) {
+        throw new Error('Run was not found.');
+      }
+      writeOutput(
+        {
+          runId: run.id,
+          status: run.status,
+          executionMode: run.executionMode,
+          sourceRevision: run.sourceRevision,
+          attemptNumber: run.attemptNumber,
+          latestCheckpoint: store.getLatestCheckpoint(run.id)?.sequenceNumber ?? null,
+          externalOperations: store.listExternalOperations(run.id).map((operation) => ({
+            logicalKey: operation.logicalKey,
+            serviceName: operation.serviceName,
+            operationName: operation.operationName,
+            status: operation.status,
+            attemptNumber: operation.attemptNumber,
+          })),
+        },
+        json
+      );
+      return;
+    }
+
+    if (command === 'events') {
+      const runId = runIdArg(args);
+      writeOutput(store.listRunEvents(runId), json);
+      return;
+    }
+
+    if (command === 'inspect') {
+      const runId = runIdArg(args);
+      const run = store.getRun(runId);
+      if (run === null) {
+        throw new Error('Run was not found.');
+      }
+      const artifacts = store.listArtifacts(runId);
+      const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+      const reportArtifact = artifacts.find((artifact) => artifact.name === 'workflow-result.json');
+      let result: unknown;
+      if (reportArtifact !== undefined) {
+        result = JSON.parse(
+          artifactStore.read(runId, reportArtifact.id).toString('utf8')
+        ) as unknown;
+      }
+      writeOutput(
+        {
+          runId,
+          status: run.status,
+          executionMode: run.executionMode,
+          sourceRevision: run.sourceRevision,
+          attemptNumber: run.attemptNumber,
+          eventCount: store.listRunEvents(runId).length,
+          checkpoints: store.listWorkflowCheckpoints(runId).map((checkpoint) => ({
+            sequenceNumber: checkpoint.sequenceNumber,
+            nodeId: checkpoint.nodeId,
+            completedNodes: checkpoint.completedNodes,
+          })),
+          externalOperations: store.listExternalOperations(runId).map((operation) => ({
+            logicalKey: operation.logicalKey,
+            serviceName: operation.serviceName,
+            operationName: operation.operationName,
+            status: operation.status,
+            attemptNumber: operation.attemptNumber,
+            failureDetails: operation.failureDetails,
+          })),
+          artifacts: artifacts.map((artifact) => ({
+            id: artifact.id,
+            name: artifact.name,
+            version: artifact.version,
+            logicalReference: artifact.logicalReference,
+            digestSha256: artifact.digestSha256,
+          })),
+          ...(result === undefined ? {} : { result }),
+        },
+        json
+      );
+      return;
+    }
+
+    if (command === 'export') {
+      const runId = runIdArg(args);
+      const outputRoot = resolve(optionValue(args, '--output') ?? join(dirname(dbPath), 'exports'));
+      const path = exportRunEventsJsonl(store, runId, outputRoot);
+      writeOutput({ runId, path, eventCount: store.listRunEvents(runId).length }, json);
+      return;
+    }
+
+    if (command === 'cancel') {
+      const runId = runIdArg(args);
+      const run = store.getRun(runId);
+      if (run === null) {
+        throw new Error('Run was not found.');
+      }
+      const cancelled = store.updateRunStatus(runId, 'cancelled');
+      writeOutput({ runId, status: cancelled.status }, json);
+      return;
+    }
+
+    throw new Error(`Unsupported command: ${command}`);
+  } finally {
+    store.close();
+  }
+}
+
+export async function main(args: string[] = process.argv): Promise<void> {
+  const command = args[2];
+  if (command === undefined || command === 'help' || command === '--help') {
+    writeOutput({ commands: COMMANDS }, hasFlag(args, '--json'));
+    return;
+  }
+  try {
+    await handleCommand(command, args.slice(3));
+  } catch {
+    console.error('Command failed. Sensitive provider details were withheld.');
+    process.exitCode = 1;
+  }
+}
+
+if (
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  void main();
+}

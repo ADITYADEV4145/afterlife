@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "checkout-commit",
+  "invariant": "a captured payment has a committed order",
+  "events": [
+    {
+      "sequence": 1,
+      "transactionId": "fixture-transaction-1",
+      "kind": "payment_captured",
+      "status": "completed"
+    },
+    {
+      "sequence": 2,
+      "transactionId": "fixture-transaction-1",
+      "kind": "order_committed",
+      "status": "completed"
+    }
+  ]
+}

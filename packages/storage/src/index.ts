@@ -1,0 +1,2721 @@
+import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { z } from 'zod';
+import {
+  projectSchema,
+  runSchema,
+  workflowCheckpointSchema,
+  agentIdentitySchema,
+  agentInvocationSchema,
+  agentHandoffSchema,
+  experimentPlanSchema,
+  experimentSchema,
+  experimentAttemptSchema,
+  observationSchema,
+  invariantSchema,
+  invariantEvaluationSchema,
+  failureSchema,
+  repairCandidateSchema,
+  qualityAnalysisSchema,
+  verificationResultSchema,
+  artifactSchema,
+  externalOperationSchema,
+  runEventSchema,
+  morningReportSchema,
+  transitionRunStatus,
+  transitionExternalOperationStatus,
+  type Project,
+  type Run,
+  type WorkflowCheckpoint,
+  type AgentIdentity,
+  type AgentInvocation,
+  type AgentHandoff,
+  type ExperimentPlan,
+  type Experiment,
+  type ExperimentAttempt,
+  type Observation,
+  type Invariant,
+  type InvariantEvaluation,
+  type Failure,
+  type RepairCandidate,
+  type QualityAnalysis,
+  type VerificationResult,
+  type Artifact,
+  type ExternalOperation,
+  type RunEvent,
+  type MorningReport,
+} from '@afterlife/domain';
+
+const { DatabaseSync } = createRequire(import.meta.url)(
+  'node:sqlite'
+) as typeof import('node:sqlite');
+
+export type StoreOptions = string | { dbPath?: string };
+
+type SQLInputValue = string | number | bigint | Uint8Array | null;
+type RecordValidator<T> = { parse(value: unknown): T };
+
+const privateFieldParts = [
+  'prompt',
+  'chainofthought',
+  'privatereasoning',
+  'internalreasoning',
+  'rawmodeloutput',
+];
+
+function assertPersistable(value: unknown): void {
+  const active = new WeakSet<object>();
+  const visit = (entry: unknown, path: string): void => {
+    if (entry === null || typeof entry !== 'object') return;
+    if (active.has(entry)) {
+      throw new Error(`Circular data is not permitted in persisted records at ${path}`);
+    }
+
+    active.add(entry);
+    if (Array.isArray(entry)) {
+      entry.forEach((item, index) => visit(item, `${path}[${index}]`));
+    } else {
+      for (const [key, child] of Object.entries(entry)) {
+        const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+        if (privateFieldParts.some((part) => normalizedKey.includes(part))) {
+          throw new Error(
+            `Private prompt or reasoning data is not permitted in persisted records at ${path}.${key}`
+          );
+        }
+        visit(child, `${path}.${key}`);
+      }
+    }
+    active.delete(entry);
+  };
+
+  visit(value, '$');
+}
+
+function parseStoredJsonObject(value: string): Record<string, unknown> {
+  const parsed = JSON.parse(value) as unknown;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Persisted experiment payload must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export interface WorkerLease {
+  runId: string;
+  ownerId: string;
+  fencingToken: number;
+  expiresAt: string;
+  updatedAt: string;
+}
+
+export interface AcquireWorkerLeaseOptions {
+  runId: string;
+  ownerId: string;
+  leaseDurationMs: number;
+  now?: string;
+}
+
+export interface WorkerLeaseToken extends AcquireWorkerLeaseOptions {
+  fencingToken: number;
+}
+
+export type ExternalOperationStart =
+  | { disposition: 'started'; operation: ExternalOperation }
+  | { disposition: 'already_completed'; operation: ExternalOperation }
+  | { disposition: 'ambiguous'; operation: ExternalOperation }
+  | { disposition: 'skipped'; operation: ExternalOperation };
+
+export type ExperimentCampaignStatus = 'planned' | 'running' | 'completed' | 'failed';
+export type ExperimentCaseStatus =
+  'planned' | 'running' | 'completed' | 'inconclusive' | 'unreachable' | 'infrastructure_error';
+export type ExperimentCaseAttemptStatus =
+  'claimed' | 'completed' | 'inconclusive' | 'interrupted' | 'infrastructure_error';
+export type ExperimentResultOutcome = 'passed' | 'violated' | 'inconclusive';
+
+export interface ExperimentCampaignRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly fixtureId: 'checkout';
+  readonly variant: 'reference' | 'seeded_teaching';
+  readonly contractVersion: string;
+  readonly fixtureRevision: string;
+  readonly planDigest: string;
+  readonly planJson: Record<string, unknown>;
+  readonly status: ExperimentCampaignStatus;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ExperimentCaseRecord {
+  readonly experimentId: string;
+  readonly campaignId: string;
+  readonly runId: string;
+  readonly caseDigest: string;
+  readonly caseClass:
+    'control' | 'controlled_interruption' | 'sequential_duplicate' | 'concurrent_double_submit';
+  readonly boundaryId: string | null;
+  readonly status: ExperimentCaseStatus;
+  readonly planJson: Record<string, unknown>;
+  readonly activeAttemptId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ExperimentCaseAttemptRecord {
+  readonly attemptId: string;
+  readonly experimentId: string;
+  readonly attemptNumber: number;
+  readonly ownerId: string;
+  readonly status: ExperimentCaseAttemptStatus;
+  readonly outcome: ExperimentResultOutcome | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly resultJson: Record<string, unknown> | null;
+  readonly artifactId: string | null;
+  readonly artifactDigest: string | null;
+}
+
+export interface ExperimentCaseEventRecord {
+  readonly eventId: string;
+  readonly attemptId: string;
+  readonly sequenceNumber: number;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface ExperimentInvariantEvaluationRecord {
+  readonly evaluationId: string;
+  readonly attemptId: string;
+  readonly invariantId: string;
+  readonly outcome: 'passed' | 'violated' | 'inconclusive' | 'not_applicable';
+  readonly payload: Record<string, unknown>;
+}
+
+export interface ExperimentOwnedProcessRecord {
+  readonly attemptId: string;
+  readonly pid: number;
+  readonly ownerToken: string;
+  readonly executablePath: string;
+  readonly startedAt: string;
+  readonly stoppedAt: string | null;
+}
+
+export interface ExperimentFailureGroupRecord {
+  readonly fingerprint: string;
+  readonly campaignId: string;
+  readonly failureKind: 'application' | 'infrastructure';
+  readonly invariantId: string | null;
+  readonly firstObservedAt: string;
+  readonly mostRecentlyObservedAt: string;
+  readonly attemptCount: number;
+  readonly violationCount: number;
+  readonly reproductionRate: number;
+  readonly classification: 'unconfirmed' | 'reproducible' | 'intermittent';
+  readonly evidenceQuality: 'complete' | 'partial' | 'insufficient';
+  readonly sourceRevision: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export type RepairWorkflowStatus =
+  'planned' | 'running' | 'recovering' | 'blocked' | 'failed' | 'rejected' | 'ready_for_review';
+
+export type RepairWorkflowStepStatus = 'started' | 'completed' | 'failed' | 'ambiguous' | 'skipped';
+
+export interface RepairWorkflowRecord {
+  readonly taskId: string;
+  readonly runId: string;
+  readonly failureFingerprint: string;
+  readonly status: RepairWorkflowStatus;
+  readonly payload: Record<string, unknown>;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RepairWorkflowStepRecord {
+  readonly taskId: string;
+  readonly stepKey: string;
+  readonly status: RepairWorkflowStepStatus;
+  readonly result: Record<string, unknown> | null;
+  readonly operationKey: string | null;
+  readonly startedAt: string;
+  readonly updatedAt: string;
+}
+
+export interface RepairWorkflowEventRecord {
+  readonly taskId: string;
+  readonly sequenceNumber: number;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface CompleteExperimentCaseAttemptInput {
+  readonly attemptId: string;
+  readonly experimentId: string;
+  readonly ownerId: string;
+  readonly status: Extract<
+    ExperimentCaseAttemptStatus,
+    'completed' | 'inconclusive' | 'infrastructure_error'
+  >;
+  readonly outcome: ExperimentResultOutcome;
+  readonly finishedAt: string;
+  readonly resultJson: Record<string, unknown>;
+  readonly artifactId: string | null;
+  readonly artifactDigest: string | null;
+  readonly evaluations: readonly ExperimentInvariantEvaluationRecord[];
+  readonly finalCaseStatus: Extract<
+    ExperimentCaseStatus,
+    'running' | 'completed' | 'inconclusive' | 'unreachable' | 'infrastructure_error'
+  >;
+}
+
+export interface AppendExperimentCaseEventInput {
+  readonly eventId: string;
+  readonly attemptId: string;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export class AfterlifeStore {
+  private db: InstanceType<typeof DatabaseSync>;
+
+  constructor(options: StoreOptions = ':memory:') {
+    const dbPath = typeof options === 'string' ? options : (options.dbPath ?? ':memory:');
+    if (dbPath !== ':memory:') {
+      const dir = dirname(dbPath);
+      if (dir && dir !== '.' && dir !== '') {
+        mkdirSync(dir, { recursive: true });
+      }
+    }
+    this.db = new DatabaseSync(dbPath);
+    this.initDatabase(dbPath);
+  }
+
+  private initDatabase(dbPath: string): void {
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.db.exec('PRAGMA synchronous = FULL;');
+    if (dbPath === ':memory:') {
+      this.db.exec('PRAGMA journal_mode = memory;');
+    } else {
+      this.db.exec('PRAGMA journal_mode = WAL;');
+    }
+
+    this.applyMigrations();
+  }
+
+  public getDiagnostics(): { foreignKeys: number; synchronous: number; journalMode: string } {
+    const fkRow = this.db.prepare('PRAGMA foreign_keys').get() as
+      { foreign_keys: number } | undefined;
+    const syncRow = this.db.prepare('PRAGMA synchronous').get() as
+      { synchronous: number } | undefined;
+    const jmRow = this.db.prepare('PRAGMA journal_mode').get() as
+      { journal_mode: string } | undefined;
+    return {
+      foreignKeys: fkRow?.foreign_keys ?? 0,
+      synchronous: syncRow?.synchronous ?? 0,
+      journalMode: jmRow?.journal_mode ?? 'unknown',
+    };
+  }
+
+  public close(): void {
+    this.db.close();
+  }
+
+  public transaction<T>(fn: () => T extends PromiseLike<unknown> ? never : T): T {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn() as T;
+      if (result != null && typeof (result as unknown as Promise<unknown>).then === 'function') {
+        throw new Error('Async callbacks are not permitted in transaction()');
+      }
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback failure if transaction wasn't active
+      }
+      throw err;
+    }
+  }
+
+  private applyMigrations(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS migration_ledger (
+        version INTEGER PRIMARY KEY CHECK(version > 0),
+        name TEXT NOT NULL CHECK(length(name) > 0),
+        applied_at TEXT NOT NULL CHECK(length(applied_at) > 0)
+      );
+    `);
+
+    const migrations: { version: number; name: string; sql: string }[] = [
+      {
+        version: 1,
+        name: 'initial_schema',
+        sql: `
+          -- 1. Projects
+          CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            name TEXT NOT NULL CHECK(length(name) > 0),
+            description TEXT CHECK(description IS NULL OR length(description) >= 0),
+            source_revision TEXT NOT NULL CHECK(length(source_revision) > 0),
+            configuration_hash TEXT NOT NULL CHECK(length(configuration_hash) = 64),
+            evidence_references TEXT NOT NULL CHECK(length(evidence_references) >= 2),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0)
+          );
+
+          -- 2. Runs
+          CREATE TABLE IF NOT EXISTS runs (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+            status TEXT NOT NULL CHECK(status IN ('created', 'queued', 'running', 'recovering', 'blocked', 'completed', 'failed', 'cancelled')),
+            execution_mode TEXT NOT NULL CHECK(execution_mode IN ('live', 'fixture_test', 'recorded_replay')),
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            source_revision TEXT NOT NULL CHECK(length(source_revision) > 0),
+            configuration_hash TEXT NOT NULL CHECK(length(configuration_hash) = 64),
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            evidence_references TEXT NOT NULL CHECK(length(evidence_references) >= 2),
+            metadata_json TEXT NOT NULL CHECK(length(metadata_json) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_runs_project_id ON runs(project_id);
+          CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+
+          -- 3. Workflow Checkpoints
+          CREATE TABLE IF NOT EXISTS workflow_checkpoints (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            node_id TEXT NOT NULL CHECK(length(node_id) > 0),
+            source_revision TEXT NOT NULL CHECK(length(source_revision) > 0),
+            configuration_hash TEXT NOT NULL CHECK(length(configuration_hash) = 64),
+            execution_mode TEXT NOT NULL CHECK(execution_mode IN ('live', 'fixture_test', 'recorded_replay')),
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            evidence_references TEXT NOT NULL CHECK(length(evidence_references) >= 2),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            UNIQUE(run_id, sequence_number)
+          );
+          CREATE INDEX IF NOT EXISTS idx_checkpoints_run_id ON workflow_checkpoints(run_id);
+
+          -- 4. Agent Identities
+          CREATE TABLE IF NOT EXISTS agent_identities (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            name TEXT NOT NULL CHECK(length(name) > 0),
+            role TEXT NOT NULL CHECK(length(role) > 0),
+            provider TEXT NOT NULL CHECK(length(provider) > 0),
+            model TEXT NOT NULL CHECK(length(model) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0)
+          );
+
+          -- 5. Agent Invocations
+          CREATE TABLE IF NOT EXISTS agent_invocations (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            agent_id TEXT NOT NULL CHECK(length(agent_id) > 0),
+            status TEXT NOT NULL CHECK(status IN ('initiated', 'completed', 'failed', 'timed_out')),
+            model TEXT NOT NULL CHECK(length(model) > 0),
+            execution_mode TEXT NOT NULL CHECK(execution_mode IN ('live', 'fixture_test', 'recorded_replay')),
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            input_digest TEXT NOT NULL CHECK(length(input_digest) = 64),
+            output_digest TEXT CHECK(output_digest IS NULL OR length(output_digest) = 64),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (agent_id) REFERENCES agent_identities(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_invocations_run_id ON agent_invocations(run_id);
+
+          -- 6. Agent Handoffs
+          CREATE TABLE IF NOT EXISTS agent_handoffs (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            from_agent_id TEXT NOT NULL CHECK(length(from_agent_id) > 0),
+            to_agent_id TEXT NOT NULL CHECK(length(to_agent_id) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (from_agent_id) REFERENCES agent_identities(id) ON DELETE CASCADE,
+            FOREIGN KEY (to_agent_id) REFERENCES agent_identities(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_handoffs_run_id ON agent_handoffs(run_id);
+
+          -- 7. Experiment Plans
+          CREATE TABLE IF NOT EXISTS experiment_plans (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+            name TEXT NOT NULL CHECK(length(name) > 0),
+            target_subsystem TEXT NOT NULL CHECK(length(target_subsystem) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_exp_plans_project_id ON experiment_plans(project_id);
+
+          -- 8. Experiments
+          CREATE TABLE IF NOT EXISTS experiments (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            plan_id TEXT NOT NULL CHECK(length(plan_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            status TEXT NOT NULL CHECK(status IN ('planned', 'running', 'completed', 'aborted')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (plan_id) REFERENCES experiment_plans(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_experiments_run_id ON experiments(run_id);
+
+          -- 9. Experiment Attempts
+          CREATE TABLE IF NOT EXISTS experiment_attempts (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            experiment_id TEXT NOT NULL CHECK(length(experiment_id) > 0),
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (experiment_id) REFERENCES experiments(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_exp_attempts_exp_id ON experiment_attempts(experiment_id);
+
+          -- 10. Observations
+          CREATE TABLE IF NOT EXISTS observations (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            source TEXT NOT NULL CHECK(length(source) > 0),
+            metric_name TEXT NOT NULL CHECK(length(metric_name) > 0),
+            value REAL NOT NULL,
+            captured_at TEXT NOT NULL CHECK(length(captured_at) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_observations_run_id ON observations(run_id);
+
+          -- 11. Invariants
+          CREATE TABLE IF NOT EXISTS invariants (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+            name TEXT NOT NULL CHECK(length(name) > 0),
+            severity TEXT NOT NULL CHECK(severity IN ('low', 'medium', 'high', 'critical')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_invariants_project_id ON invariants(project_id);
+
+          -- 12. Invariant Evaluations
+          CREATE TABLE IF NOT EXISTS invariant_evaluations (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            invariant_id TEXT NOT NULL CHECK(length(invariant_id) > 0),
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (invariant_id) REFERENCES invariants(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_inv_evals_run_id ON invariant_evaluations(run_id);
+
+          -- 13. Failures
+          CREATE TABLE IF NOT EXISTS failures (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            component TEXT NOT NULL CHECK(length(component) > 0),
+            error_type TEXT NOT NULL CHECK(length(error_type) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_failures_run_id ON failures(run_id);
+
+          -- 14. Repair Candidates
+          CREATE TABLE IF NOT EXISTS repair_candidates (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            failure_id TEXT NOT NULL CHECK(length(failure_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            status TEXT NOT NULL CHECK(status IN ('proposed', 'approved', 'rejected', 'applied', 'verified')),
+            confidence_score REAL NOT NULL CHECK(confidence_score >= 0 AND confidence_score <= 1),
+            agent_id TEXT NOT NULL CHECK(length(agent_id) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (failure_id) REFERENCES failures(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (agent_id) REFERENCES agent_identities(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_repair_run_id ON repair_candidates(run_id);
+
+          -- 15. Quality Analyses
+          CREATE TABLE IF NOT EXISTS quality_analyses (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            sonar_project_key TEXT NOT NULL CHECK(length(sonar_project_key) > 0),
+            application_status TEXT NOT NULL CHECK(application_status IN ('pending', 'passed', 'failed', 'unavailable', 'stale', 'unknown')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_quality_run_id ON quality_analyses(run_id);
+
+          -- 16. Verification Results
+          CREATE TABLE IF NOT EXISTS verification_results (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            repair_candidate_id TEXT NOT NULL CHECK(length(repair_candidate_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (repair_candidate_id) REFERENCES repair_candidates(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_verification_run_id ON verification_results(run_id);
+
+          -- 17. Artifacts
+          CREATE TABLE IF NOT EXISTS artifacts (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            name TEXT NOT NULL CHECK(length(name) > 0),
+            content_type TEXT NOT NULL CHECK(length(content_type) > 0),
+            size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+            digest_sha256 TEXT NOT NULL CHECK(length(digest_sha256) = 64),
+            logical_reference TEXT NOT NULL CHECK(length(logical_reference) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_artifacts_run_id ON artifacts(run_id);
+
+          -- 18. External Operations
+          CREATE TABLE IF NOT EXISTS external_operations (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            logical_key TEXT NOT NULL CHECK(length(logical_key) > 0),
+            service_name TEXT NOT NULL CHECK(length(service_name) > 0),
+            operation_name TEXT NOT NULL CHECK(length(operation_name) > 0),
+            status TEXT NOT NULL CHECK(status IN ('planned', 'started', 'completed', 'failed', 'interrupted', 'unknown', 'reconciled', 'skipped_with_reason')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_ext_ops_run_id ON external_operations(run_id);
+
+          -- 19. Run Events (Append-only, monotonically ordered, immutable triggers)
+          CREATE TABLE IF NOT EXISTS run_events (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            event_type TEXT NOT NULL CHECK(length(event_type) > 0),
+            agent_id TEXT CHECK(agent_id IS NULL OR length(agent_id) > 0),
+            operation_id TEXT CHECK(operation_id IS NULL OR length(operation_id) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            UNIQUE(run_id, sequence_number)
+          );
+          CREATE INDEX IF NOT EXISTS idx_run_events_run_id ON run_events(run_id, sequence_number);
+
+          CREATE TRIGGER IF NOT EXISTS trg_run_events_no_update
+          BEFORE UPDATE ON run_events
+          BEGIN
+            SELECT RAISE(ABORT, 'Run events are append-only and cannot be updated');
+          END;
+
+          CREATE TRIGGER IF NOT EXISTS trg_run_events_no_delete
+          BEFORE DELETE ON run_events
+          BEGIN
+            SELECT RAISE(ABORT, 'Run events are append-only and cannot be deleted');
+          END;
+
+          -- 20. Morning Reports
+          CREATE TABLE IF NOT EXISTS morning_reports (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT CHECK(updated_at IS NULL OR length(updated_at) > 0),
+            correlation_id TEXT NOT NULL CHECK(length(correlation_id) > 0),
+            project_id TEXT NOT NULL CHECK(length(project_id) > 0),
+            report_date TEXT NOT NULL CHECK(length(report_date) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+          );
+          CREATE INDEX IF NOT EXISTS idx_morning_reports_project_id ON morning_reports(project_id);
+        `,
+      },
+      {
+        version: 2,
+        name: 'durable_leases_artifact_versions_and_operation_attempts',
+        sql: `
+          ALTER TABLE external_operations
+            ADD COLUMN attempt_number INTEGER NOT NULL DEFAULT 1 CHECK(attempt_number > 0);
+          ALTER TABLE artifacts
+            ADD COLUMN version INTEGER NOT NULL DEFAULT 1 CHECK(version > 0);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_artifacts_run_name_version
+            ON artifacts(run_id, name, version);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_external_operations_run_key_attempt
+            ON external_operations(run_id, logical_key, attempt_number);
+          CREATE INDEX IF NOT EXISTS idx_external_operations_key
+            ON external_operations(run_id, logical_key, attempt_number DESC);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_experiment_attempts_experiment_number
+            ON experiment_attempts(experiment_id, attempt_number);
+
+          CREATE TABLE worker_leases (
+            run_id TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL CHECK(length(owner_id) > 0),
+            fencing_token INTEGER NOT NULL CHECK(fencing_token > 0),
+            expires_at TEXT NOT NULL CHECK(length(expires_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+
+          CREATE TRIGGER trg_workflow_checkpoints_monotonic_insert
+          BEFORE INSERT ON workflow_checkpoints
+          WHEN EXISTS (
+            SELECT 1 FROM workflow_checkpoints
+            WHERE run_id = NEW.run_id AND sequence_number >= NEW.sequence_number
+          )
+          BEGIN
+            SELECT RAISE(ABORT, 'Workflow checkpoints must be inserted in increasing sequence order');
+          END;
+
+          CREATE TRIGGER trg_run_events_monotonic_insert
+          BEFORE INSERT ON run_events
+          WHEN EXISTS (
+            SELECT 1 FROM run_events
+            WHERE run_id = NEW.run_id AND sequence_number >= NEW.sequence_number
+          )
+          BEGIN
+            SELECT RAISE(ABORT, 'Run events must be inserted in increasing sequence order');
+          END;
+        `,
+      },
+      {
+        version: 3,
+        name: 'systematic_checkout_experiment_journal',
+        sql: `
+          CREATE TABLE experiment_campaigns (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            run_id TEXT NOT NULL UNIQUE,
+            fixture_id TEXT NOT NULL CHECK(fixture_id = 'checkout'),
+            variant TEXT NOT NULL CHECK(variant IN ('reference', 'seeded_teaching')),
+            contract_version TEXT NOT NULL CHECK(length(contract_version) > 0),
+            fixture_revision TEXT NOT NULL CHECK(length(fixture_revision) = 64),
+            plan_digest TEXT NOT NULL CHECK(length(plan_digest) = 64),
+            plan_json TEXT NOT NULL CHECK(length(plan_json) > 0),
+            status TEXT NOT NULL CHECK(status IN ('planned', 'running', 'completed', 'failed')),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_campaigns_status ON experiment_campaigns(status, updated_at);
+
+          CREATE TABLE experiment_cases (
+            experiment_id TEXT PRIMARY KEY CHECK(length(experiment_id) > 0),
+            campaign_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            case_digest TEXT NOT NULL CHECK(length(case_digest) = 64),
+            case_class TEXT NOT NULL CHECK(case_class IN (
+              'control', 'controlled_interruption', 'sequential_duplicate', 'concurrent_double_submit'
+            )),
+            boundary_id TEXT,
+            status TEXT NOT NULL CHECK(status IN (
+              'planned', 'running', 'completed', 'inconclusive', 'unreachable', 'infrastructure_error'
+            )),
+            plan_json TEXT NOT NULL CHECK(length(plan_json) > 0),
+            active_attempt_id TEXT,
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            UNIQUE(campaign_id, case_digest),
+            FOREIGN KEY (campaign_id) REFERENCES experiment_campaigns(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_cases_campaign_status
+            ON experiment_cases(campaign_id, status, experiment_id);
+
+          CREATE TABLE experiment_case_attempts (
+            attempt_id TEXT PRIMARY KEY CHECK(length(attempt_id) > 0),
+            experiment_id TEXT NOT NULL,
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            owner_id TEXT NOT NULL CHECK(length(owner_id) > 0),
+            status TEXT NOT NULL CHECK(status IN (
+              'claimed', 'completed', 'inconclusive', 'interrupted', 'infrastructure_error'
+            )),
+            outcome TEXT CHECK(outcome IS NULL OR outcome IN ('passed', 'violated', 'inconclusive')),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            finished_at TEXT,
+            result_json TEXT,
+            artifact_id TEXT,
+            artifact_digest TEXT CHECK(artifact_digest IS NULL OR length(artifact_digest) = 64),
+            UNIQUE(experiment_id, attempt_number),
+            FOREIGN KEY (experiment_id) REFERENCES experiment_cases(experiment_id) ON DELETE CASCADE,
+            FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE SET NULL
+          );
+          CREATE INDEX idx_experiment_case_attempts_experiment
+            ON experiment_case_attempts(experiment_id, attempt_number);
+
+          CREATE TABLE experiment_case_events (
+            event_id TEXT PRIMARY KEY CHECK(length(event_id) > 0),
+            attempt_id TEXT NOT NULL,
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            occurred_at TEXT NOT NULL CHECK(length(occurred_at) > 0),
+            event_type TEXT NOT NULL CHECK(length(event_type) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            UNIQUE(attempt_id, sequence_number),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_case_events_attempt
+            ON experiment_case_events(attempt_id, sequence_number);
+          CREATE TRIGGER trg_experiment_case_events_no_update
+            BEFORE UPDATE ON experiment_case_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Experiment case events are append-only');
+            END;
+          CREATE TRIGGER trg_experiment_case_events_no_delete
+            BEFORE DELETE ON experiment_case_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Experiment case events are append-only');
+            END;
+
+          CREATE TABLE experiment_invariant_evaluations (
+            evaluation_id TEXT PRIMARY KEY CHECK(length(evaluation_id) > 0),
+            attempt_id TEXT NOT NULL,
+            invariant_id TEXT NOT NULL CHECK(invariant_id IN ('I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7')),
+            outcome TEXT NOT NULL CHECK(outcome IN ('passed', 'violated', 'inconclusive', 'not_applicable')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            UNIQUE(attempt_id, invariant_id),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_evaluations_attempt_outcome
+            ON experiment_invariant_evaluations(attempt_id, outcome);
+
+          CREATE TABLE experiment_owned_processes (
+            attempt_id TEXT NOT NULL,
+            pid INTEGER NOT NULL CHECK(pid > 0),
+            owner_token TEXT NOT NULL CHECK(length(owner_token) > 0),
+            executable_path TEXT NOT NULL CHECK(length(executable_path) > 0),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            stopped_at TEXT,
+            PRIMARY KEY(attempt_id, pid),
+            UNIQUE(owner_token),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_owned_processes_active
+            ON experiment_owned_processes(stopped_at, pid);
+
+          CREATE TABLE experiment_failure_groups (
+            campaign_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64),
+            failure_kind TEXT NOT NULL CHECK(failure_kind IN ('application', 'infrastructure')),
+            invariant_id TEXT CHECK(invariant_id IS NULL OR invariant_id IN (
+              'I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7'
+            )),
+            first_observed_at TEXT NOT NULL CHECK(length(first_observed_at) > 0),
+            most_recently_observed_at TEXT NOT NULL CHECK(length(most_recently_observed_at) > 0),
+            attempt_count INTEGER NOT NULL CHECK(attempt_count >= 0),
+            violation_count INTEGER NOT NULL CHECK(violation_count >= 0),
+            reproduction_rate REAL NOT NULL CHECK(reproduction_rate >= 0 AND reproduction_rate <= 1),
+            classification TEXT NOT NULL CHECK(classification IN (
+              'unconfirmed', 'reproducible', 'intermittent'
+            )),
+            evidence_quality TEXT NOT NULL CHECK(evidence_quality IN (
+              'complete', 'partial', 'insufficient'
+            )),
+            source_revision TEXT NOT NULL CHECK(length(source_revision) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            PRIMARY KEY(campaign_id, fingerprint),
+            FOREIGN KEY (campaign_id) REFERENCES experiment_campaigns(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_failure_groups_campaign
+            ON experiment_failure_groups(campaign_id, failure_kind, invariant_id);
+        `,
+      },
+      {
+        version: 4,
+        name: 'durable_autonomous_repair_workflows',
+        sql: `
+          CREATE TABLE repair_workflows (
+            task_id TEXT PRIMARY KEY CHECK(length(task_id) > 0),
+            run_id TEXT NOT NULL,
+            failure_fingerprint TEXT NOT NULL CHECK(length(failure_fingerprint) = 64),
+            status TEXT NOT NULL CHECK(status IN (
+              'planned', 'running', 'recovering', 'blocked', 'failed', 'rejected', 'ready_for_review'
+            )),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_repair_workflows_run_status
+            ON repair_workflows(run_id, status, created_at);
+
+          CREATE TABLE repair_workflow_steps (
+            task_id TEXT NOT NULL,
+            step_key TEXT NOT NULL CHECK(length(step_key) > 0),
+            status TEXT NOT NULL CHECK(status IN (
+              'started', 'completed', 'failed', 'ambiguous', 'skipped'
+            )),
+            result_json TEXT,
+            operation_key TEXT,
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            PRIMARY KEY(task_id, step_key),
+            FOREIGN KEY (task_id) REFERENCES repair_workflows(task_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_repair_steps_status
+            ON repair_workflow_steps(task_id, status, step_key);
+
+          CREATE TABLE repair_workflow_events (
+            task_id TEXT NOT NULL,
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            occurred_at TEXT NOT NULL CHECK(length(occurred_at) > 0),
+            event_type TEXT NOT NULL CHECK(length(event_type) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            PRIMARY KEY(task_id, sequence_number),
+            FOREIGN KEY (task_id) REFERENCES repair_workflows(task_id) ON DELETE CASCADE
+          );
+          CREATE TRIGGER trg_repair_events_no_update
+            BEFORE UPDATE ON repair_workflow_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Repair workflow events are append-only');
+            END;
+          CREATE TRIGGER trg_repair_events_no_delete
+            BEFORE DELETE ON repair_workflow_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Repair workflow events are append-only');
+            END;
+        `,
+      },
+    ];
+
+    this.transaction(() => {
+      const appliedVersions = new Set<number>();
+      const stmt = this.db.prepare('SELECT version FROM migration_ledger');
+      for (const row of stmt.all() as { version: number }[]) {
+        appliedVersions.add(row.version);
+      }
+      for (const migration of migrations) {
+        if (!appliedVersions.has(migration.version)) {
+          this.db.exec(migration.sql);
+          const insertLedger = this.db.prepare(
+            'INSERT INTO migration_ledger (version, name, applied_at) VALUES (?, ?, ?)'
+          );
+          insertLedger.run(migration.version, migration.name, new Date().toISOString());
+        }
+      }
+    });
+  }
+
+  // --- Generic Helpers ---
+  private saveRecord<
+    T extends {
+      id: string;
+      schemaVersion: number;
+      createdAt: string;
+      updatedAt?: string | undefined;
+      correlationId: string;
+    },
+  >(
+    table: string,
+    record: T,
+    schema: RecordValidator<T>,
+    extraColumns: Record<string, SQLInputValue> = {}
+  ): T {
+    const validated = schema.parse(record);
+    assertPersistable(validated);
+    const payloadJson = JSON.stringify(validated);
+
+    // Check if record with this ID already exists
+    const existingStmt = this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`);
+    if (existingStmt.get(validated.id)) {
+      throw new Error(`Duplicate record ID ${validated.id} in table ${table}`);
+    }
+
+    const baseCols = ['id', 'schema_version', 'created_at', 'updated_at', 'correlation_id'];
+    const extraColNames = Object.keys(extraColumns);
+    const allCols = [...baseCols, ...extraColNames, 'payload_json'];
+
+    const placeholders = allCols.map(() => '?').join(', ');
+    const sql = `INSERT INTO ${table} (${allCols.join(', ')}) VALUES (${placeholders})`;
+
+    const values: SQLInputValue[] = [
+      validated.id,
+      validated.schemaVersion,
+      validated.createdAt,
+      validated.updatedAt ?? null,
+      validated.correlationId,
+      ...Object.values(extraColumns),
+      payloadJson,
+    ];
+
+    this.db.prepare(sql).run(...values);
+    return validated;
+  }
+
+  private getRecord<T>(table: string, id: string, schema: RecordValidator<T>): T | null {
+    const stmt = this.db.prepare(`SELECT payload_json FROM ${table} WHERE id = ?`);
+    const row = stmt.get(id) as { payload_json: string } | undefined;
+    if (!row) return null;
+    const parsed = JSON.parse(row.payload_json);
+    return schema.parse(parsed);
+  }
+
+  private listRecords<T>(
+    table: string,
+    schema: RecordValidator<T>,
+    whereClause = '',
+    params: SQLInputValue[] = []
+  ): T[] {
+    const sql = `SELECT payload_json FROM ${table}${whereClause ? ` WHERE ${whereClause}` : ''}`;
+    const stmt = this.db.prepare(sql);
+    const rows = stmt.all(...params) as { payload_json: string }[];
+    return rows.map((r) => schema.parse(JSON.parse(r.payload_json)));
+  }
+
+  // --- 1. Project ---
+  public saveProject(project: Project): Project {
+    return this.saveRecord('projects', project, projectSchema, {
+      name: project.name,
+      description: project.description ?? null,
+      source_revision: project.sourceRevision,
+      configuration_hash: project.configurationHash,
+      evidence_references: JSON.stringify(project.evidenceReferences),
+    });
+  }
+
+  public getProject(id: string): Project | null {
+    return this.getRecord('projects', id, projectSchema);
+  }
+
+  public listProjects(): Project[] {
+    return this.listRecords('projects', projectSchema);
+  }
+
+  // --- 2. Run ---
+  public saveRun(run: Run): Run {
+    return this.saveRecord('runs', run, runSchema, {
+      project_id: run.projectId,
+      status: run.status,
+      execution_mode: run.executionMode,
+      sequence_number: run.sequenceNumber,
+      source_revision: run.sourceRevision,
+      configuration_hash: run.configurationHash,
+      attempt_number: run.attemptNumber,
+      evidence_references: JSON.stringify(run.evidenceReferences),
+      metadata_json: JSON.stringify(run.metadata),
+    });
+  }
+
+  public updateRunStatus(runId: string, status: Run['status'], sequenceNumber?: number): Run {
+    return this.transaction(() => {
+      const run = this.getRun(runId);
+      if (!run) {
+        throw new Error(`Run not found: ${runId}`);
+      }
+      const nextStatus = transitionRunStatus(run.status, status);
+      const updatedAt = new Date().toISOString();
+      const transition = runSchema.parse({
+        ...run,
+        status: nextStatus,
+        sequenceNumber: sequenceNumber ?? run.sequenceNumber,
+        updatedAt,
+      });
+
+      assertPersistable(transition);
+      const payloadJson = JSON.stringify(transition);
+      const stmt = this.db.prepare(`
+        UPDATE runs
+        SET status = ?, sequence_number = ?, updated_at = ?, payload_json = ?
+        WHERE id = ?
+      `);
+      stmt.run(transition.status, transition.sequenceNumber, updatedAt, payloadJson, runId);
+      return transition;
+    });
+  }
+
+  public beginRunResume(runId: string): Run {
+    return this.transaction(() => {
+      const run = this.getRun(runId);
+      if (!run) {
+        throw new Error(`Run not found: ${runId}`);
+      }
+      const updatedAt = new Date().toISOString();
+      const transition = runSchema.parse({
+        ...run,
+        status: transitionRunStatus(run.status, 'recovering'),
+        attemptNumber: run.attemptNumber + 1,
+        updatedAt,
+      });
+      assertPersistable(transition);
+      const payloadJson = JSON.stringify(transition);
+      this.db
+        .prepare(
+          'UPDATE runs SET status = ?, attempt_number = ?, updated_at = ?, payload_json = ? WHERE id = ?'
+        )
+        .run(transition.status, transition.attemptNumber, updatedAt, payloadJson, runId);
+      return transition;
+    });
+  }
+
+  public getRun(id: string): Run | null {
+    return this.getRecord('runs', id, runSchema);
+  }
+
+  public listRuns(projectId?: string): Run[] {
+    if (projectId) {
+      return this.listRecords('runs', runSchema, 'project_id = ?', [projectId]);
+    }
+    return this.listRecords('runs', runSchema);
+  }
+
+  // --- 3. WorkflowCheckpoint ---
+  public saveWorkflowCheckpoint(checkpoint: WorkflowCheckpoint): WorkflowCheckpoint {
+    const validated = workflowCheckpointSchema.parse(checkpoint);
+
+    return this.transaction(() => {
+      const latestStmt = this.db.prepare(
+        'SELECT sequence_number FROM workflow_checkpoints WHERE run_id = ? ORDER BY sequence_number DESC LIMIT 1'
+      );
+      const lastRow = latestStmt.get(validated.runId) as { sequence_number: number } | undefined;
+      if (lastRow && validated.sequenceNumber <= lastRow.sequence_number) {
+        throw new Error(
+          `Workflow checkpoint sequence number ${validated.sequenceNumber} must be strictly greater than last persisted sequence number ${lastRow.sequence_number} for run ${validated.runId}`
+        );
+      }
+
+      return this.saveRecord('workflow_checkpoints', validated, workflowCheckpointSchema, {
+        run_id: validated.runId,
+        sequence_number: validated.sequenceNumber,
+        node_id: validated.nodeId,
+        source_revision: validated.sourceRevision,
+        configuration_hash: validated.configurationHash,
+        execution_mode: validated.executionMode,
+        attempt_number: validated.attemptNumber,
+        evidence_references: JSON.stringify(validated.evidenceReferences),
+      });
+    });
+  }
+
+  public getWorkflowCheckpoint(id: string): WorkflowCheckpoint | null {
+    return this.getRecord('workflow_checkpoints', id, workflowCheckpointSchema);
+  }
+
+  public listWorkflowCheckpoints(runId: string): WorkflowCheckpoint[] {
+    return this.listRecords(
+      'workflow_checkpoints',
+      workflowCheckpointSchema,
+      'run_id = ? ORDER BY sequence_number ASC',
+      [runId]
+    );
+  }
+
+  public getLatestCheckpoint(runId: string): WorkflowCheckpoint | null {
+    const stmt = this.db.prepare(
+      'SELECT payload_json FROM workflow_checkpoints WHERE run_id = ? ORDER BY sequence_number DESC LIMIT 1'
+    );
+    const row = stmt.get(runId) as { payload_json: string } | undefined;
+    if (!row) return null;
+    return workflowCheckpointSchema.parse(JSON.parse(row.payload_json));
+  }
+
+  // --- 4. AgentIdentity ---
+  public saveAgentIdentity(identity: AgentIdentity): AgentIdentity {
+    return this.saveRecord('agent_identities', identity, agentIdentitySchema, {
+      name: identity.name,
+      role: identity.role,
+      provider: identity.provider,
+      model: identity.model,
+    });
+  }
+
+  public getAgentIdentity(id: string): AgentIdentity | null {
+    return this.getRecord('agent_identities', id, agentIdentitySchema);
+  }
+
+  public listAgentIdentities(): AgentIdentity[] {
+    return this.listRecords('agent_identities', agentIdentitySchema);
+  }
+
+  // --- 5. AgentInvocation ---
+  public saveAgentInvocation(invocation: AgentInvocation): AgentInvocation {
+    return this.saveRecord('agent_invocations', invocation, agentInvocationSchema, {
+      run_id: invocation.runId,
+      agent_id: invocation.agentId,
+      status: invocation.status,
+      model: invocation.model,
+      execution_mode: invocation.executionMode,
+      attempt_number: invocation.attemptNumber,
+      input_digest: invocation.inputDigest,
+      output_digest: invocation.outputDigest ?? null,
+    });
+  }
+
+  public getAgentInvocation(id: string): AgentInvocation | null {
+    return this.getRecord('agent_invocations', id, agentInvocationSchema);
+  }
+
+  public listAgentInvocations(runId: string): AgentInvocation[] {
+    return this.listRecords('agent_invocations', agentInvocationSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 6. AgentHandoff ---
+  public saveAgentHandoff(handoff: AgentHandoff): AgentHandoff {
+    return this.saveRecord('agent_handoffs', handoff, agentHandoffSchema, {
+      run_id: handoff.runId,
+      from_agent_id: handoff.fromAgentId,
+      to_agent_id: handoff.toAgentId,
+    });
+  }
+
+  public getAgentHandoff(id: string): AgentHandoff | null {
+    return this.getRecord('agent_handoffs', id, agentHandoffSchema);
+  }
+
+  public listAgentHandoffs(runId: string): AgentHandoff[] {
+    return this.listRecords('agent_handoffs', agentHandoffSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 7. ExperimentPlan ---
+  public saveExperimentPlan(plan: ExperimentPlan): ExperimentPlan {
+    return this.saveRecord('experiment_plans', plan, experimentPlanSchema, {
+      project_id: plan.projectId,
+      name: plan.name,
+      target_subsystem: plan.targetSubsystem,
+    });
+  }
+
+  public getExperimentPlan(id: string): ExperimentPlan | null {
+    return this.getRecord('experiment_plans', id, experimentPlanSchema);
+  }
+
+  public listExperimentPlans(projectId: string): ExperimentPlan[] {
+    return this.listRecords('experiment_plans', experimentPlanSchema, 'project_id = ?', [
+      projectId,
+    ]);
+  }
+
+  // --- 8. Experiment ---
+  public saveExperiment(experiment: Experiment): Experiment {
+    return this.saveRecord('experiments', experiment, experimentSchema, {
+      plan_id: experiment.planId,
+      run_id: experiment.runId,
+      status: experiment.status,
+    });
+  }
+
+  public getExperiment(id: string): Experiment | null {
+    return this.getRecord('experiments', id, experimentSchema);
+  }
+
+  public listExperiments(runId: string): Experiment[] {
+    return this.listRecords('experiments', experimentSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 9. ExperimentAttempt ---
+  public saveExperimentAttempt(attempt: ExperimentAttempt): ExperimentAttempt {
+    return this.saveRecord('experiment_attempts', attempt, experimentAttemptSchema, {
+      experiment_id: attempt.experimentId,
+      attempt_number: attempt.attemptNumber,
+    });
+  }
+
+  public getExperimentAttempt(id: string): ExperimentAttempt | null {
+    return this.getRecord('experiment_attempts', id, experimentAttemptSchema);
+  }
+
+  public listExperimentAttempts(experimentId: string): ExperimentAttempt[] {
+    return this.listRecords('experiment_attempts', experimentAttemptSchema, 'experiment_id = ?', [
+      experimentId,
+    ]);
+  }
+
+  // --- 10. Observation ---
+  public saveObservation(observation: Observation): Observation {
+    return this.saveRecord('observations', observation, observationSchema, {
+      run_id: observation.runId,
+      source: observation.source,
+      metric_name: observation.metricName,
+      value: observation.value,
+      captured_at: observation.capturedAt,
+    });
+  }
+
+  public getObservation(id: string): Observation | null {
+    return this.getRecord('observations', id, observationSchema);
+  }
+
+  public listObservations(runId: string): Observation[] {
+    return this.listRecords('observations', observationSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 11. Invariant ---
+  public saveInvariant(invariant: Invariant): Invariant {
+    return this.saveRecord('invariants', invariant, invariantSchema, {
+      project_id: invariant.projectId,
+      name: invariant.name,
+      severity: invariant.severity,
+    });
+  }
+
+  public getInvariant(id: string): Invariant | null {
+    return this.getRecord('invariants', id, invariantSchema);
+  }
+
+  public listInvariants(projectId: string): Invariant[] {
+    return this.listRecords('invariants', invariantSchema, 'project_id = ?', [projectId]);
+  }
+
+  // --- 12. InvariantEvaluation ---
+  public saveInvariantEvaluation(evaluation: InvariantEvaluation): InvariantEvaluation {
+    return this.saveRecord('invariant_evaluations', evaluation, invariantEvaluationSchema, {
+      run_id: evaluation.runId,
+      invariant_id: evaluation.invariantId,
+      sequence_number: evaluation.sequenceNumber,
+    });
+  }
+
+  public getInvariantEvaluation(id: string): InvariantEvaluation | null {
+    return this.getRecord('invariant_evaluations', id, invariantEvaluationSchema);
+  }
+
+  public listInvariantEvaluations(runId: string): InvariantEvaluation[] {
+    return this.listRecords('invariant_evaluations', invariantEvaluationSchema, 'run_id = ?', [
+      runId,
+    ]);
+  }
+
+  // --- 13. Failure ---
+  public saveFailure(failure: Failure): Failure {
+    return this.saveRecord('failures', failure, failureSchema, {
+      run_id: failure.runId,
+      component: failure.component,
+      error_type: failure.errorType,
+    });
+  }
+
+  public getFailure(id: string): Failure | null {
+    return this.getRecord('failures', id, failureSchema);
+  }
+
+  public listFailures(runId: string): Failure[] {
+    return this.listRecords('failures', failureSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- Phase 02 experiment journal ---
+  public saveExperimentCampaign(campaign: ExperimentCampaignRecord): ExperimentCampaignRecord {
+    assertPersistable(campaign.planJson);
+    return this.transaction(() => {
+      const existing = this.getExperimentCampaign(campaign.id);
+      if (existing !== null) {
+        if (
+          existing.planDigest !== campaign.planDigest ||
+          existing.runId !== campaign.runId ||
+          existing.fixtureId !== campaign.fixtureId ||
+          existing.variant !== campaign.variant ||
+          existing.contractVersion !== campaign.contractVersion ||
+          existing.fixtureRevision !== campaign.fixtureRevision
+        ) {
+          throw new Error('Experiment campaign identity conflicts with its persisted plan.');
+        }
+        return existing;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO experiment_campaigns
+            (id, run_id, fixture_id, variant, contract_version, fixture_revision,
+             plan_digest, plan_json, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          campaign.id,
+          campaign.runId,
+          campaign.fixtureId,
+          campaign.variant,
+          campaign.contractVersion,
+          campaign.fixtureRevision,
+          campaign.planDigest,
+          JSON.stringify(campaign.planJson),
+          campaign.status,
+          campaign.createdAt,
+          campaign.updatedAt
+        );
+      return this.getExperimentCampaign(campaign.id)!;
+    });
+  }
+
+  public getExperimentCampaign(id: string): ExperimentCampaignRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, run_id AS runId, fixture_id AS fixtureId, variant,
+                contract_version AS contractVersion, fixture_revision AS fixtureRevision,
+                plan_digest AS planDigest, plan_json AS planJson, status,
+                created_at AS createdAt, updated_at AS updatedAt
+         FROM experiment_campaigns WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          runId: string;
+          fixtureId: 'checkout';
+          variant: 'reference' | 'seeded_teaching';
+          contractVersion: string;
+          fixtureRevision: string;
+          planDigest: string;
+          planJson: string;
+          status: ExperimentCampaignStatus;
+          createdAt: string;
+          updatedAt: string;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          planJson: parseStoredJsonObject(row.planJson),
+        };
+  }
+
+  public getExperimentCampaignForRun(runId: string): ExperimentCampaignRecord | null {
+    const row = this.db
+      .prepare('SELECT id FROM experiment_campaigns WHERE run_id = ?')
+      .get(runId) as { id: string } | undefined;
+    return row === undefined ? null : this.getExperimentCampaign(row.id);
+  }
+
+  public updateExperimentCampaignStatus(
+    campaignId: string,
+    status: ExperimentCampaignStatus,
+    updatedAt = new Date().toISOString()
+  ): void {
+    const result = this.db
+      .prepare('UPDATE experiment_campaigns SET status = ?, updated_at = ? WHERE id = ?')
+      .run(status, updatedAt, campaignId);
+    if (Number(result.changes) !== 1) {
+      throw new Error(`Experiment campaign not found: ${campaignId}`);
+    }
+  }
+
+  public saveExperimentCase(experimentCase: ExperimentCaseRecord): ExperimentCaseRecord {
+    assertPersistable(experimentCase.planJson);
+    return this.transaction(() => {
+      const existing = this.getExperimentCase(experimentCase.experimentId);
+      if (existing !== null) {
+        if (
+          existing.caseDigest !== experimentCase.caseDigest ||
+          existing.campaignId !== experimentCase.campaignId
+        ) {
+          throw new Error('Experiment case identity conflicts with its persisted plan.');
+        }
+        return existing;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO experiment_cases
+            (experiment_id, campaign_id, run_id, case_digest, case_class, boundary_id,
+             status, plan_json, active_attempt_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          experimentCase.experimentId,
+          experimentCase.campaignId,
+          experimentCase.runId,
+          experimentCase.caseDigest,
+          experimentCase.caseClass,
+          experimentCase.boundaryId,
+          experimentCase.status,
+          JSON.stringify(experimentCase.planJson),
+          experimentCase.activeAttemptId,
+          experimentCase.createdAt,
+          experimentCase.updatedAt
+        );
+      return this.getExperimentCase(experimentCase.experimentId)!;
+    });
+  }
+
+  public getExperimentCase(experimentId: string): ExperimentCaseRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT experiment_id AS experimentId, campaign_id AS campaignId, run_id AS runId,
+                case_digest AS caseDigest, case_class AS caseClass, boundary_id AS boundaryId,
+                status, plan_json AS planJson, active_attempt_id AS activeAttemptId,
+                created_at AS createdAt, updated_at AS updatedAt
+         FROM experiment_cases WHERE experiment_id = ?`
+      )
+      .get(experimentId) as
+      | {
+          experimentId: string;
+          campaignId: string;
+          runId: string;
+          caseDigest: string;
+          caseClass: ExperimentCaseRecord['caseClass'];
+          boundaryId: string | null;
+          status: ExperimentCaseStatus;
+          planJson: string;
+          activeAttemptId: string | null;
+          createdAt: string;
+          updatedAt: string;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          planJson: parseStoredJsonObject(row.planJson),
+        };
+  }
+
+  public getExperimentCaseByDigest(
+    campaignId: string,
+    caseDigest: string
+  ): ExperimentCaseRecord | null {
+    const row = this.db
+      .prepare(
+        'SELECT experiment_id AS experimentId FROM experiment_cases WHERE campaign_id = ? AND case_digest = ?'
+      )
+      .get(campaignId, caseDigest) as { experimentId: string } | undefined;
+    return row === undefined ? null : this.getExperimentCase(row.experimentId);
+  }
+
+  public listExperimentCases(campaignId: string): ExperimentCaseRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT experiment_id AS experimentId FROM experiment_cases
+         WHERE campaign_id = ? ORDER BY experiment_id COLLATE BINARY`
+      )
+      .all(campaignId) as { experimentId: string }[];
+    return rows.flatMap((row) => {
+      const experimentCase = this.getExperimentCase(row.experimentId);
+      return experimentCase === null ? [] : [experimentCase];
+    });
+  }
+
+  public beginExperimentCaseAttempt(input: {
+    readonly experimentId: string;
+    readonly ownerId: string;
+    readonly attemptId?: string;
+    readonly startedAt?: string;
+    readonly forceTerminal?: boolean;
+  }): ExperimentCaseAttemptRecord | null {
+    const attemptId = input.attemptId ?? randomUUID();
+    const startedAt = input.startedAt ?? new Date().toISOString();
+    return this.transaction(() => {
+      const experimentCase = this.getExperimentCase(input.experimentId);
+      if (experimentCase === null) {
+        throw new Error(`Experiment case not found: ${input.experimentId}`);
+      }
+      if (
+        input.forceTerminal !== true &&
+        (experimentCase.status === 'completed' ||
+          experimentCase.status === 'inconclusive' ||
+          experimentCase.status === 'unreachable' ||
+          experimentCase.status === 'infrastructure_error')
+      ) {
+        return null;
+      }
+      if (experimentCase.activeAttemptId !== null) {
+        const active = this.getExperimentCaseAttempt(experimentCase.activeAttemptId);
+        if (active?.status === 'claimed') {
+          throw new Error(`Experiment case is already claimed: ${input.experimentId}`);
+        }
+      }
+      const latest = this.db
+        .prepare(
+          'SELECT COALESCE(MAX(attempt_number), 0) AS attemptNumber FROM experiment_case_attempts WHERE experiment_id = ?'
+        )
+        .get(input.experimentId) as { attemptNumber: number };
+      const attemptNumber = Number(latest.attemptNumber) + 1;
+      this.db
+        .prepare(
+          `INSERT INTO experiment_case_attempts
+            (attempt_id, experiment_id, attempt_number, owner_id, status, outcome,
+             started_at, finished_at, result_json, artifact_id, artifact_digest)
+           VALUES (?, ?, ?, ?, 'claimed', NULL, ?, NULL, NULL, NULL, NULL)`
+        )
+        .run(attemptId, input.experimentId, attemptNumber, input.ownerId, startedAt);
+      this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = 'running', active_attempt_id = ?, updated_at = ?
+           WHERE experiment_id = ?`
+        )
+        .run(attemptId, startedAt, input.experimentId);
+      return this.getExperimentCaseAttempt(attemptId)!;
+    });
+  }
+
+  public getExperimentCaseAttempt(attemptId: string): ExperimentCaseAttemptRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT attempt_id AS attemptId, experiment_id AS experimentId,
+                attempt_number AS attemptNumber, owner_id AS ownerId, status, outcome,
+                started_at AS startedAt, finished_at AS finishedAt,
+                result_json AS resultJson, artifact_id AS artifactId,
+                artifact_digest AS artifactDigest
+         FROM experiment_case_attempts WHERE attempt_id = ?`
+      )
+      .get(attemptId) as
+      | {
+          attemptId: string;
+          experimentId: string;
+          attemptNumber: number;
+          ownerId: string;
+          status: ExperimentCaseAttemptStatus;
+          outcome: ExperimentResultOutcome | null;
+          startedAt: string;
+          finishedAt: string | null;
+          resultJson: string | null;
+          artifactId: string | null;
+          artifactDigest: string | null;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          attemptNumber: Number(row.attemptNumber),
+          resultJson: row.resultJson === null ? null : parseStoredJsonObject(row.resultJson),
+        };
+  }
+
+  public listExperimentCaseAttempts(experimentId: string): ExperimentCaseAttemptRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT attempt_id AS attemptId FROM experiment_case_attempts
+         WHERE experiment_id = ? ORDER BY attempt_number ASC`
+      )
+      .all(experimentId) as { attemptId: string }[];
+    return rows.flatMap((row) => {
+      const attempt = this.getExperimentCaseAttempt(row.attemptId);
+      return attempt === null ? [] : [attempt];
+    });
+  }
+
+  public listClaimedExperimentCaseAttempts(runId: string): ExperimentCaseAttemptRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT attempts.attempt_id AS attemptId
+         FROM experiment_case_attempts AS attempts
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.run_id = ? AND attempts.status = 'claimed'
+         ORDER BY attempts.started_at ASC`
+      )
+      .all(runId) as { attemptId: string }[];
+    return rows.flatMap((row) => {
+      const attempt = this.getExperimentCaseAttempt(row.attemptId);
+      return attempt === null ? [] : [attempt];
+    });
+  }
+
+  public completeExperimentCaseAttempt(
+    input: CompleteExperimentCaseAttemptInput
+  ): ExperimentCaseAttemptRecord {
+    assertPersistable(input.resultJson);
+    for (const evaluation of input.evaluations) {
+      assertPersistable(evaluation.payload);
+    }
+    return this.transaction(() => {
+      const attempt = this.getExperimentCaseAttempt(input.attemptId);
+      if (
+        attempt === null ||
+        attempt.experimentId !== input.experimentId ||
+        attempt.ownerId !== input.ownerId ||
+        attempt.status !== 'claimed'
+      ) {
+        throw new Error('Experiment attempt is not claimed by this worker.');
+      }
+      for (const evaluation of input.evaluations) {
+        if (evaluation.attemptId !== input.attemptId) {
+          throw new Error('Invariant evaluation belongs to a different experiment attempt.');
+        }
+        this.db
+          .prepare(
+            `INSERT INTO experiment_invariant_evaluations
+              (evaluation_id, attempt_id, invariant_id, outcome, payload_json)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(
+            evaluation.evaluationId,
+            input.attemptId,
+            evaluation.invariantId,
+            evaluation.outcome,
+            JSON.stringify(evaluation.payload)
+          );
+      }
+      const caseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_case_attempts
+           SET status = ?, outcome = ?, finished_at = ?, result_json = ?,
+               artifact_id = ?, artifact_digest = ?
+           WHERE attempt_id = ?`
+        )
+        .run(
+          input.status,
+          input.outcome,
+          input.finishedAt,
+          JSON.stringify(input.resultJson),
+          input.artifactId,
+          input.artifactDigest,
+          input.attemptId
+        );
+      const activeCaseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = ?, active_attempt_id = NULL, updated_at = ?
+           WHERE experiment_id = ? AND active_attempt_id = ?`
+        )
+        .run(input.finalCaseStatus, input.finishedAt, input.experimentId, input.attemptId);
+      if (Number(caseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the completed attempt.');
+      }
+      if (Number(activeCaseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the completed attempt.');
+      }
+      return this.getExperimentCaseAttempt(input.attemptId)!;
+    });
+  }
+
+  public interruptExperimentCaseAttempt(input: {
+    readonly attemptId: string;
+    readonly ownerId: string;
+    readonly interruptedAt?: string;
+    readonly resultJson: Record<string, unknown>;
+  }): ExperimentCaseAttemptRecord {
+    assertPersistable(input.resultJson);
+    const interruptedAt = input.interruptedAt ?? new Date().toISOString();
+    return this.transaction(() => {
+      const attempt = this.getExperimentCaseAttempt(input.attemptId);
+      if (attempt === null || attempt.ownerId !== input.ownerId || attempt.status !== 'claimed') {
+        throw new Error('Experiment attempt cannot be marked interrupted by this worker.');
+      }
+      const caseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_case_attempts
+           SET status = 'interrupted', outcome = 'inconclusive', finished_at = ?, result_json = ?
+           WHERE attempt_id = ?`
+        )
+        .run(interruptedAt, JSON.stringify(input.resultJson), input.attemptId);
+      const activeCaseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = 'planned', active_attempt_id = NULL, updated_at = ?
+           WHERE experiment_id = ? AND active_attempt_id = ?`
+        )
+        .run(interruptedAt, attempt.experimentId, input.attemptId);
+      if (Number(caseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the interrupted attempt.');
+      }
+      if (Number(activeCaseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the interrupted attempt.');
+      }
+      return this.getExperimentCaseAttempt(input.attemptId)!;
+    });
+  }
+
+  public appendExperimentCaseEvent(
+    input: AppendExperimentCaseEventInput
+  ): ExperimentCaseEventRecord {
+    assertPersistable(input.payload);
+    return this.transaction(() => {
+      const existing = this.db
+        .prepare(
+          `SELECT event_id AS eventId, attempt_id AS attemptId,
+                  sequence_number AS sequenceNumber, occurred_at AS occurredAt,
+                  event_type AS eventType, payload_json AS payload
+           FROM experiment_case_events WHERE event_id = ?`
+        )
+        .get(input.eventId) as
+        | {
+            eventId: string;
+            attemptId: string;
+            sequenceNumber: number;
+            occurredAt: string;
+            eventType: string;
+            payload: string;
+          }
+        | undefined;
+      if (existing !== undefined) {
+        if (existing.attemptId !== input.attemptId || existing.eventType !== input.eventType) {
+          throw new Error('Experiment event identity conflicts with an existing event.');
+        }
+        return {
+          ...existing,
+          sequenceNumber: Number(existing.sequenceNumber),
+          payload: parseStoredJsonObject(existing.payload),
+        };
+      }
+      const sequence = this.db
+        .prepare(
+          'SELECT COALESCE(MAX(sequence_number), -1) + 1 AS sequenceNumber FROM experiment_case_events WHERE attempt_id = ?'
+        )
+        .get(input.attemptId) as { sequenceNumber: number };
+      const sequenceNumber = Number(sequence.sequenceNumber);
+      this.db
+        .prepare(
+          `INSERT INTO experiment_case_events
+            (event_id, attempt_id, sequence_number, occurred_at, event_type, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.eventId,
+          input.attemptId,
+          sequenceNumber,
+          input.occurredAt,
+          input.eventType,
+          JSON.stringify(input.payload)
+        );
+      return {
+        eventId: input.eventId,
+        attemptId: input.attemptId,
+        sequenceNumber,
+        occurredAt: input.occurredAt,
+        eventType: input.eventType,
+        payload: input.payload,
+      };
+    });
+  }
+
+  public listExperimentCaseEvents(attemptId: string): ExperimentCaseEventRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT event_id AS eventId, attempt_id AS attemptId,
+                sequence_number AS sequenceNumber, occurred_at AS occurredAt,
+                event_type AS eventType, payload_json AS payload
+         FROM experiment_case_events WHERE attempt_id = ? ORDER BY sequence_number ASC`
+      )
+      .all(attemptId) as {
+      eventId: string;
+      attemptId: string;
+      sequenceNumber: number;
+      occurredAt: string;
+      eventType: string;
+      payload: string;
+    }[];
+    return rows.map((row) => ({
+      ...row,
+      sequenceNumber: Number(row.sequenceNumber),
+      payload: parseStoredJsonObject(row.payload),
+    }));
+  }
+
+  public registerExperimentOwnedProcess(input: {
+    readonly attemptId: string;
+    readonly pid: number;
+    readonly ownerToken: string;
+    readonly executablePath: string;
+    readonly startedAt?: string;
+  }): ExperimentOwnedProcessRecord {
+    const startedAt = input.startedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO experiment_owned_processes
+          (attempt_id, pid, owner_token, executable_path, started_at, stopped_at)
+         VALUES (?, ?, ?, ?, ?, NULL)`
+      )
+      .run(input.attemptId, input.pid, input.ownerToken, input.executablePath, startedAt);
+    return {
+      attemptId: input.attemptId,
+      pid: input.pid,
+      ownerToken: input.ownerToken,
+      executablePath: input.executablePath,
+      startedAt,
+      stoppedAt: null,
+    };
+  }
+
+  public markExperimentOwnedProcessStopped(
+    attemptId: string,
+    pid: number,
+    stoppedAt = new Date().toISOString()
+  ): void {
+    this.db
+      .prepare(
+        'UPDATE experiment_owned_processes SET stopped_at = ? WHERE attempt_id = ? AND pid = ? AND stopped_at IS NULL'
+      )
+      .run(stoppedAt, attemptId, pid);
+  }
+
+  public listActiveExperimentOwnedProcesses(runId: string): ExperimentOwnedProcessRecord[] {
+    const rowSchema = z
+      .object({
+        attemptId: z.string(),
+        pid: z.number().int().positive(),
+        ownerToken: z.string(),
+        executablePath: z.string(),
+        startedAt: z.string(),
+        stoppedAt: z.string().nullable(),
+      })
+      .strict();
+    return this.db
+      .prepare(
+        `SELECT processes.attempt_id AS attemptId, processes.pid,
+                processes.owner_token AS ownerToken, processes.executable_path AS executablePath,
+                processes.started_at AS startedAt, processes.stopped_at AS stoppedAt
+         FROM experiment_owned_processes AS processes
+         JOIN experiment_case_attempts AS attempts ON attempts.attempt_id = processes.attempt_id
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.run_id = ? AND processes.stopped_at IS NULL
+         ORDER BY processes.started_at ASC`
+      )
+      .all(runId)
+      .map((row) => rowSchema.parse({ ...row, pid: Number(row.pid) }));
+  }
+
+  public listExperimentInvariantEvaluations(
+    campaignId: string
+  ): ExperimentInvariantEvaluationRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT evaluations.evaluation_id AS evaluationId,
+                evaluations.attempt_id AS attemptId, evaluations.invariant_id AS invariantId,
+                evaluations.outcome, evaluations.payload_json AS payload
+         FROM experiment_invariant_evaluations AS evaluations
+         JOIN experiment_case_attempts AS attempts ON attempts.attempt_id = evaluations.attempt_id
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.campaign_id = ?
+         ORDER BY attempts.started_at ASC, evaluations.invariant_id COLLATE BINARY`
+      )
+      .all(campaignId) as {
+      evaluationId: string;
+      attemptId: string;
+      invariantId: string;
+      outcome: ExperimentInvariantEvaluationRecord['outcome'];
+      payload: string;
+    }[];
+    return rows.map((row) => ({ ...row, payload: parseStoredJsonObject(row.payload) }));
+  }
+
+  public saveExperimentFailureGroup(group: ExperimentFailureGroupRecord): void {
+    assertPersistable(group.payload);
+    this.db
+      .prepare(
+        `INSERT INTO experiment_failure_groups
+          (campaign_id, fingerprint, failure_kind, invariant_id, first_observed_at,
+           most_recently_observed_at, attempt_count, violation_count, reproduction_rate,
+           classification, evidence_quality, source_revision, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(campaign_id, fingerprint) DO UPDATE SET
+           failure_kind = excluded.failure_kind,
+           invariant_id = excluded.invariant_id,
+           first_observed_at = excluded.first_observed_at,
+           most_recently_observed_at = excluded.most_recently_observed_at,
+           attempt_count = excluded.attempt_count,
+           violation_count = excluded.violation_count,
+           reproduction_rate = excluded.reproduction_rate,
+           classification = excluded.classification,
+           evidence_quality = excluded.evidence_quality,
+           source_revision = excluded.source_revision,
+           payload_json = excluded.payload_json`
+      )
+      .run(
+        group.campaignId,
+        group.fingerprint,
+        group.failureKind,
+        group.invariantId,
+        group.firstObservedAt,
+        group.mostRecentlyObservedAt,
+        group.attemptCount,
+        group.violationCount,
+        group.reproductionRate,
+        group.classification,
+        group.evidenceQuality,
+        group.sourceRevision,
+        JSON.stringify(group.payload)
+      );
+  }
+
+  public listExperimentFailureGroups(campaignId: string): ExperimentFailureGroupRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT fingerprint, campaign_id AS campaignId, failure_kind AS failureKind,
+                invariant_id AS invariantId, first_observed_at AS firstObservedAt,
+                most_recently_observed_at AS mostRecentlyObservedAt,
+                attempt_count AS attemptCount, violation_count AS violationCount,
+                reproduction_rate AS reproductionRate, classification,
+                evidence_quality AS evidenceQuality, source_revision AS sourceRevision,
+                payload_json AS payload
+         FROM experiment_failure_groups WHERE campaign_id = ?
+         ORDER BY failure_kind COLLATE BINARY, invariant_id COLLATE BINARY, fingerprint COLLATE BINARY`
+      )
+      .all(campaignId) as (Omit<ExperimentFailureGroupRecord, 'payload'> & { payload: string })[];
+    return rows.map((row) => ({
+      ...row,
+      attemptCount: Number(row.attemptCount),
+      violationCount: Number(row.violationCount),
+      reproductionRate: Number(row.reproductionRate),
+      payload: parseStoredJsonObject(row.payload),
+    }));
+  }
+
+  // --- 14. RepairCandidate ---
+  public saveRepairCandidate(candidate: RepairCandidate): RepairCandidate {
+    return this.saveRecord('repair_candidates', candidate, repairCandidateSchema, {
+      failure_id: candidate.failureId,
+      run_id: candidate.runId,
+      status: candidate.status,
+      confidence_score: candidate.confidenceScore,
+      agent_id: candidate.agentId,
+    });
+  }
+
+  public getRepairCandidate(id: string): RepairCandidate | null {
+    return this.getRecord('repair_candidates', id, repairCandidateSchema);
+  }
+
+  public listRepairCandidates(runId: string): RepairCandidate[] {
+    return this.listRecords('repair_candidates', repairCandidateSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 15. QualityAnalysis ---
+  public saveQualityAnalysis(analysis: QualityAnalysis): QualityAnalysis {
+    return this.saveRecord('quality_analyses', analysis, qualityAnalysisSchema, {
+      project_id: analysis.projectId,
+      run_id: analysis.runId,
+      sonar_project_key: analysis.sonarProjectKey,
+      application_status: analysis.applicationStatus,
+    });
+  }
+
+  public getQualityAnalysis(id: string): QualityAnalysis | null {
+    return this.getRecord('quality_analyses', id, qualityAnalysisSchema);
+  }
+
+  public listQualityAnalyses(projectId: string): QualityAnalysis[] {
+    return this.listRecords('quality_analyses', qualityAnalysisSchema, 'project_id = ?', [
+      projectId,
+    ]);
+  }
+
+  // --- 16. VerificationResult ---
+  public saveVerificationResult(result: VerificationResult): VerificationResult {
+    return this.saveRecord('verification_results', result, verificationResultSchema, {
+      repair_candidate_id: result.repairCandidateId,
+      run_id: result.runId,
+    });
+  }
+
+  public getVerificationResult(id: string): VerificationResult | null {
+    return this.getRecord('verification_results', id, verificationResultSchema);
+  }
+
+  public listVerificationResults(runId: string): VerificationResult[] {
+    return this.listRecords('verification_results', verificationResultSchema, 'run_id = ?', [
+      runId,
+    ]);
+  }
+
+  // --- 17. Artifact ---
+  public saveArtifact(artifact: Artifact): Artifact {
+    return this.saveRecord('artifacts', artifact, artifactSchema, {
+      run_id: artifact.runId,
+      version: artifact.version,
+      name: artifact.name,
+      content_type: artifact.contentType,
+      size_bytes: artifact.sizeBytes,
+      digest_sha256: artifact.digestSha256,
+      logical_reference: artifact.logicalReference,
+    });
+  }
+
+  public getArtifact(id: string): Artifact | null {
+    return this.getRecord('artifacts', id, artifactSchema);
+  }
+
+  public listArtifacts(runId: string): Artifact[] {
+    return this.listRecords('artifacts', artifactSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- 18. ExternalOperation ---
+  public saveExternalOperation(operation: ExternalOperation): ExternalOperation {
+    return this.saveRecord('external_operations', operation, externalOperationSchema, {
+      run_id: operation.runId,
+      logical_key: operation.logicalKey,
+      attempt_number: operation.attemptNumber,
+      service_name: operation.serviceName,
+      operation_name: operation.operationName,
+      status: operation.status,
+    });
+  }
+
+  public getExternalOperation(id: string): ExternalOperation | null {
+    return this.getRecord('external_operations', id, externalOperationSchema);
+  }
+
+  public listExternalOperations(runId: string): ExternalOperation[] {
+    return this.listRecords(
+      'external_operations',
+      externalOperationSchema,
+      'run_id = ? ORDER BY logical_key, attempt_number',
+      [runId]
+    );
+  }
+
+  public getLatestExternalOperation(runId: string, logicalKey: string): ExternalOperation | null {
+    const stmt = this.db.prepare(
+      'SELECT payload_json FROM external_operations WHERE run_id = ? AND logical_key = ? ORDER BY attempt_number DESC LIMIT 1'
+    );
+    const row = stmt.get(runId, logicalKey) as { payload_json: string } | undefined;
+    if (!row) return null;
+    return externalOperationSchema.parse(JSON.parse(row.payload_json));
+  }
+
+  public beginExternalOperation(
+    operation: ExternalOperation,
+    now = new Date().toISOString()
+  ): ExternalOperationStart {
+    const requested = externalOperationSchema.parse(operation);
+    if (requested.status !== 'planned') {
+      throw new Error('beginExternalOperation requires a planned external operation');
+    }
+
+    return this.transaction(() => {
+      const existing = this.getLatestExternalOperation(requested.runId, requested.logicalKey);
+      if (existing) {
+        if (existing.status === 'completed' || existing.status === 'reconciled') {
+          return { disposition: 'already_completed', operation: existing };
+        }
+        if (existing.status === 'started') {
+          const ambiguous = externalOperationSchema.parse({
+            ...existing,
+            status: 'unknown',
+            updatedAt: now,
+          });
+          this.updateExternalOperationRecord(ambiguous);
+          return { disposition: 'ambiguous', operation: ambiguous };
+        }
+        if (existing.status === 'interrupted' || existing.status === 'unknown') {
+          return { disposition: 'ambiguous', operation: existing };
+        }
+        if (existing.status === 'skipped_with_reason') {
+          return { disposition: 'skipped', operation: existing };
+        }
+        if (existing.status === 'planned') {
+          const started = externalOperationSchema.parse({
+            ...existing,
+            status: 'started',
+            updatedAt: now,
+          });
+          this.updateExternalOperationRecord(started);
+          return { disposition: 'started', operation: started };
+        }
+      }
+
+      const started = externalOperationSchema.parse({
+        ...requested,
+        id: randomUUID(),
+        createdAt: now,
+        updatedAt: undefined,
+        status: 'started',
+        attemptNumber: existing ? existing.attemptNumber + 1 : 1,
+      });
+      this.saveExternalOperation(started);
+      return { disposition: 'started', operation: started };
+    });
+  }
+
+  public transitionExternalOperation(
+    operationId: string,
+    status: ExternalOperation['status'],
+    updates: Partial<
+      Pick<ExternalOperation, 'skipReason' | 'failureDetails' | 'evidenceReferences'>
+    > = {},
+    now = new Date().toISOString()
+  ): ExternalOperation {
+    return this.transaction(() => {
+      const current = this.getExternalOperation(operationId);
+      if (!current) {
+        throw new Error(`External operation not found: ${operationId}`);
+      }
+      transitionExternalOperationStatus(current.status, status);
+      const next = externalOperationSchema.parse({
+        ...current,
+        ...updates,
+        status,
+        updatedAt: now,
+      });
+      this.updateExternalOperationRecord(next);
+      return next;
+    });
+  }
+
+  private updateExternalOperationRecord(operation: ExternalOperation): void {
+    assertPersistable(operation);
+    const stmt = this.db.prepare(
+      'UPDATE external_operations SET status = ?, updated_at = ?, payload_json = ? WHERE id = ?'
+    );
+    const result = stmt.run(
+      operation.status,
+      operation.updatedAt ?? operation.createdAt,
+      JSON.stringify(operation),
+      operation.id
+    );
+    if (Number(result.changes) !== 1) {
+      throw new Error(`External operation update did not affect exactly one row: ${operation.id}`);
+    }
+  }
+
+  public acquireWorkerLease(options: AcquireWorkerLeaseOptions): WorkerLease | null {
+    this.validateLeaseOptions(options);
+    return this.transaction(() => {
+      const now = new Date(options.now ?? new Date().toISOString());
+      const nowIso = now.toISOString();
+      const existing = this.db
+        .prepare('SELECT owner_id, fencing_token, expires_at FROM worker_leases WHERE run_id = ?')
+        .get(options.runId) as
+        { owner_id: string; fencing_token: number; expires_at: string } | undefined;
+      if (existing && Date.parse(existing.expires_at) > now.getTime()) {
+        return null;
+      }
+
+      const fencingToken = (existing?.fencing_token ?? 0) + 1;
+      const expiresAt = new Date(now.getTime() + options.leaseDurationMs).toISOString();
+      this.db
+        .prepare(
+          `INSERT INTO worker_leases (run_id, owner_id, fencing_token, expires_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(run_id) DO UPDATE SET
+             owner_id = excluded.owner_id,
+             fencing_token = excluded.fencing_token,
+             expires_at = excluded.expires_at,
+             updated_at = excluded.updated_at`
+        )
+        .run(options.runId, options.ownerId, fencingToken, expiresAt, nowIso);
+
+      return {
+        runId: options.runId,
+        ownerId: options.ownerId,
+        fencingToken,
+        expiresAt,
+        updatedAt: nowIso,
+      };
+    });
+  }
+
+  public renewWorkerLease(token: WorkerLeaseToken): WorkerLease {
+    this.validateLeaseOptions(token);
+    return this.transaction(() => {
+      const now = new Date(token.now ?? new Date().toISOString());
+      const nowIso = now.toISOString();
+      this.assertWorkerLease(token.runId, token.ownerId, token.fencingToken, nowIso);
+      const expiresAt = new Date(now.getTime() + token.leaseDurationMs).toISOString();
+      this.db
+        .prepare('UPDATE worker_leases SET expires_at = ?, updated_at = ? WHERE run_id = ?')
+        .run(expiresAt, nowIso, token.runId);
+      return {
+        runId: token.runId,
+        ownerId: token.ownerId,
+        fencingToken: token.fencingToken,
+        expiresAt,
+        updatedAt: nowIso,
+      };
+    });
+  }
+
+  public assertWorkerLease(
+    runId: string,
+    ownerId: string,
+    fencingToken: number,
+    now = new Date().toISOString()
+  ): void {
+    if (
+      !Number.isSafeInteger(fencingToken) ||
+      fencingToken < 1 ||
+      !Number.isFinite(Date.parse(now))
+    ) {
+      throw new Error('Worker lease token or timestamp is invalid');
+    }
+    const row = this.db
+      .prepare('SELECT owner_id, fencing_token, expires_at FROM worker_leases WHERE run_id = ?')
+      .get(runId) as { owner_id: string; fencing_token: number; expires_at: string } | undefined;
+    if (
+      !row ||
+      row.owner_id !== ownerId ||
+      row.fencing_token !== fencingToken ||
+      Date.parse(row.expires_at) <= Date.parse(now)
+    ) {
+      throw new Error(`Worker lease is expired or fenced for run ${runId}`);
+    }
+  }
+
+  public releaseWorkerLease(
+    runId: string,
+    ownerId: string,
+    fencingToken: number,
+    now = new Date().toISOString()
+  ): void {
+    if (
+      !Number.isSafeInteger(fencingToken) ||
+      fencingToken < 1 ||
+      !Number.isFinite(Date.parse(now))
+    ) {
+      throw new Error('Worker lease token or timestamp is invalid');
+    }
+    this.transaction(() => {
+      const row = this.db
+        .prepare('SELECT owner_id, fencing_token FROM worker_leases WHERE run_id = ?')
+        .get(runId) as { owner_id: string; fencing_token: number } | undefined;
+      if (!row || row.owner_id !== ownerId || row.fencing_token !== fencingToken) {
+        throw new Error(`Worker lease is fenced for run ${runId}`);
+      }
+      this.db
+        .prepare('UPDATE worker_leases SET expires_at = ?, updated_at = ? WHERE run_id = ?')
+        .run(now, now, runId);
+    });
+  }
+
+  private validateLeaseOptions(options: AcquireWorkerLeaseOptions): void {
+    if (!options.runId.trim() || !options.ownerId.trim()) {
+      throw new Error('Worker lease runId and ownerId must be non-empty');
+    }
+    if (!Number.isSafeInteger(options.leaseDurationMs) || options.leaseDurationMs < 1) {
+      throw new Error('Worker lease duration must be a positive safe integer');
+    }
+    if (options.now && !Number.isFinite(Date.parse(options.now))) {
+      throw new Error('Worker lease timestamp must be an ISO-compatible date');
+    }
+  }
+
+  // --- 19. RunEvent ---
+  public saveRunEvent(event: RunEvent): RunEvent {
+    const validated = runEventSchema.parse(event);
+
+    return this.transaction(() => {
+      const latestStmt = this.db.prepare(
+        'SELECT sequence_number FROM run_events WHERE run_id = ? ORDER BY sequence_number DESC LIMIT 1'
+      );
+      const lastRow = latestStmt.get(validated.runId) as { sequence_number: number } | undefined;
+      if (lastRow && validated.sequenceNumber <= lastRow.sequence_number) {
+        throw new Error(
+          `Run event sequence number ${validated.sequenceNumber} is not strictly greater than last persisted sequence number ${lastRow.sequence_number} for run ${validated.runId}`
+        );
+      }
+
+      return this.saveRecord('run_events', validated, runEventSchema, {
+        run_id: validated.runId,
+        sequence_number: validated.sequenceNumber,
+        event_type: validated.eventType,
+        agent_id: validated.agentId ?? null,
+        operation_id: validated.operationId ?? null,
+      });
+    });
+  }
+
+  public getRunEvent(id: string): RunEvent | null {
+    return this.getRecord('run_events', id, runEventSchema);
+  }
+
+  public listRunEvents(runId: string): RunEvent[] {
+    return this.listRecords(
+      'run_events',
+      runEventSchema,
+      'run_id = ? ORDER BY sequence_number ASC',
+      [runId]
+    );
+  }
+
+  public createRepairWorkflow(record: RepairWorkflowRecord): RepairWorkflowRecord {
+    this.validateRepairWorkflow(record);
+    assertPersistable(record);
+    this.db
+      .prepare(
+        `INSERT INTO repair_workflows
+          (task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        record.taskId,
+        record.runId,
+        record.failureFingerprint,
+        record.status,
+        JSON.stringify(record.payload),
+        record.createdAt,
+        record.updatedAt
+      );
+    return record;
+  }
+
+  public getRepairWorkflow(taskId: string): RepairWorkflowRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at
+         FROM repair_workflows WHERE task_id = ?`
+      )
+      .get(taskId) as
+      | {
+          task_id: string;
+          run_id: string;
+          failure_fingerprint: string;
+          status: RepairWorkflowStatus;
+          payload_json: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (row === undefined) return null;
+    return {
+      taskId: row.task_id,
+      runId: row.run_id,
+      failureFingerprint: row.failure_fingerprint,
+      status: row.status,
+      payload: parseStoredJsonObject(row.payload_json),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listRepairWorkflows(runId: string): RepairWorkflowRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, run_id, failure_fingerprint, status, payload_json, created_at, updated_at
+         FROM repair_workflows WHERE run_id = ? ORDER BY created_at, task_id`
+      )
+      .all(runId) as {
+      task_id: string;
+      run_id: string;
+      failure_fingerprint: string;
+      status: RepairWorkflowStatus;
+      payload_json: string;
+      created_at: string;
+      updated_at: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      runId: row.run_id,
+      failureFingerprint: row.failure_fingerprint,
+      status: row.status,
+      payload: parseStoredJsonObject(row.payload_json),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public updateRepairWorkflow(
+    taskId: string,
+    status: RepairWorkflowStatus,
+    payload: Record<string, unknown>,
+    updatedAt = new Date().toISOString()
+  ): RepairWorkflowRecord {
+    assertPersistable(payload);
+    const result = this.db
+      .prepare(
+        'UPDATE repair_workflows SET status = ?, payload_json = ?, updated_at = ? WHERE task_id = ?'
+      )
+      .run(status, JSON.stringify(payload), updatedAt, taskId);
+    if (Number(result.changes) !== 1) {
+      throw new Error(`Repair workflow was not found: ${taskId}`);
+    }
+    const updated = this.getRepairWorkflow(taskId);
+    if (updated === null) throw new Error(`Repair workflow disappeared: ${taskId}`);
+    return updated;
+  }
+
+  public beginRepairWorkflowStep(input: {
+    readonly taskId: string;
+    readonly stepKey: string;
+    readonly operationKey?: string;
+    readonly now?: string;
+  }): {
+    readonly disposition: 'started' | 'completed' | 'ambiguous';
+    readonly step: RepairWorkflowStepRecord;
+  } {
+    const now = input.now ?? new Date().toISOString();
+    return this.transaction(() => {
+      const existing = this.getRepairWorkflowStep(input.taskId, input.stepKey);
+      if (existing !== null) {
+        return {
+          disposition: existing.status === 'completed' ? 'completed' : 'ambiguous',
+          step: existing,
+        };
+      }
+      const step: RepairWorkflowStepRecord = {
+        taskId: input.taskId,
+        stepKey: input.stepKey,
+        status: 'started',
+        result: null,
+        operationKey: input.operationKey ?? null,
+        startedAt: now,
+        updatedAt: now,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO repair_workflow_steps
+            (task_id, step_key, status, result_json, operation_key, started_at, updated_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?)`
+        )
+        .run(
+          step.taskId,
+          step.stepKey,
+          step.status,
+          step.operationKey,
+          step.startedAt,
+          step.updatedAt
+        );
+      return { disposition: 'started', step };
+    });
+  }
+
+  public getRepairWorkflowStep(taskId: string, stepKey: string): RepairWorkflowStepRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT task_id, step_key, status, result_json, operation_key, started_at, updated_at
+         FROM repair_workflow_steps WHERE task_id = ? AND step_key = ?`
+      )
+      .get(taskId, stepKey) as
+      | {
+          task_id: string;
+          step_key: string;
+          status: RepairWorkflowStepStatus;
+          result_json: string | null;
+          operation_key: string | null;
+          started_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (row === undefined) return null;
+    return {
+      taskId: row.task_id,
+      stepKey: row.step_key,
+      status: row.status,
+      result: row.result_json === null ? null : parseStoredJsonObject(row.result_json),
+      operationKey: row.operation_key,
+      startedAt: row.started_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listRepairWorkflowSteps(taskId: string): RepairWorkflowStepRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, step_key, status, result_json, operation_key, started_at, updated_at
+         FROM repair_workflow_steps WHERE task_id = ? ORDER BY step_key`
+      )
+      .all(taskId) as {
+      task_id: string;
+      step_key: string;
+      status: RepairWorkflowStepStatus;
+      result_json: string | null;
+      operation_key: string | null;
+      started_at: string;
+      updated_at: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      stepKey: row.step_key,
+      status: row.status,
+      result: row.result_json === null ? null : parseStoredJsonObject(row.result_json),
+      operationKey: row.operation_key,
+      startedAt: row.started_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  public completeRepairWorkflowStep(
+    taskId: string,
+    stepKey: string,
+    result: Record<string, unknown>,
+    now = new Date().toISOString()
+  ): RepairWorkflowStepRecord {
+    assertPersistable(result);
+    const current = this.getRepairWorkflowStep(taskId, stepKey);
+    if (current === null) {
+      throw new Error(`Repair workflow step was not started: ${taskId}/${stepKey}`);
+    }
+    if (current.status === 'completed') {
+      if (JSON.stringify(current.result) !== JSON.stringify(result)) {
+        throw new Error(`Completed repair step result conflicts: ${taskId}/${stepKey}`);
+      }
+      return current;
+    }
+    const updated = this.db
+      .prepare(
+        `UPDATE repair_workflow_steps
+         SET status = 'completed', result_json = ?, updated_at = ?
+         WHERE task_id = ? AND step_key = ?`
+      )
+      .run(JSON.stringify(result), now, taskId, stepKey);
+    if (Number(updated.changes) !== 1) {
+      throw new Error(`Repair workflow step could not be completed: ${taskId}/${stepKey}`);
+    }
+    return this.getRepairWorkflowStep(taskId, stepKey)!;
+  }
+
+  public markRepairWorkflowStep(
+    taskId: string,
+    stepKey: string,
+    status: Extract<RepairWorkflowStepStatus, 'failed' | 'ambiguous' | 'skipped'>,
+    result: Record<string, unknown> | null = null,
+    now = new Date().toISOString()
+  ): RepairWorkflowStepRecord {
+    const current = this.getRepairWorkflowStep(taskId, stepKey);
+    if (current === null) {
+      throw new Error(`Repair workflow step was not found: ${taskId}/${stepKey}`);
+    }
+    if (current.status === 'completed') {
+      throw new Error(`Completed repair workflow step cannot be changed: ${taskId}/${stepKey}`);
+    }
+    if (result !== null) assertPersistable(result);
+    const updated = this.db
+      .prepare(
+        `UPDATE repair_workflow_steps
+         SET status = ?, result_json = ?, updated_at = ?
+         WHERE task_id = ? AND step_key = ?`
+      )
+      .run(status, result === null ? null : JSON.stringify(result), now, taskId, stepKey);
+    if (Number(updated.changes) !== 1) {
+      throw new Error(`Repair workflow step was not found: ${taskId}/${stepKey}`);
+    }
+    return this.getRepairWorkflowStep(taskId, stepKey)!;
+  }
+
+  public appendRepairWorkflowEvent(input: RepairWorkflowEventRecord): RepairWorkflowEventRecord {
+    assertPersistable(input.payload);
+    this.transaction(() => {
+      const latest = this.db
+        .prepare(
+          'SELECT sequence_number FROM repair_workflow_events WHERE task_id = ? ORDER BY sequence_number DESC LIMIT 1'
+        )
+        .get(input.taskId) as { sequence_number: number } | undefined;
+      if (latest !== undefined && input.sequenceNumber <= latest.sequence_number) {
+        throw new Error('Repair workflow event sequence must increase monotonically.');
+      }
+      this.db
+        .prepare(
+          `INSERT INTO repair_workflow_events
+            (task_id, sequence_number, occurred_at, event_type, payload_json)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.taskId,
+          input.sequenceNumber,
+          input.occurredAt,
+          input.eventType,
+          JSON.stringify(input.payload)
+        );
+    });
+    return input;
+  }
+
+  public listRepairWorkflowEvents(taskId: string): RepairWorkflowEventRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT task_id, sequence_number, occurred_at, event_type, payload_json
+         FROM repair_workflow_events WHERE task_id = ? ORDER BY sequence_number`
+      )
+      .all(taskId) as {
+      task_id: string;
+      sequence_number: number;
+      occurred_at: string;
+      event_type: string;
+      payload_json: string;
+    }[];
+    return rows.map((row) => ({
+      taskId: row.task_id,
+      sequenceNumber: row.sequence_number,
+      occurredAt: row.occurred_at,
+      eventType: row.event_type,
+      payload: parseStoredJsonObject(row.payload_json),
+    }));
+  }
+
+  private validateRepairWorkflow(record: RepairWorkflowRecord): void {
+    if (
+      record.taskId.trim().length === 0 ||
+      record.runId.trim().length === 0 ||
+      !/^[a-f0-9]{64}$/.test(record.failureFingerprint) ||
+      !Number.isFinite(Date.parse(record.createdAt)) ||
+      !Number.isFinite(Date.parse(record.updatedAt)) ||
+      ![
+        'planned',
+        'running',
+        'recovering',
+        'blocked',
+        'failed',
+        'rejected',
+        'ready_for_review',
+      ].includes(record.status)
+    ) {
+      throw new Error('Repair workflow record is invalid.');
+    }
+  }
+
+  // --- 20. MorningReport ---
+  public saveMorningReport(report: MorningReport): MorningReport {
+    return this.saveRecord('morning_reports', report, morningReportSchema, {
+      project_id: report.projectId,
+      report_date: report.reportDate,
+    });
+  }
+
+  public getMorningReport(id: string): MorningReport | null {
+    return this.getRecord('morning_reports', id, morningReportSchema);
+  }
+
+  public listMorningReports(projectId: string): MorningReport[] {
+    return this.listRecords('morning_reports', morningReportSchema, 'project_id = ?', [projectId]);
+  }
+}
+
+export { RunArtifactStore } from './artifacts.js';
+export { exportRunEventsJsonl, reconcileRunEventsJsonl } from './event-export.js';

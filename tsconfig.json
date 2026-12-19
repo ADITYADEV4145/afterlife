@@ -1,0 +1,16 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/domain" },
+    { "path": "packages/storage" },
+    { "path": "fixtures/checkout" },
+    { "path": "packages/experiments" },
+    { "path": "packages/repair" },
+    { "path": "packages/integrations" },
+    { "path": "packages/agents" },
+    { "path": "packages/orchestration" },
+    { "path": "apps/worker" },
+    { "path": "apps/cli" },
+    { "path": "apps/api" }
+  ]
+}

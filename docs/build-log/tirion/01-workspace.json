@@ -1,0 +1,990 @@
+{
+  "schema_version": 1,
+  "session_id": "sess_9099498d0ba7aa13",
+  "outcome": {
+    "status": "failed"
+  },
+  "exit_code": 1,
+  "exit_classification": "failure",
+  "tools": {
+    "calls": 8,
+    "successes": 8,
+    "errors": 0,
+    "denials": 0
+  },
+  "permissions": {
+    "mode": "allow-and-record",
+    "auto_approved": 1,
+    "denied": 0
+  },
+  "usage": {
+    "pricing_status": [
+      {
+        "provider": "google",
+        "provider_profile": "google",
+        "model": "gemini-3.5-flash-lite",
+        "pricing": {
+          "origin": "models_dev_reference",
+          "estimate_only": false,
+          "accounting_unavailable": false
+        },
+        "reference_input_usd_micros_per_mtok": 300000,
+        "reference_output_usd_micros_per_mtok": 2500000,
+        "usd_origin": "local_estimate",
+        "service_tier": "default",
+        "accounting_available": true,
+        "pin_rate_config_path": [
+          "base_model_facts",
+          "google:gemini-3.5-flash-lite"
+        ]
+      }
+    ],
+    "turn": {
+      "input_tokens": 88586,
+      "output_tokens": 876,
+      "reasoning_output_tokens": null,
+      "cached_input_tokens": 56640,
+      "cache_write_input_tokens": null,
+      "estimated_usd_micros": 13463,
+      "usd_origin": "local_estimate",
+      "pricing": [
+        {
+          "origin": "models_dev_reference",
+          "estimate_only": false,
+          "accounting_unavailable": false
+        }
+      ],
+      "applied_pricing": [
+        {
+          "provider": "google",
+          "model": "gemini-3.5-flash-lite",
+          "metadata": {
+            "reference_source": {
+              "store": "disk_cache",
+              "url": "https://models.dev/api.json",
+              "captured_at": 1797592580
+            },
+            "rates": {
+              "input": 300000,
+              "output": 2500000,
+              "cache_read": 30000,
+              "cache_write": null,
+              "cache_write_1h": null,
+              "context_overflow": []
+            },
+            "field_sources": {
+              "cache_read": "models_dev",
+              "input": "models_dev",
+              "output": "models_dev"
+            },
+            "source_models": {
+              "models_dev": {
+                "provider": "google",
+                "model": "gemini-3.5-flash-lite"
+              }
+            },
+            "legacy_replacement": false,
+            "adjustments": [],
+            "accounting_unavailable": false,
+            "estimate_only": false
+          }
+        }
+      ],
+      "priced_provider_calls": 9,
+      "provider_request_attempts": 9,
+      "provider_tool_items_raw": 8,
+      "provider_tool_calls_effective": 8,
+      "provider_requests": [
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 1,
+          "logical_request_sequence": 1,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9238,
+          "cached_input_tokens": 0,
+          "output_tokens": 43,
+          "estimated_input_tokens": 9592,
+          "gate_input_tokens": 7830,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9147,
+          "actual_context_utilization_millionths": 8851,
+          "estimated_usd_micros": 2878,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 2,
+          "logical_request_sequence": 2,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9310,
+          "cached_input_tokens": 6087,
+          "output_tokens": 36,
+          "estimated_input_tokens": 9238,
+          "gate_input_tokens": 9287,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 8810,
+          "actual_context_utilization_millionths": 8913,
+          "estimated_usd_micros": 1238,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 3,
+          "logical_request_sequence": 3,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9454,
+          "cached_input_tokens": 6082,
+          "output_tokens": 51,
+          "estimated_input_tokens": 9436,
+          "gate_input_tokens": 9400,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 8998,
+          "actual_context_utilization_millionths": 9064,
+          "estimated_usd_micros": 1320,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 4,
+          "logical_request_sequence": 4,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9547,
+          "cached_input_tokens": 6076,
+          "output_tokens": 402,
+          "estimated_input_tokens": 9561,
+          "gate_input_tokens": 9525,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9118,
+          "actual_context_utilization_millionths": 9488,
+          "estimated_usd_micros": 2228,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 5,
+          "logical_request_sequence": 5,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9966,
+          "cached_input_tokens": 6073,
+          "output_tokens": 167,
+          "estimated_input_tokens": 9982,
+          "gate_input_tokens": 9865,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9519,
+          "actual_context_utilization_millionths": 9663,
+          "estimated_usd_micros": 1766,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 6,
+          "logical_request_sequence": 6,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10151,
+          "cached_input_tokens": 8091,
+          "output_tokens": 70,
+          "estimated_input_tokens": 10171,
+          "gate_input_tokens": 10114,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9699,
+          "actual_context_utilization_millionths": 9747,
+          "estimated_usd_micros": 1035,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 7,
+          "logical_request_sequence": 7,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10238,
+          "cached_input_tokens": 8084,
+          "output_tokens": 49,
+          "estimated_input_tokens": 10236,
+          "gate_input_tokens": 10209,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9761,
+          "actual_context_utilization_millionths": 9810,
+          "estimated_usd_micros": 1010,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 8,
+          "logical_request_sequence": 8,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10303,
+          "cached_input_tokens": 8077,
+          "output_tokens": 58,
+          "estimated_input_tokens": 10302,
+          "gate_input_tokens": 10281,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9824,
+          "actual_context_utilization_millionths": 9881,
+          "estimated_usd_micros": 1054,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 9,
+          "logical_request_sequence": 9,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10379,
+          "cached_input_tokens": 8070,
+          "estimated_input_tokens": 10379,
+          "gate_input_tokens": 10355,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9898,
+          "estimated_usd_micros": 934,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served"
+        }
+      ]
+    },
+    "session": {
+      "input_tokens": 90564,
+      "output_tokens": 877,
+      "reasoning_output_tokens": null,
+      "cached_input_tokens": 56640,
+      "cache_write_input_tokens": null,
+      "estimated_usd_micros": 14058,
+      "usd_origin": "local_estimate",
+      "pricing": [
+        {
+          "origin": "models_dev_reference",
+          "estimate_only": false,
+          "accounting_unavailable": false
+        }
+      ],
+      "applied_pricing": [
+        {
+          "provider": "google",
+          "model": "gemini-3.5-flash-lite",
+          "metadata": {
+            "reference_source": {
+              "store": "disk_cache",
+              "url": "https://models.dev/api.json",
+              "captured_at": 1797592580
+            },
+            "rates": {
+              "input": 300000,
+              "output": 2500000,
+              "cache_read": 30000,
+              "cache_write": null,
+              "cache_write_1h": null,
+              "context_overflow": []
+            },
+            "field_sources": {
+              "cache_read": "models_dev",
+              "input": "models_dev",
+              "output": "models_dev"
+            },
+            "source_models": {
+              "models_dev": {
+                "provider": "google",
+                "model": "gemini-3.5-flash-lite"
+              }
+            },
+            "legacy_replacement": false,
+            "adjustments": [],
+            "accounting_unavailable": false,
+            "estimate_only": false
+          }
+        },
+        {
+          "provider": "google",
+          "model": "gemini-3.5-flash-lite",
+          "metadata": {
+            "reference_source": {
+              "store": "disk_cache",
+              "url": "https://models.dev/api.json",
+              "captured_at": 1797690795
+            },
+            "rates": {
+              "input": 300000,
+              "output": 2500000,
+              "cache_read": 30000,
+              "cache_write": null,
+              "cache_write_1h": null,
+              "context_overflow": []
+            },
+            "field_sources": {
+              "cache_read": "models_dev",
+              "input": "models_dev",
+              "output": "models_dev"
+            },
+            "source_models": {
+              "models_dev": {
+                "provider": "google",
+                "model": "gemini-3.5-flash-lite"
+              }
+            },
+            "legacy_replacement": false,
+            "adjustments": [],
+            "accounting_unavailable": false,
+            "estimate_only": false
+          }
+        }
+      ],
+      "priced_provider_calls": 10,
+      "provider_request_attempts": 10,
+      "provider_tool_items_raw": 8,
+      "provider_tool_calls_effective": 8,
+      "provider_requests": [
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 1,
+          "logical_request_sequence": 1,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9238,
+          "cached_input_tokens": 0,
+          "output_tokens": 43,
+          "estimated_input_tokens": 9592,
+          "gate_input_tokens": 7830,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9147,
+          "actual_context_utilization_millionths": 8851,
+          "estimated_usd_micros": 2878,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 2,
+          "logical_request_sequence": 2,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9310,
+          "cached_input_tokens": 6087,
+          "output_tokens": 36,
+          "estimated_input_tokens": 9238,
+          "gate_input_tokens": 9287,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 8810,
+          "actual_context_utilization_millionths": 8913,
+          "estimated_usd_micros": 1238,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 3,
+          "logical_request_sequence": 3,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9454,
+          "cached_input_tokens": 6082,
+          "output_tokens": 51,
+          "estimated_input_tokens": 9436,
+          "gate_input_tokens": 9400,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 8998,
+          "actual_context_utilization_millionths": 9064,
+          "estimated_usd_micros": 1320,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 4,
+          "logical_request_sequence": 4,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9547,
+          "cached_input_tokens": 6076,
+          "output_tokens": 402,
+          "estimated_input_tokens": 9561,
+          "gate_input_tokens": 9525,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9118,
+          "actual_context_utilization_millionths": 9488,
+          "estimated_usd_micros": 2228,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 5,
+          "logical_request_sequence": 5,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 9966,
+          "cached_input_tokens": 6073,
+          "output_tokens": 167,
+          "estimated_input_tokens": 9982,
+          "gate_input_tokens": 9865,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9519,
+          "actual_context_utilization_millionths": 9663,
+          "estimated_usd_micros": 1766,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 6,
+          "logical_request_sequence": 6,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10151,
+          "cached_input_tokens": 8091,
+          "output_tokens": 70,
+          "estimated_input_tokens": 10171,
+          "gate_input_tokens": 10114,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9699,
+          "actual_context_utilization_millionths": 9747,
+          "estimated_usd_micros": 1035,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 7,
+          "logical_request_sequence": 7,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10238,
+          "cached_input_tokens": 8084,
+          "output_tokens": 49,
+          "estimated_input_tokens": 10236,
+          "gate_input_tokens": 10209,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9761,
+          "actual_context_utilization_millionths": 9810,
+          "estimated_usd_micros": 1010,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 8,
+          "logical_request_sequence": 8,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10303,
+          "cached_input_tokens": 8077,
+          "output_tokens": 58,
+          "estimated_input_tokens": 10302,
+          "gate_input_tokens": 10281,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9824,
+          "actual_context_utilization_millionths": 9881,
+          "estimated_usd_micros": 1054,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served",
+          "provider_tool_items_raw": 1,
+          "provider_tool_calls_effective": 1
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 9,
+          "logical_request_sequence": 9,
+          "attempt": 1,
+          "lane": "task",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 10379,
+          "cached_input_tokens": 8070,
+          "estimated_input_tokens": 10379,
+          "gate_input_tokens": 10355,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "models.dev",
+          "context_limit_confidence": "medium",
+          "requested_output_tokens": 0,
+          "estimated_context_utilization_millionths": 9898,
+          "estimated_usd_micros": 934,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served"
+        },
+        {
+          "process_scope_id": "40ffca638058925a3dbc7d5b059f1367",
+          "sequence": 10,
+          "logical_request_sequence": 10,
+          "attempt": 1,
+          "lane": "memory_extraction",
+          "requested_provider": "google",
+          "provider_profile": "google",
+          "requested_model": "gemini-3.5-flash-lite",
+          "wire_protocol": "google_generate_content",
+          "requested_service_tier": "standard",
+          "served_model": "gemini-3.5-flash-lite",
+          "dispatch_evidence": "transport_dispatch",
+          "response_accepted": true,
+          "settlement": "settled",
+          "usage_authority": "provider_reported",
+          "input_tokens": 1978,
+          "cached_input_tokens": 0,
+          "output_tokens": 1,
+          "estimated_input_tokens": 1989,
+          "raw_context_window_tokens": 1048576,
+          "effective_input_window_tokens": 984147,
+          "context_limit_source": "user override",
+          "context_limit_confidence": "exact",
+          "requested_output_tokens": 2048,
+          "estimated_context_utilization_millionths": 3849,
+          "actual_context_utilization_millionths": 1887,
+          "estimated_usd_micros": 595,
+          "usd_origin": "local_estimate",
+          "pricing": [
+            {
+              "origin": "models_dev_reference",
+              "estimate_only": false,
+              "accounting_unavailable": false
+            }
+          ],
+          "service_tier": "standard",
+          "service_tier_source": "served"
+        }
+      ]
+    }
+  },
+  "provider": "google",
+  "configured_model": "gemini-3.5-flash-lite",
+  "memory_extraction_route": {
+    "provider": "google",
+    "model": "gemini-3.5-flash-lite"
+  },
+  "model_steps": 9,
+  "sandbox_degraded": false,
+  "approval_bypass": false,
+  "error": "the model refused this request: the provider stopped the answer. The request was left out of the conversation; rephrase it to continue"
+}

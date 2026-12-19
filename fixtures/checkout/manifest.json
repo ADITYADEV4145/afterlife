@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "checkout",
+  "packageName": "@afterlife/fixture-checkout",
+  "variants": ["reference", "seeded_teaching"],
+  "databaseFiles": {
+    "application": "app.sqlite",
+    "paymentLedger": "ledger.sqlite"
+  },
+  "paymentSimulator": "sqlite_local_only",
+  "networkAccess": false,
+  "boundaries": [
+    "before_payment_commit",
+    "after_payment_commit",
+    "before_order_persist",
+    "after_order_persist",
+    "before_inventory_commit",
+    "after_inventory_commit",
+    "before_confirmation_enqueue",
+    "after_confirmation_enqueue",
+    "before_final_response"
+  ],
+  "variantNotes": {
+    "reference": "Reference implementation using logical-intent idempotency.",
+    "seeded_teaching": "Seeded educational behavior using transport-request idempotency; not an independently discovered defect."
+  }
+}

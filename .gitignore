@@ -1,5 +1,10 @@
 node_modules/
 dist/
+.afterlife/
+runs/
+.env
+*.log
+*.tsbuildinfo
 .DS_Store
 *.local
 coverage/

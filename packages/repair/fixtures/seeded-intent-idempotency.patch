@@ -1,0 +1,20 @@
+diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts
+index 4b4c9e0..7e3d3ab 100644
+--- a/fixtures/checkout/src/process.ts
++++ b/fixtures/checkout/src/process.ts
+@@ -397,11 +397,10 @@ async function runCheckout(
+       return response;
+     }
+ 
+-    const reference = request.variant === 'reference';
+-    const paymentKey = reference ? request.intentId : request.requestId;
+-    const orderKey = reference ? request.intentId : request.requestId;
+-    const inventoryKey = reference ? request.intentId : request.requestId;
+-    const confirmationKey = reference ? request.intentId : request.requestId;
++    const paymentKey = request.intentId;
++    const orderKey = request.intentId;
++    const inventoryKey = request.intentId;
++    const confirmationKey = request.intentId;
+     let payment = readPayment(ledger, paymentKey);
+     if (payment === undefined) {
+       await boundary(request, iterator, 'before_payment_commit');
