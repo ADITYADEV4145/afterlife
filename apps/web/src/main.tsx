@@ -1,0 +1,639 @@
+import { useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './styles.css';
+import { Empty, Icon, Panel, Status, type IconName } from './ui';
+import { api, subscribeEvents, mergeEvents } from './api/client';
+import type {
+  Candidate,
+  Experiment,
+  Health,
+  Incident,
+  Project,
+  Receipt,
+  Replay,
+  Report,
+  Run,
+  RunEvent,
+  Supervisor,
+} from './api/contract';
+import { sample } from './sample';
+import { Overview, Experiments, Incidents, Repairs } from './views/operations';
+import { ReplayView } from './views/replay';
+import { Blackout, MorningReport } from './views/handovers';
+
+type Index = { health: Health; projects: Project[]; runs: Run[] };
+type Data = {
+  run: Run;
+  events: RunEvent[];
+  experiments: Experiment[];
+  incidents: Incident[];
+  candidates: Candidate[];
+  supervisor: Supervisor | null;
+  receipts: Receipt[];
+  report: Report | null;
+  issues: string[];
+};
+const nav: { id: IconName; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'experiments', label: 'Experiments' },
+  { id: 'incidents', label: 'Incidents' },
+  { id: 'replay', label: 'Replay' },
+  { id: 'repairs', label: 'Repairs' },
+  { id: 'blackout', label: 'Blackout Mode' },
+  { id: 'report', label: 'Morning Report' },
+  { id: 'settings', label: 'Settings' },
+];
+const details = (error: unknown) =>
+  error instanceof Error ? error.message : 'The request failed.';
+const emptyData = (run: Run): Data => ({
+  run,
+  events: [],
+  experiments: [],
+  incidents: [],
+  candidates: [],
+  supervisor: null,
+  receipts: [],
+  report: null,
+  issues: [],
+});
+
+function LiveRun({
+  initial,
+  children,
+}: {
+  initial: Run;
+  children: (data: Data, connection: string, refresh: () => void) => React.ReactNode;
+}) {
+  const [data, setData] = useState(() => emptyData(initial));
+  const [connection, setConnection] = useState('connecting');
+  const [refreshCount, refresh] = useState(0);
+  useEffect(() => {
+    const id = initial.id;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    let unsubscribe: (() => void) | undefined;
+    let timer: number | undefined;
+    let inFlight = false;
+    let queued = false;
+    async function read() {
+      if (inFlight) {
+        queued = true;
+        return;
+      }
+      inFlight = true;
+      const issues: string[] = [];
+      async function attempt<T>(label: string, request: Promise<T>, fallback: T) {
+        try {
+          return await request;
+        } catch (error) {
+          issues.push(label + ': ' + details(error));
+          return fallback;
+        }
+      }
+      const [run, events, experiments, incidents, candidates, supervisor, receipts, report] =
+        await Promise.all([
+          attempt('Summary', api.summary(id, signal), initial),
+          attempt('Events', api.events(id, undefined, signal), null),
+          attempt('Experiments', api.experiments(id, signal), null),
+          attempt('Incidents', api.incidents(id, signal), null),
+          attempt('Repairs', api.candidates(id, signal), null),
+          attempt('Worker', api.supervisor(id, signal), null),
+          attempt('Recovery receipts', api.receipts(id, signal), null),
+          attempt('Morning report', api.report(id, signal), null),
+        ]);
+      inFlight = false;
+      if (signal.aborted) return;
+      setData((previous) => ({
+        run,
+        events: mergeEvents(previous.events, events?.items ?? []).slice(-5000),
+        experiments: experiments?.items ?? [],
+        incidents: incidents?.items ?? [],
+        candidates: candidates?.items ?? [],
+        supervisor,
+        receipts: receipts?.items ?? [],
+        report,
+        issues,
+      }));
+      if (!unsubscribe && run.mode !== 'recorded_replay') {
+        unsubscribe = subscribeEvents(id, events?.items.at(-1)?.id, {
+          status: setConnection,
+          onEvent: (event) => {
+            setData((previous) => ({
+              ...previous,
+              events: mergeEvents(previous.events, [event]).slice(-5000),
+            }));
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => void read(), 300);
+          },
+        });
+      }
+      if (queued) {
+        queued = false;
+        void read();
+      }
+    }
+    void read();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, [initial, refreshCount]);
+  return children(data, data.run.mode === 'recorded_replay' ? 'read only' : connection, () =>
+    refresh((previous) => previous + 1)
+  );
+}
+
+function App() {
+  const params = new URLSearchParams(window.location.search);
+  const selectedView = params.get('view');
+  const view = nav.some((item) => item.id === selectedView) ? selectedView : 'overview';
+  const isSample = params.get('sample') === '1';
+  const [index, setIndex] = useState<Index | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [startError, setStartError] = useState('');
+  const [starting, setStarting] = useState(false);
+
+  useEffect(() => {
+    if (isSample) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    Promise.all([api.health(signal), api.projects(signal), api.runs(signal)])
+      .then(([health, projects, runs]) => {
+        if (!signal.aborted) {
+          setIndex({ health, projects: projects.items, runs: runs.items });
+          setLoadError('');
+        }
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted) setLoadError(details(error));
+      });
+    return () => controller.abort();
+  }, [isSample, retry]);
+
+  const explicitRun = params.get('run');
+  const selected = isSample
+    ? sample.run
+    : explicitRun
+      ? index?.runs.find((item) => item.id === explicitRun)
+      : undefined;
+  const projectId = selected?.projectId ?? params.get('project') ?? index?.projects[0]?.id;
+  const project = isSample
+    ? sample.project
+    : (index?.projects.find((item) => item.id === projectId) ?? null);
+  const initial =
+    selected ??
+    (!explicitRun && !isSample
+      ? index?.runs.find((run) => run.projectId === projectId)
+      : undefined);
+  const incidentId = params.get('id');
+  const eventId = params.get('event') ?? undefined;
+  const setEvent = useCallback((id: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('event', id);
+    window.history.replaceState({}, '', url.href);
+  }, []);
+  function link(next: string, id?: string) {
+    const nextParams = new URLSearchParams({ view: next });
+    if (isSample) nextParams.set('sample', '1');
+    else if (initial) nextParams.set('run', initial.id);
+    else if (projectId) nextParams.set('project', projectId);
+    if (id) nextParams.set('id', id);
+    return '?' + nextParams;
+  }
+  async function start(mode: 'live' | 'fixture_test') {
+    if (!project || starting || isSample) return;
+    setStartError('');
+    setStarting(true);
+    try {
+      const run = await api.startRun({
+        mode,
+        projectId: project.id,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      window.location.assign('?view=overview&run=' + encodeURIComponent(run.id));
+    } catch (error) {
+      setStartError(details(error));
+      setStarting(false);
+    }
+  }
+  function render(data: Data | null, connection: string, refresh: () => void) {
+    const run = data?.run;
+    const mode = isSample
+      ? 'SAMPLE FIXTURE'
+      : view === 'replay' || run?.mode === 'recorded_replay'
+        ? 'RECORDED REPLAY'
+        : run?.mode === 'fixture_test'
+          ? 'TEST FIXTURE'
+          : index && !loadError
+            ? 'LIVE'
+            : 'UNAVAILABLE';
+    const artifact = (id: string) =>
+      isSample
+        ? sample.artifacts[id]
+          ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(sample.artifacts[id])
+          : undefined
+        : run
+          ? api.artifactUrl(run.id, id)
+          : undefined;
+    const readArtifact = async (id: string) => {
+      if (isSample && sample.artifacts[id]) return sample.artifacts[id];
+      const url = artifact(id);
+      if (!url) throw new Error('No artifact recorded.');
+      const res = await fetch(url);
+      if (!res.ok || !res.body) throw new Error('Artifact unavailable.');
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      let value = '';
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          bytes += chunk.value.length;
+          if (bytes > 256000) throw new Error('Artifact exceeds inline limit.');
+          value += decoder.decode(chunk.value, { stream: true });
+        }
+        return value + decoder.decode();
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+    };
+    const incident =
+      data?.incidents.find((item) => item.id === incidentId) ??
+      (!incidentId ? data?.incidents[0] : undefined);
+    return (
+      <div className="shell">
+        <a href="#content" className="skip-link">
+          Skip to content
+        </a>
+        <aside className="sidebar">
+          <a className="brand" href={link('overview')}>
+            <Icon name="logo" size={26} />
+            <span>AFTERLIFE</span>
+          </a>
+          <div className="eyebrow sidebar-eyebrow">Autonomous resilience engineering</div>
+          <nav className="nav" aria-label="Mission control">
+            {nav.map((item) => (
+              <a
+                key={item.id}
+                href={link(item.id)}
+                className={`nav-item ${view === item.id ? 'active' : ''}`}
+                aria-current={view === item.id ? 'page' : undefined}
+              >
+                <Icon name={item.id} />
+                {item.label}
+              </a>
+            ))}
+          </nav>
+          <div className="sidebar-footer mono">CONTROL PLANE / PHASE 04</div>
+        </aside>
+        <div className="workspace">
+          <header className="topbar">
+            <div className="row">
+              <Status
+                value={isSample ? 'warning' : mode === 'UNAVAILABLE' ? 'offline' : 'active'}
+                label={mode}
+              />
+              <Status
+                value={connection}
+                label={
+                  isSample
+                    ? 'Sample · no stream'
+                    : connection === 'error'
+                      ? 'Disconnected · retrying'
+                      : connection === 'open'
+                        ? 'Stream connected'
+                        : connection
+                }
+              />
+              <span className="mono">Worker: {data?.supervisor?.status ?? 'unavailable'}</span>
+            </div>
+            <a href={isSample ? '?view=overview' : '?sample=1&view=overview'}>
+              {isSample ? 'Return to live' : 'Open sample'}
+            </a>
+          </header>
+          <main id="content" className="content">
+            {isSample && (
+              <div className="notice">
+                <strong>SAMPLE FIXTURE</strong> · Illustrative evidence only. No live execution,
+                supervisor or sponsor connection.
+              </div>
+            )}
+            {!isSample && loadError && (
+              <div className="notice" role="alert">
+                <strong>Backend unavailable.</strong> {loadError} Start the local AFTERLIFE API,
+                then <button onClick={() => setRetry(retry + 1)}>Retry</button>.
+              </div>
+            )}
+            {!isSample && !index && !loadError && <p role="status">Connecting to the local API…</p>}
+            {view === 'overview' && (
+              <>
+                <header className="page-head">
+                  <div>
+                    <div className="eyebrow">Afterlife / Operations</div>
+                    <h1>Mission control</h1>
+                    <p className="muted">
+                      Crash consistency, from interruption to independent verification.
+                    </p>
+                  </div>
+                  <a className="button" href={link('blackout')}>
+                    {' '}
+                    <Icon name="bolt" /> Blackout Mode
+                  </a>
+                </header>
+                <div className="run-strip">
+                  <span>
+                    <small>PROJECT</small>
+                    {project?.name ?? '—'}
+                  </span>
+                  <span>
+                    <small>RUN</small>
+                    {run?.id ?? '—'}
+                  </span>
+                  <span>
+                    <small>AGENT</small>
+                    {run?.currentAgent ?? '—'}
+                  </span>
+                  <span>
+                    <small>ELAPSED</small>
+                    {run?.elapsedMs == null ? '—' : (run.elapsedMs / 1000).toFixed(1) + ' s'}
+                  </span>
+                  <span>
+                    <small>CHECKPOINT</small>
+                    {run?.checkpoint ?? '—'}
+                  </span>
+                  <span>
+                    <small>REVISION</small>
+                    {run?.revision ?? '—'}
+                  </span>
+                </div>
+                {!data ? (
+                  <Empty
+                    title={
+                      explicitRun
+                        ? 'Selected run unavailable'
+                        : index
+                          ? 'No runs recorded'
+                          : 'Run history unavailable'
+                    }
+                  >
+                    {!index
+                      ? 'A running local API is needed for live execution.'
+                      : 'Register an approved project and start a run from Settings.'}{' '}
+                    <a href={link('settings')}>Open Settings</a>
+                  </Empty>
+                ) : (
+                  <Overview
+                    run={data.run}
+                    project={project}
+                    events={data.events}
+                    experiments={data.experiments}
+                    incidents={data.incidents}
+                    receipts={data.receipts}
+                    link={link}
+                  />
+                )}
+              </>
+            )}
+            {data?.issues.length ? (
+              <details className="notice">
+                <summary>Some evidence is unavailable ({data.issues.length})</summary>
+                <ul>
+                  {data.issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {view === 'experiments' && (
+              <Experiments experiments={data?.experiments ?? []} link={link} />
+            )}
+            {view === 'incidents' && <Incidents incidents={data?.incidents ?? []} link={link} />}
+            {view === 'repairs' && (
+              <Repairs
+                candidates={data?.candidates ?? []}
+                link={link}
+                artifact={artifact}
+                readArtifact={readArtifact}
+              />
+            )}
+            {view === 'replay' &&
+              (run && incident ? (
+                <Recording
+                  key={run.id + incident.id}
+                  runId={run.id}
+                  incident={incident}
+                  eventId={eventId}
+                  onEvent={setEvent}
+                  artifact={artifact}
+                  isSample={isSample}
+                />
+              ) : (
+                <Empty title="Recording unavailable">
+                  Select an incident with persisted evidence.{' '}
+                  <a href={link('incidents')}>Open Incidents</a>
+                </Empty>
+              ))}
+            {view === 'blackout' && (
+              <WorkerControl
+                key={run?.id ?? 'none'}
+                run={run}
+                supervisor={data?.supervisor ?? null}
+                receipts={data?.receipts ?? []}
+                allowed={!isSample && !!index?.health.localDemoEnabled}
+                refresh={refresh}
+              />
+            )}
+            {view === 'report' && (
+              <MorningReport report={data?.report ?? null} artifact={artifact} />
+            )}
+            {view === 'settings' && (
+              <>
+                <header className="page-head">
+                  <h1>Settings</h1>
+                </header>
+                <Panel title="Project and run">
+                  {isSample ? (
+                    <p>
+                      Sample mode is read-only. <a href="?view=settings">Open live settings</a>.
+                    </p>
+                  ) : !index ? (
+                    <p>Connect to the local API to load registered projects.</p>
+                  ) : (
+                    <div className="stack">
+                      <label>
+                        Project{' '}
+                        <select
+                          value={project?.id ?? ''}
+                          onChange={(event) =>
+                            window.location.assign(
+                              '?view=settings&project=' + encodeURIComponent(event.target.value)
+                            )
+                          }
+                        >
+                          {index.projects.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Run{' '}
+                        <select
+                          value={run?.id ?? ''}
+                          onChange={(event) =>
+                            window.location.assign(
+                              '?view=overview&run=' + encodeURIComponent(event.target.value)
+                            )
+                          }
+                        >
+                          <option value="">Select a run</option>
+                          {index.runs
+                            .filter((item) => item.projectId === project?.id)
+                            .map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.id} · {item.mode}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <div className="row">
+                        <button disabled={!project || starting} onClick={() => void start('live')}>
+                          Start live experiment
+                        </button>
+                        <button
+                          disabled={!project || starting}
+                          onClick={() => void start('fixture_test')}
+                        >
+                          Start approved fixture run
+                        </button>
+                      </div>
+                      {startError && <p role="alert">{startError}</p>}
+                    </div>
+                  )}
+                </Panel>
+              </>
+            )}
+          </main>
+        </div>
+      </div>
+    );
+  }
+  if (isSample) return render({ ...sample, issues: [] }, 'sample', () => undefined);
+  if (!initial)
+    return render(
+      null,
+      index && !loadError ? 'API connected · no stream' : 'API unavailable',
+      () => undefined
+    );
+  return (
+    <LiveRun key={initial.id} initial={initial}>
+      {render}
+    </LiveRun>
+  );
+}
+
+function WorkerControl({
+  run,
+  supervisor,
+  receipts,
+  allowed,
+  refresh,
+}: {
+  run?: Run;
+  supervisor: Supervisor | null;
+  receipts: Receipt[];
+  allowed: boolean;
+  refresh: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const canMutate = !!(
+    allowed &&
+    run &&
+    run.mode !== 'recorded_replay' &&
+    supervisor?.enabled &&
+    supervisor.runId === run.id &&
+    supervisor.workerId
+  );
+  async function action(kind: 'interrupt' | 'restore') {
+    if (!canMutate || !run || !supervisor?.workerId || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await api.blackout(run.id, kind, {
+        workerId: supervisor.workerId,
+        idempotencyKey: crypto.randomUUID(),
+      });
+    } catch (failure) {
+      setError(details(failure));
+    } finally {
+      refresh();
+      setPending(false);
+    }
+  }
+  return (
+    <Blackout
+      supervisor={supervisor}
+      receipts={receipts}
+      canMutate={canMutate}
+      action={(kind) => void action(kind)}
+      error={error}
+      pending={pending}
+    />
+  );
+}
+
+function Recording({
+  runId,
+  incident,
+  eventId,
+  onEvent,
+  artifact,
+  isSample,
+}: {
+  runId: string;
+  incident: Incident;
+  eventId?: string;
+  onEvent: (id: string) => void;
+  artifact: (id: string) => string | undefined;
+  isSample: boolean;
+}) {
+  const [recording, setRecording] = useState<Replay | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (isSample) return;
+    const controller = new AbortController();
+    api
+      .replay(runId, incident.id, controller.signal)
+      .then(setRecording)
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setError(details(failure));
+      });
+    return () => controller.abort();
+  }, [runId, incident.id, isSample]);
+  const replay = isSample
+    ? sample.replay.find((item) => item.incidentId === incident.id)
+    : recording;
+  if (!replay)
+    return (
+      <Empty title={error ? 'Recording unavailable' : 'Loading recording'}>
+        {error || 'Waiting for persisted frames.'}
+      </Empty>
+    );
+  return (
+    <ReplayView
+      incident={incident}
+      replay={replay}
+      eventId={eventId}
+      onEvent={onEvent}
+      artifact={artifact}
+      newRunHref="?view=settings"
+    />
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

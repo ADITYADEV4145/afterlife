@@ -1,0 +1,88 @@
+# Dashboard API Contract Specification
+
+This document defines the REST API and Server-Sent Events (SSE) contract for the Dashboard backend. It is grounded in `apps/web/src/api/contract.ts` as the precise field authority.
+
+## Base URL & Routing
+- Base path: `/api/v1`
+- Protocol: HTTP REST and Server-Sent Events (SSE) over local same-origin connections.
+
+## Common Types & Pagination
+- Paginated lists return:
+  ```ts
+  {
+    items: T[],
+    nextCursor: string | null
+  }
+  ```
+- Lists accept an opaque `cursor` and return at most 250 items per page. The client rejects repeated cursors and stops after 20 pages.
+- Event history and the initial stream accept `?after=<stable event ID>`. The SSE endpoint emits unnamed messages with `id: <event ID>` and `data: <RunEvent JSON>`, ordered by strictly increasing persisted `sequence` within the run. On reconnect, honor the browser's `Last-Event-ID` header before the query parameter, and replay missing events before sending newer ones. GET and stream setup must never start a run.
+- Read modes: `live`, `fixture_test`, `recorded_replay`. POST accepts only the first two. SonarQube statuses are `pending`, `passed`, `failed`, `unavailable`, `stale`, and `unknown`.
+
+---
+
+## Endpoints
+
+### 1. Health & System
+- **`GET /api/v1/health`**
+  - Returns `{ status, localDemoEnabled }`.
+
+### 2. Projects & Runs
+- **`GET /api/v1/projects`**
+  - List projects (paginated).
+- **`GET /api/v1/runs`**
+  - List execution runs (paginated).
+- **`POST /api/v1/runs`**
+  - Create a new run.
+  - Body: `{ projectId, mode, idempotencyKey }`. Return the created or already accepted Run. Enforce registered project approval; repeated identical keys do not start new runs.
+- **`GET /api/v1/runs/:runId/summary`**
+  - Retrieve summary metrics and state for a specific run.
+- **`GET /api/v1/runs/:runId/events`**
+  - Retrieve historical events for a run.
+- **`GET /api/v1/runs/:runId/events/stream`**
+  - Native SSE stream for live run events (`Last-Event-ID` supported).
+- **`POST /api/v1/runs/:runId/blackout/interrupt`**
+  - Interrupt a run / worker.
+  - Body: `{ workerId: string, idempotencyKey: string }`
+- **`POST /api/v1/runs/:runId/blackout/restore`**
+  - Restore a run / worker after blackout.
+  - Body: `{ workerId: string, idempotencyKey: string }`
+
+### 3. Experiments & Candidates
+- **`GET /api/v1/runs/:runId/experiments`**
+  - List experiments for a run.
+- **`GET /api/v1/runs/:runId/experiments/:expId`**
+  - Retrieve specific experiment details.
+- **`GET /api/v1/runs/:runId/candidates`**
+  - List experiment candidates.
+- **`GET /api/v1/runs/:runId/candidates/:id`**
+  - Retrieve candidate details.
+- **`GET /api/v1/runs/:runId/candidates/:id/quality`**
+  - Retrieve quality metrics for a candidate.
+
+### 4. Incidents & Replays
+- **`GET /api/v1/runs/:runId/incidents`**
+  - List incidents associated with a run.
+- **`GET /api/v1/runs/:runId/incidents/:incidentId`**
+  - Retrieve incident details.
+- **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
+  - Access recorded replay data (read-only).
+
+### 5. Supervision, Receipts & Reports
+- **`GET /api/v1/runs/:runId/supervisor`**
+  - Retrieve supervisor status and controls.
+- **`GET /api/v1/runs/:runId/receipts`**
+  - Retrieve receipts with nullable measurements.
+- **`GET /api/v1/runs/:runId/morning-report`**
+  - Retrieve the morning report manifest (v1 canonical counts).
+- **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
+  - Access scoped and authorized build/run artifacts.
+
+---
+
+## Operational Constraints & Integration Notes
+- **Identity & Workers:** Validated opaque identity without PIDs. Authoritative state before/actual exit/restore is tracked strictly through designated tracked workers.
+- **Mutation restrictions:** Bind to loopback by default. Restrict blackout routes to explicitly enabled local demo mode, require a trusted same-origin Origin and JSON content type, and do not enable cross-origin mutation requests. Match the selected run and worker identity against supervisor state, reject stale or unknown IDs, and make commands idempotent. Interruption confirmation follows actual OS process exit. Restore starts a fresh worker and runs Omega reconciliation; it is not an optimistic UI state.
+- **Testing & Fixtures:** Fixtures represent actual testing scenarios, whereas application sample snapshots are maintained separately, clearly labeled, and mutation-free.
+- **Artifacts:** Verify the run owns the artifact and return it with a safe attachment disposition and nosniff; exclude binary and large content from events. Do not return executable model output as HTML.
+- **Evidence:** Null metrics are not measured. In particular a duplicate effect count of zero requires a measured reconciliation. Report counters are distinct and derive from the versioned manifest, not generated prose.
+- **Backend Status:** Phase handoff; no live backend is currently deployed or running. Client code must handle mocked or disconnected states gracefully.

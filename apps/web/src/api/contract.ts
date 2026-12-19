@@ -1,0 +1,319 @@
+import { z } from 'zod';
+
+const count = z.number().int().nonnegative();
+const timestamp = z.iso.datetime({ offset: true });
+const identifier = z
+  .string()
+  .min(1)
+  .max(160)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/);
+
+export const executionModeSchema = z.enum(['live', 'fixture_test', 'recorded_replay']);
+export type ExecutionMode = z.infer<typeof executionModeSchema>;
+
+export const sonarStatusSchema = z.enum([
+  'pending',
+  'passed',
+  'failed',
+  'unavailable',
+  'stale',
+  'unknown',
+]);
+export type SonarStatus = z.infer<typeof sonarStatusSchema>;
+
+export const artifactSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+});
+export type Artifact = z.infer<typeof artifactSchema>;
+
+export const healthSchema = z.object({
+  status: z.string(),
+  localDemoEnabled: z.boolean(),
+});
+export type Health = z.infer<typeof healthSchema>;
+
+export const projectComponentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: z.string(),
+});
+export type ProjectComponent = z.infer<typeof projectComponentSchema>;
+
+export const projectEdgeSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+});
+export type ProjectEdge = z.infer<typeof projectEdgeSchema>;
+
+export const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  components: z.array(projectComponentSchema),
+  edges: z.array(projectEdgeSchema),
+});
+export type Project = z.infer<typeof projectSchema>;
+
+export const runMetricsSchema = z.object({
+  experimentsCompleted: z.number().nonnegative().nullable(),
+  experimentsDeclared: z.number().nonnegative().nullable(),
+  confirmedFailures: z.number().nonnegative().nullable(),
+  verifiedRepairs: z.number().nonnegative().nullable(),
+  unresolvedDecisions: z.number().nonnegative().nullable(),
+  boundariesReached: z.number().nonnegative().nullable(),
+  boundariesDeclared: z.number().nonnegative().nullable(),
+});
+export type RunMetrics = z.infer<typeof runMetricsSchema>;
+
+export const runAgentIdSchema = z.enum(['ATLAS', 'CHAOS', 'PHOENIX', 'ARGUS']);
+export type RunAgentId = z.infer<typeof runAgentIdSchema>;
+
+export const runSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  mode: executionModeSchema,
+  status: z.string(),
+  startedAt: timestamp,
+  elapsedMs: z.number().nonnegative().nullable(),
+  revision: z.string(),
+  checkpoint: z.string().nullable(),
+  currentAgent: runAgentIdSchema.nullable(),
+  metrics: runMetricsSchema,
+  agents: z
+    .array(
+      z.object({
+        id: runAgentIdSchema,
+        status: z.string(),
+        task: z.string().nullable(),
+        completed: count.nullable(),
+        action: z.string().nullable(),
+        handoff: z.string().nullable(),
+        waitingReason: z.string().nullable(),
+        evidence: identifier.nullable(),
+      })
+    )
+    .max(4),
+  integrations: z.object({
+    omega: z.string(),
+    tirion: z.string(),
+    vortex: z.string(),
+    sonar: sonarStatusSchema,
+  }),
+});
+export type Run = z.infer<typeof runSchema>;
+
+export const runEventSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  sequence: z.number().int().nonnegative(),
+  kind: z.string(),
+  timestamp,
+  title: z.string(),
+  detail: z.string().optional(),
+  boundary: z.string().optional(),
+  operationId: z.string().optional(),
+  componentId: z.string().optional(),
+  evidence: z.string().optional(),
+  artifact: artifactSchema.optional(),
+});
+export type RunEvent = z.infer<typeof runEventSchema>;
+
+export const experimentEvaluationSchema = z.object({
+  invariant: z.string().min(1).max(300),
+  outcome: z.enum([
+    'passed',
+    'violated',
+    'pending',
+    'inconclusive',
+    'not_applicable',
+    'unreachable',
+  ]),
+  evidence: z.string().optional(),
+});
+export type ExperimentEvaluation = z.infer<typeof experimentEvaluationSchema>;
+
+export const experimentAttemptSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  observed: z.string(),
+});
+export type ExperimentAttempt = z.infer<typeof experimentAttemptSchema>;
+
+export const experimentSchema = z.object({
+  id: z.string(),
+  class: z.string(),
+  boundary: z.string(),
+  revision: z.string(),
+  seed: z.string(),
+  configuration: z.string(),
+  expected: z.string(),
+  observed: z.string(),
+  attempts: z.array(experimentAttemptSchema),
+  evaluations: z.array(experimentEvaluationSchema).max(100),
+  incidentId: z.string().optional(),
+});
+export type Experiment = z.infer<typeof experimentSchema>;
+
+export const incidentSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  severity: z.string(),
+  severityReason: z.string(),
+  fingerprint: z.string(),
+  invariant: z.string(),
+  reproduction: z.string(),
+  originalRevision: z.string(),
+  candidateRevision: z.string().nullable(),
+  evidence: z.array(z.string()),
+});
+export type Incident = z.infer<typeof incidentSchema>;
+
+export const paymentLedgerEntrySchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  amountMinor: z.number(),
+});
+export type PaymentLedgerEntry = z.infer<typeof paymentLedgerEntrySchema>;
+
+export const businessStateSchema = z.object({
+  paymentLedger: z.array(paymentLedgerEntrySchema).max(1000).nullable(),
+  orderCount: count.nullable(),
+  inventory: z.record(z.string(), count).nullable(),
+  confirmationCount: count.nullable(),
+  applicationState: z.string().nullable(),
+});
+export type BusinessState = z.infer<typeof businessStateSchema>;
+export const replayFrameSchema = runEventSchema.extend({
+  state: businessStateSchema.partial().optional(),
+});
+const replaySide = z.object({
+  revision: z.string(),
+  outcome: z.string(),
+  frames: z.array(replayFrameSchema).max(5000),
+  recoveryDurationMs: count.nullable().optional(),
+});
+export const replaySchema = z.object({
+  incidentId: identifier,
+  original: replaySide,
+  candidate: replaySide.nullable(),
+  configuration: z.string(),
+  reason: z.string(),
+});
+export type Replay = z.infer<typeof replaySchema>;
+
+export const candidateSchema = z.object({
+  id: z.string(),
+  incidentId: z.string(),
+  revision: z.string(),
+  title: z.string(),
+  investigation: z.string(),
+  verdict: z.enum(['verified', 'rejected', 'pending', 'unavailable', 'inconclusive']),
+  reason: z.string(),
+  sonar: sonarStatusSchema,
+  verification: z.array(
+    z.object({
+      label: z.string(),
+      mandatory: z.boolean(),
+      status: z.string(),
+    })
+  ),
+  evidence: z.string().optional(),
+  regression: z.string().optional(),
+  diff: z.string().optional(),
+  reviewBundle: z.string().optional(),
+  patch: z.string().optional(),
+  vortex: z.string().optional(),
+});
+export type Candidate = z.infer<typeof candidateSchema>;
+
+export const supervisorSchema = z.object({
+  enabled: z.boolean(),
+  status: z.string(),
+  runId: z.string(),
+  workerId: z.string().nullable(),
+  operation: z.string().nullable(),
+  checkpoint: z.string().nullable(),
+  completedOperations: z.array(z.string()),
+  artifactDigests: z.array(z.string()),
+  workflowId: z.string().nullable(),
+});
+export type Supervisor = z.infer<typeof supervisorSchema>;
+
+export const receiptSchema = z.object({
+  id: z.string(),
+  runId: z.string(),
+  previousWorkerId: z.string().nullable(),
+  newWorkerId: z.string().nullable(),
+  checkpoint: z.string().nullable(),
+  workflowId: z.string().nullable(),
+  completedBefore: z.array(z.string()),
+  reused: z.array(z.string()),
+  newlyCompleted: z.array(z.string()),
+  retried: z.array(z.string()),
+  ambiguous: z.array(z.string()),
+  interruptedAttempts: z.array(z.string()),
+  reconciled: z.array(z.string()),
+  remaining: z.array(z.string()),
+  duplicateEffects: count.nullable(),
+  durationMs: count.nullable(),
+});
+export type Receipt = z.infer<typeof receiptSchema>;
+
+export const reportSchema = z.object({
+  version: z.literal(1),
+  runId: z.string(),
+  generatedAt: timestamp,
+  headline: z.string(),
+  summary: z.string(),
+  stats: z.object({
+    applicationInterruptions: z.number().nonnegative().nullable(),
+    workerInterruptions: z.number().nonnegative().nullable(),
+    uniqueDefects: z.number().nonnegative().nullable(),
+    repeatedFailures: z.number().nonnegative().nullable(),
+    candidates: z.number().nonnegative().nullable(),
+    acceptedForReview: z.number().nonnegative().nullable(),
+  }),
+  incident: incidentSchema.nullable(),
+  verified: z.object({
+    title: z.string(),
+    evidence: z.array(z.string()),
+  }),
+  rejected: z.object({
+    title: z.string(),
+    evidence: z.array(z.string()),
+  }),
+  recoveryReceipts: z.array(receiptSchema),
+  sonar: sonarStatusSchema,
+  decisions: z.array(z.string()),
+  evidence: z.array(z.string()),
+  limitations: z.array(z.string()),
+});
+export type Report = z.infer<typeof reportSchema>;
+
+export function listOf<T extends z.ZodTypeAny>(itemSchema: T) {
+  return z.object({
+    items: z.array(itemSchema).max(250),
+    nextCursor: z.string().min(1).max(500).nullable(),
+  });
+}
+export type ListOf<T> = {
+  items: T[];
+  nextCursor: string | null;
+};
+
+export const startRequestSchema = z.strictObject({
+  idempotencyKey: identifier,
+  projectId: identifier,
+  mode: z.enum(['live', 'fixture_test']),
+});
+export const startRequest = startRequestSchema;
+export type StartRequest = z.infer<typeof startRequestSchema>;
+
+export const workerRequestSchema = z.strictObject({
+  idempotencyKey: identifier,
+  workerId: identifier,
+});
+export const workerRequest = workerRequestSchema;
+export type WorkerRequest = z.infer<typeof workerRequestSchema>;
