@@ -64,12 +64,17 @@ Set `AFTERLIFE_SCREENSHOT_DIR` to capture desktop and mobile views.
 | `npm run dev -- repair start <source-run-id> --mode <live\|fixture_test\|recorded_replay>`    | Start a bounded repair workflow from a completed seeded-teaching campaign                    |
 | `npm run dev -- repair inspect <task-id\|run-id> [--json]`                                    | Inspect persisted repair steps, external operations, status, and artifacts                   |
 | `npm run dev -- repair export <task-id\|run-id> [--output <file>]`                            | Export JSON evidence, Markdown review, and a reviewable patch sidecar                        |
+| `npm run dev -- notify <run-id> [--dry-run] [--json]`                                         | Render or deliver the persisted run report                                                   |
+| `npm run dev -- notify channels [--json]`                                                     | Show channel readiness with recipients masked                                                |
+| `npm run dev -- run --notify`                                                                 | Deliver reports after the run completes                                                      |
 
 Use `--json` for machine-readable output. `--replay-file` supplies a JSON array of recorded response strings for `recorded_replay`.
 See [experiment engine](docs/experiment-engine.md), [behavioral contracts](docs/behavioral-contracts.md),
 [coverage](docs/coverage.md), and [replay](docs/replay.md) for the Phase 02 workflow and semantics.
 See [repair engine](docs/repair-engine.md), [verification policy](docs/verification-policy.md),
 and [candidate isolation](docs/candidate-isolation.md) for Phase 03 safety and review behavior.
+See [report notifications](docs/notifications.md) for channel configuration, delivery safety, and
+report semantics.
 
 ## Phase status
 

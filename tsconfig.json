@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/domain" },
     { "path": "packages/storage" },
+    { "path": "packages/notify" },
     { "path": "fixtures/checkout" },
     { "path": "packages/experiments" },
     { "path": "packages/repair" },

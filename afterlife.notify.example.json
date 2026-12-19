@@ -1,0 +1,66 @@
+{
+  "channels": [
+    {
+      "id": "slack-resilience",
+      "type": "slack",
+      "enabled": false,
+      "webhookUrlEnv": "SLACK_WEBHOOK_URL",
+      "report": {
+        "sections": [
+          "summary",
+          "stats",
+          "top_incident",
+          "repairs",
+          "recovery",
+          "quality",
+          "needs_you",
+          "evidence",
+          "limitations"
+        ],
+        "itemLimits": {
+          "topIncident": 1,
+          "repairs": 5,
+          "recovery": 5,
+          "quality": 5,
+          "needsYou": 5,
+          "evidence": 8,
+          "limitations": 5
+        },
+        "title": "AFTERLIFE resilience report",
+        "timezone": "UTC",
+        "dashboardUrl": "https://dashboard.example.test",
+        "sendWhen": "always"
+      }
+    },
+    {
+      "id": "discord-resilience",
+      "type": "discord",
+      "enabled": false,
+      "webhookUrlEnv": "DISCORD_WEBHOOK_URL"
+    },
+    {
+      "id": "whatsapp-oncall",
+      "type": "whatsapp",
+      "provider": "twilio",
+      "enabled": false,
+      "accountSidEnv": "TWILIO_ACCOUNT_SID",
+      "authTokenEnv": "TWILIO_AUTH_TOKEN",
+      "from": "whatsapp:+15555550100",
+      "to": ["whatsapp:+15555550123"]
+    },
+    {
+      "id": "imessage-oncall",
+      "type": "imessage",
+      "enabled": false,
+      "to": ["+15555550123"]
+    },
+    {
+      "id": "email-oncall",
+      "type": "email",
+      "enabled": false,
+      "smtpUrlEnv": "SMTP_URL",
+      "from": "afterlife@example.test",
+      "to": ["oncall@example.test"]
+    }
+  ]
+}

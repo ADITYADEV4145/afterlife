@@ -57,3 +57,8 @@ seeded-teaching integration assertion remains a recorded expected behavior chang
 Vortex remain unavailable. The deliberately bad candidate was rejected for a forbidden file-scope
 change. Inspect and export evidence is under `/home/ubuntu/phase3-evidence/`; see
 `docs/acceptance.md` and `docs/BUILD_LOG.md` for the complete record.
+
+Phase 04 report connectors assemble persisted run, experiment, repair, recovery, quality, and
+evidence data. Every rendered report prominently labels its execution mode. Delivery is disabled
+until channels are explicitly enabled and configured; ambiguous `sending` records are held for
+human review rather than retried.

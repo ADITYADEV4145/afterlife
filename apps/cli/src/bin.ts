@@ -16,6 +16,12 @@ import { runAfterlifeWorker } from '@afterlife/worker';
 import { ProviderRegistry } from '@future-agi/omega-core';
 import { buildRepairEvidencePackage } from '@afterlife/repair';
 import {
+  deliverRunReport,
+  listNotifyChannelStatuses,
+  loadNotifyConfig,
+  type DeliveryResult,
+} from '@afterlife/notify';
+import {
   CHECKOUT_CONTRACT,
   DEFAULT_EXPERIMENT_BUDGET,
   buildCheckoutCampaignReport,
@@ -48,6 +54,7 @@ const COMMANDS = [
   'replay',
   'evidence',
   'repair',
+  'notify',
 ] as const;
 
 function optionValue(args: readonly string[], name: string): string | undefined {
@@ -452,8 +459,83 @@ async function runOrResume(
     model: optionValue(args, '--model') ?? configuredModel(),
     ...(replayResponses === undefined ? {} : { replayResponses }),
   });
-  writeOutput(result, hasFlag(args, '--json'));
+  const notifications = hasFlag(args, '--notify')
+    ? await sendRunNotifications(store, root, runId)
+    : undefined;
+  writeOutput(
+    notifications === undefined ? result : { ...result, notifications: notifications.results },
+    hasFlag(args, '--json')
+  );
   if (result.status === 'failed') {
+    process.exitCode = 1;
+  }
+  if (
+    notifications !== undefined &&
+    (notifications.enabledChannelCount === 0 ||
+      notifications.results.some((entry) =>
+        ['failed', 'ambiguous', 'unconfigured', 'unavailable'].includes(entry.status)
+      ))
+  ) {
+    process.exitCode = 1;
+  }
+}
+
+async function sendRunNotifications(
+  store: AfterlifeStore,
+  root: string,
+  runId: string
+): Promise<{ readonly enabledChannelCount: number; readonly results: DeliveryResult[] }> {
+  const config = loadNotifyConfig(root);
+  return {
+    enabledChannelCount: config.channels.filter((channel) => channel.enabled).length,
+    results: await deliverRunReport({
+      store,
+      runId,
+      channels: config.channels,
+    }),
+  };
+}
+
+async function handleNotifyCommand(
+  store: AfterlifeStore,
+  root: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const config = loadNotifyConfig(root);
+  const runId = runIdArg(args);
+  const dryRun = hasFlag(args, '--dry-run');
+  const run = store.getRun(runId);
+  if (run === null) throw new Error('Run was not found.');
+  const results = await deliverRunReport({
+    store,
+    runId,
+    channels: config.channels,
+    dryRun,
+  });
+  const output = {
+    runId,
+    executionMode: run.executionMode,
+    dryRun,
+    configuredChannelCount: config.channels.filter((channel) => channel.enabled).length,
+    deliveries: results.map((result) => ({
+      channelId: result.channelId,
+      type: result.type,
+      recipients: result.recipients,
+      readiness: result.readiness,
+      status: result.status,
+      ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
+      ...(result.renderedMessage === undefined ? {} : { message: result.renderedMessage }),
+    })),
+  };
+  writeOutput(output, json, optionValue(args, '--output'));
+  if (
+    !dryRun &&
+    (output.configuredChannelCount === 0 ||
+      results.some((entry) =>
+        ['failed', 'ambiguous', 'unconfigured', 'unavailable'].includes(entry.status)
+      ))
+  ) {
     process.exitCode = 1;
   }
 }
@@ -646,6 +728,16 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
     return;
   }
 
+  if (command === 'notify' && args[0] === 'channels') {
+    const config = loadNotifyConfig(root);
+    writeOutput(
+      { channels: listNotifyChannelStatuses(config.channels) },
+      json,
+      optionValue(args, '--output')
+    );
+    return;
+  }
+
   mkdirSync(dirname(dbPath), { recursive: true });
   const store = new AfterlifeStore(dbPath);
   try {
@@ -666,6 +758,11 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
 
     if (command === 'repair') {
       await handleRepairCommand(store, root, dbPath, args, json);
+      return;
+    }
+
+    if (command === 'notify') {
+      await handleNotifyCommand(store, root, args, json);
       return;
     }
 

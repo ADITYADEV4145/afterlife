@@ -98,3 +98,31 @@ process tests serially. An initial integration-suite attempt failed without pres
 campaign diagnostics; a focused rerun and the full suite passed. An initial parallel recovery-suite
 attempt failed in the existing worker recovery test; that test passed in isolation, and all three
 recovery tests passed in the serialized suite. No tests were skipped, weakened, or removed.
+
+## Phase 04 — report connectors
+
+The old checkout's `packages/notify` history was checked before porting. It contained one commit:
+`7994ae5 2026-12-19 14:25:30 +0000`, dated after the 2026-12-17 cutoff. Only that notify package
+and notify-specific CLI glue were read; no other old package was opened or copied. The connector
+implementation was adapted manually to the current store and configuration rather than carrying
+over the old reporting/storage packages.
+
+This phase adds Zod-validated per-channel report configuration; store-derived run digests with
+execution-mode banners, Phase 2 campaign and failure summaries, Phase 3 verdicts, recovery receipts,
+quality status, human-review items, evidence, and limitations; Slack, Discord, Twilio WhatsApp,
+macOS iMessage, and SMTP delivery; and durable `(runId, channelId, reportDigest)` delivery
+idempotency. The existing Tirion runtime adapter is unchanged. Tests use injected HTTP, SMTP, and
+spawn adapters and do not make real network calls.
+
+Verification on 2026-12-19: `npm ci --ignore-scripts`, typecheck, lint, Prettier check, and build
+passed. The full unit suite passed 114/114 tests across 16 files, and integration passed 2/2 tests
+across 2 files. After a final transport-error sanitization change, the notification delivery tests
+passed 8/8, with targeted typecheck, ESLint, Prettier, and build also passing. The install reported
+8 audit vulnerabilities (3 moderate, 2 high, 3 critical).
+
+The CLI dry run used completed fixture run `51fd4b29-4d4f-4f39-b931-034f6840e784` in
+`fixture_test` mode and rendered all five channels without sending or persisting a delivery. Its
+output is `/home/ubuntu/notify-evidence/notify-dry-run.json`; channel readiness is
+`/home/ubuntu/notify-evidence/notify-channels.json`. Slack, Discord, WhatsApp, and email had no
+credentials configured, and iMessage was unavailable on Linux. No real network or provider call
+was made.
