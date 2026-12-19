@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.afterlife/
+runs/
+.env
+*.log
+.DS_Store

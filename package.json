@@ -1,0 +1,44 @@
+{
+  "name": "afterlife",
+  "version": "1.0.0",
+  "description": "AFTERLIFE: Autonomous Fault-Tolerance, Recovery, and Inspection Layer for Enterprise",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "tsx apps/cli/src/bin.ts",
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format:check": "prettier --check \"{packages,apps}/**/*.{ts,tsx,json,md}\" \"*.{ts,json,md}\"",
+    "test": "vitest run --config vitest.config.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:recovery": "vitest run --config vitest.recovery.config.ts",
+    "verify": "npm run lint && npm run format:check && npm run typecheck && npm run test && npm run test:integration && npm run test:recovery && npm run build",
+    "doctor": "tsx apps/cli/src/bin.ts doctor"
+  },
+  "dependencies": {
+    "@future-agi/omega-core": "1.3.0",
+    "@future-agi/omega-sdk": "1.3.0",
+    "@future-agi/omega-memory": "1.3.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.18.0",
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "eslint": "^9.17.0",
+    "prettier": "^3.4.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "packageManager": "npm@10.8.3"
+}

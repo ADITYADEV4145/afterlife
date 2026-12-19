@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "session_id": "sess_474bf36ea6087a60",
+  "outcome": {
+    "status": "cancelled"
+  },
+  "exit_code": 143,
+  "exit_classification": "cancelled",
+  "incomplete": {
+    "reason": "cancelled"
+  },
+  "tools": {
+    "calls": 0,
+    "successes": 0,
+    "errors": 0,
+    "denials": 0
+  },
+  "permissions": {
+    "mode": "allow-and-record",
+    "auto_approved": 0,
+    "denied": 0
+  },
+  "usage": {
+    "pricing_status": [
+      {
+        "provider": "google",
+        "provider_profile": "google",
+        "model": "gemini-3.5-flash",
+        "pricing": {
+          "origin": "models_dev_reference",
+          "estimate_only": false,
+          "accounting_unavailable": false
+        },
+        "reference_input_usd_micros_per_mtok": 1500000,
+        "reference_output_usd_micros_per_mtok": 9000000,
+        "unpriced_reason": "the provider returned no token counts or charged amount",
+        "accounting_available": false,
+        "pin_rate_config_path": [
+          "base_model_facts",
+          "google:gemini-3.5-flash"
+        ]
+      }
+    ],
+    "turn": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "reasoning_output_tokens": null,
+      "cached_input_tokens": null,
+      "cache_write_input_tokens": null,
+      "estimated_usd_micros": null,
+      "pricing_coverage_unknown": true,
+      "provider_request_attempts": 3,
+      "unpriced_provider_cost_exposure_usd_micros": 1210910,
+      "unpriced_provider_cost_exposure_attempts": 2
+    },
+    "session": {
+      "input_tokens": null,
+      "output_tokens": null,
+      "reasoning_output_tokens": null,
+      "cached_input_tokens": null,
+      "cache_write_input_tokens": null,
+      "estimated_usd_micros": null,
+      "pricing_coverage_unknown": true,
+      "provider_request_attempts": 3,
+      "unpriced_provider_cost_exposure_usd_micros": 1210910,
+      "unpriced_provider_cost_exposure_attempts": 2
+    }
+  },
+  "provider": "google",
+  "configured_model": "gemini-3.5-flash",
+  "memory_extraction_route": {
+    "provider": "google",
+    "model": "gemini-3.5-flash-lite"
+  },
+  "model_steps": 0,
+  "sandbox_degraded": false,
+  "approval_bypass": false,
+  "error": "agent error: interrupted by termination signal (SIGTERM)"
+}

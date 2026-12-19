@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/domain" },
+    { "path": "packages/storage" },
+    { "path": "packages/integrations" },
+    { "path": "packages/agents" },
+    { "path": "packages/orchestration" },
+    { "path": "apps/worker" },
+    { "path": "apps/cli" }
+  ]
+}
