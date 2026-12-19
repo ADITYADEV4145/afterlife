@@ -155,6 +155,7 @@ function launchWorker(input: {
   readonly runId: string;
   readonly callLog: string;
   readonly blockedStep: string;
+  readonly sourceRoot: string;
   readonly reachedFile?: string;
   readonly resume: boolean;
 }): ChildProcess {
@@ -166,6 +167,7 @@ function launchWorker(input: {
     AFTERLIFE_WORKER_LEASE_MS: '1500',
     AFTERLIFE_FIXTURE_CALL_LOG: input.callLog,
     AFTERLIFE_TEST_BLOCK_REPAIR_STEP: input.blockedStep,
+    AFTERLIFE_TEST_REPAIR_SOURCE_ROOT: input.sourceRoot,
     ...(input.reachedFile === undefined
       ? {}
       : {
@@ -306,6 +308,7 @@ describe('repair worker recovery', () => {
       runId: repairRunId,
       callLog,
       blockedStep,
+      sourceRoot,
       reachedFile,
       resume: false,
     });
@@ -388,6 +391,7 @@ describe('repair worker recovery', () => {
       runId: repairRunId,
       callLog,
       blockedStep,
+      sourceRoot,
       resume: true,
     });
     expect(await waitForExit(resumedWorker, 300_000), capturedOutput(resumedWorker)).toBe(0);

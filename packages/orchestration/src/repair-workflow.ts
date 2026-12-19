@@ -56,6 +56,7 @@ export interface ExecuteRepairWorkflowOptions {
   readonly run: Run;
   readonly taskId: string;
   readonly repoRoot: string;
+  readonly sourceRoot?: string;
   readonly workspaceRoot: string;
   readonly ownerId: string;
   readonly candidateKinds?: readonly ('good' | 'bad')[];
@@ -658,7 +659,7 @@ function makeEvidenceTool(options: ExecuteRepairWorkflowOptions, task: RepairTas
             artifactStore: options.artifactStore,
             repairRunId: task.runId,
             sourceExperimentRunId: task.sourceExperimentRunId,
-            sourceRoot: options.repoRoot,
+            sourceRoot: options.sourceRoot ?? options.repoRoot,
           });
           const artifact = writeArtifact(
             options,

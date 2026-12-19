@@ -249,6 +249,10 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
                 run,
                 taskId: record.taskId,
                 repoRoot: workspaceRoot,
+                ...(process.env.NODE_ENV === 'test' &&
+                process.env.AFTERLIFE_TEST_REPAIR_SOURCE_ROOT !== undefined
+                  ? { sourceRoot: process.env.AFTERLIFE_TEST_REPAIR_SOURCE_ROOT }
+                  : {}),
                 workspaceRoot: resolve(workspaceRoot, '.afterlife', 'repair-experiments'),
                 ownerId,
                 candidateKinds,
