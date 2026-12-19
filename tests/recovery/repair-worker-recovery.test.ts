@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { trustedChildPath } from '@afterlife/domain';
@@ -42,6 +50,30 @@ function revisionAtRoot(): string {
     },
     encoding: 'utf8',
   }).trim();
+}
+
+function prepareSourceFixture(sourceRoot: string, sourceRevision: string): string {
+  const fixtureRoot = join(sourceRoot, 'fixtures', 'checkout');
+  mkdirSync(dirname(fixtureRoot), { recursive: true });
+  cpSync(resolve(root, 'fixtures/checkout'), fixtureRoot, { recursive: true });
+  rmSync(join(fixtureRoot, 'src/repair-idempotency.regression.test.ts'), { force: true });
+
+  const git = resolveExecutable('git');
+  if (git === undefined) throw new Error('Git is unavailable to the recovery fixture.');
+  const processSource = execFileSync(
+    git,
+    ['show', `${sourceRevision}:fixtures/checkout/src/process.ts`],
+    {
+      cwd: root,
+      env: {
+        PATH: trustedChildPath([git]),
+        ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
+      },
+      encoding: 'utf8',
+    }
+  );
+  writeFileSync(join(fixtureRoot, 'src/process.ts'), processSource, 'utf8');
+  return fixtureRoot;
 }
 
 function delay(ms: number): Promise<void> {
@@ -147,12 +179,14 @@ describe('repair worker recovery', () => {
     const repairRunId = randomUUID();
     const projectId = randomUUID();
     const sourceRevision = revisionAtRoot();
+    const sourceRoot = join(directory, 'source-root');
+    const sourceFixtureRoot = prepareSourceFixture(sourceRoot, sourceRevision);
     const now = new Date().toISOString();
     const artifactStore = new RunArtifactStore(store, artifactsPath);
     const plan = createCheckoutExperimentPlan({
       runId: sourceRunId,
       variant: 'seeded_teaching',
-      fixtureRevision: checkoutFixtureRevision(resolve(root, 'fixtures/checkout')),
+      fixtureRevision: checkoutFixtureRevision(sourceFixtureRoot),
       contract: CHECKOUT_CONTRACT,
       budget: { maxRepetitions: 1 },
     });
@@ -191,7 +225,7 @@ describe('repair worker recovery', () => {
       runAttemptNumber: 1,
       ownerId: 'repair-recovery-source',
       workspaceRoot: join(directory, 'source-workspaces'),
-      fixtureRoot: resolve(root, 'fixtures/checkout'),
+      fixtureRoot: sourceFixtureRoot,
       preferredCaseIds: [],
     });
     expect(report.status, JSON.stringify(report, null, 2)).toBe('completed');
@@ -217,7 +251,7 @@ describe('repair worker recovery', () => {
       artifactStore,
       repairRunId,
       sourceExperimentRunId: sourceRunId,
-      sourceRoot: root,
+      sourceRoot,
     });
     store.createRepairWorkflow({
       taskId: evidence.task.taskId,
