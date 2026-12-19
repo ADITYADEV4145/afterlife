@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,6 +56,7 @@ function revisionAtRoot(): string {
 function prepareSourceFixture(sourceRoot: string, sourceRevision: string): string {
   const fixtureRoot = join(sourceRoot, 'fixtures', 'checkout');
   mkdirSync(dirname(fixtureRoot), { recursive: true });
+  symlinkSync(resolve(root, 'node_modules'), join(sourceRoot, 'node_modules'), 'dir');
   cpSync(resolve(root, 'fixtures/checkout'), fixtureRoot, { recursive: true });
   rmSync(join(fixtureRoot, 'src/repair-idempotency.regression.test.ts'), { force: true });
 
