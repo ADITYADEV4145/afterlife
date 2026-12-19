@@ -108,7 +108,7 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
         cancellation.abort();
       }
     },
-    Math.max(100, Math.floor(leaseDurationMs / 3))
+    Math.max(1, Math.floor(leaseDurationMs / 4))
   );
   const cancelTimer = setInterval(() => {
     if (options.store.getRun(runId)?.status === 'cancelled') {

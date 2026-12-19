@@ -16,6 +16,30 @@ function capturedOutput(child: ChildProcess): string {
   return workerOutput.get(child)?.join('') ?? '';
 }
 
+function workerFailureEventSummary(dbPath: string, runId: string): string {
+  let store: AfterlifeStore | undefined;
+  try {
+    store = new AfterlifeStore(dbPath);
+    return JSON.stringify({
+      runStatus: store.getRun(runId)?.status ?? null,
+      failures: store
+        .listRunEvents(runId)
+        .filter((event) => event.eventType === 'worker.execution_failed')
+        .map((event) => ({
+          sequenceNumber: event.sequenceNumber,
+          errorName:
+            typeof event.payload.errorName === 'string' ? event.payload.errorName : 'unknown',
+          errorCode: typeof event.payload.errorCode === 'string' ? event.payload.errorCode : null,
+          category: typeof event.payload.category === 'string' ? event.payload.category : 'unknown',
+        })),
+    });
+  } catch {
+    return 'worker.failure.events=unavailable';
+  } finally {
+    store?.close();
+  }
+}
+
 function createFixtureDirectory(): string {
   const directory = mkdtempSync(join(tmpdir(), 'afterlife-worker-recovery-'));
   directories.push(directory);
@@ -30,7 +54,9 @@ async function waitForAgentCall(
   child: ChildProcess,
   logPath: string,
   agentId: string,
-  timeoutMs: number
+  timeoutMs: number,
+  dbPath: string,
+  runId: string
 ): Promise<void> {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
@@ -38,7 +64,13 @@ async function waitForAgentCall(
       return;
     }
     if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`Worker exited before fixture agent ${agentId} began.`);
+      throw new Error(
+        [
+          `Worker exited before fixture agent ${agentId} began.`,
+          capturedOutput(child),
+          workerFailureEventSummary(dbPath, runId),
+        ].join('\n')
+      );
     }
     await delay(20);
   }
@@ -70,13 +102,14 @@ function launchWorker(options: {
   readonly runId: string;
   readonly callLog: string;
   readonly blockChaos: boolean;
+  readonly leaseDurationMs: number;
   readonly releaseFile?: string;
 }): ChildProcess {
   const env: NodeJS.ProcessEnv = {
     PATH: trustedChildPath([process.execPath]),
     AFTERLIFE_DB_PATH: options.dbPath,
     AFTERLIFE_ARTIFACTS_DIR: options.artifactsPath,
-    AFTERLIFE_WORKER_LEASE_MS: '300',
+    AFTERLIFE_WORKER_LEASE_MS: String(options.leaseDurationMs),
     AFTERLIFE_FIXTURE_CALL_LOG: options.callLog,
     ...(options.blockChaos ? { AFTERLIFE_FIXTURE_BLOCK_AGENT: 'chaos' } : {}),
     ...(options.releaseFile === undefined
@@ -120,6 +153,7 @@ describe('worker process recovery', () => {
     const artifactsPath = join(directory, 'artifacts');
     const callLog = join(directory, 'agent-calls.log');
     const releaseFile = join(directory, 'release-chaos');
+    const leaseDurationMs = 1000;
     writeFileSync(callLog, '');
     mkdirSync(artifactsPath, { recursive: true });
 
@@ -160,13 +194,14 @@ describe('worker process recovery', () => {
       runId,
       callLog,
       blockChaos: true,
+      leaseDurationMs,
       releaseFile,
     });
-    await waitForAgentCall(firstWorker, callLog, 'chaos', 15_000);
+    await waitForAgentCall(firstWorker, callLog, 'chaos', 15_000, dbPath, runId);
     firstWorker.kill('SIGKILL');
     await waitForExit(firstWorker, 5000);
     expect(firstWorker.signalCode).toBe('SIGKILL');
-    await delay(500);
+    await delay(leaseDurationMs + 200);
 
     const resumedWorker = launchWorker({
       dbPath,
@@ -174,8 +209,18 @@ describe('worker process recovery', () => {
       runId,
       callLog,
       blockChaos: false,
+      leaseDurationMs,
     });
-    expect(await waitForExit(resumedWorker, 20_000), capturedOutput(resumedWorker)).toBe(0);
+    const resumedExitCode = await waitForExit(resumedWorker, 20_000);
+    if (resumedExitCode !== 0) {
+      throw new Error(
+        [
+          `Resumed worker exited with status ${resumedExitCode}.`,
+          capturedOutput(resumedWorker),
+          workerFailureEventSummary(dbPath, runId),
+        ].join('\n')
+      );
+    }
 
     const recoveredStore = new AfterlifeStore(dbPath);
     try {
