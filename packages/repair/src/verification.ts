@@ -229,6 +229,7 @@ export async function runExistingCandidateTests(input: {
       cwd: input.candidateRoot,
       timeoutMs: 180_000,
       maxOutputBytes: 2_000_000,
+      candidateVerification: true,
     });
     const output = `${result.stdout}\n${result.stderr}`;
     suiteResults.push({ name, command: commandEvidence(result, output), output });

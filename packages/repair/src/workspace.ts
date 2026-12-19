@@ -103,6 +103,7 @@ function boundedCommand(input: {
   readonly input?: string;
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
+  readonly candidateVerification?: boolean;
 }): Promise<CandidateCommandResult> {
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(input.executable, [...input.args], {
@@ -112,6 +113,7 @@ function boundedCommand(input: {
         PATH: trustedChildPath([input.executable]),
         TMPDIR: process.env.TMPDIR ?? '/tmp',
         CI: '1',
+        ...(input.candidateVerification ? { AFTERLIFE_REPAIR_CANDIDATE_VERIFICATION: '1' } : {}),
       },
       shell: false,
       detached: process.platform !== 'win32',
@@ -189,6 +191,7 @@ export function runCandidateCommand(input: {
   readonly input?: string;
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
+  readonly candidateVerification?: boolean;
 }): Promise<CandidateCommandResult> {
   return boundedCommand(input);
 }

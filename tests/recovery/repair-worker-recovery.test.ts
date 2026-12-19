@@ -86,6 +86,7 @@ function launchWorker(input: {
   readonly artifactsPath: string;
   readonly runId: string;
   readonly callLog: string;
+  readonly blockedStep: string;
   readonly reachedFile?: string;
   readonly resume: boolean;
 }): ChildProcess {
@@ -96,10 +97,10 @@ function launchWorker(input: {
     AFTERLIFE_ARTIFACTS_DIR: input.artifactsPath,
     AFTERLIFE_WORKER_LEASE_MS: '1500',
     AFTERLIFE_FIXTURE_CALL_LOG: input.callLog,
+    AFTERLIFE_TEST_BLOCK_REPAIR_STEP: input.blockedStep,
     ...(input.reachedFile === undefined
       ? {}
       : {
-          AFTERLIFE_TEST_BLOCK_REPAIR_STEP: 'candidate.good.baseline_regression',
           AFTERLIFE_TEST_REPAIR_STEP_REACHED_FILE: input.reachedFile,
           AFTERLIFE_TEST_REPAIR_STEP_RELEASE_FILE: join(dirname(input.reachedFile), 'release-step'),
         }),
@@ -135,6 +136,11 @@ describe('repair worker recovery', () => {
     const artifactsPath = join(directory, 'artifacts');
     const callLog = join(directory, 'agent-calls.log');
     const reachedFile = join(directory, 'repair-step-reached');
+    const candidateVerification = process.env.AFTERLIFE_REPAIR_CANDIDATE_VERIFICATION === '1';
+    const blockedStep = candidateVerification
+      ? 'candidate.bad.scope_audit'
+      : 'candidate.good.baseline_regression';
+    const candidateKinds = candidateVerification ? ['bad'] : ['good'];
     mkdirSync(artifactsPath, { recursive: true });
     const store = new AfterlifeStore(dbPath);
     const sourceRunId = randomUUID();
@@ -218,7 +224,7 @@ describe('repair worker recovery', () => {
       runId: repairRunId,
       failureFingerprint: evidence.task.failureFingerprint,
       status: 'planned',
-      payload: { task: evidence.task, candidateKinds: ['good'] },
+      payload: { task: evidence.task, candidateKinds },
       createdAt: now,
       updatedAt: now,
     });
@@ -229,6 +235,7 @@ describe('repair worker recovery', () => {
       artifactsPath,
       runId: repairRunId,
       callLog,
+      blockedStep,
       reachedFile,
       resume: false,
     });
@@ -294,16 +301,13 @@ describe('repair worker recovery', () => {
         failedStore.close();
       }
     });
-    expect(readFileSync(reachedFile, 'utf8').trim()).toBe('candidate.good.baseline_regression');
+    expect(readFileSync(reachedFile, 'utf8').trim()).toBe(blockedStep);
     worker.kill('SIGKILL');
     await waitForExit(worker, 5000);
     expect(worker.signalCode).toBe('SIGKILL');
 
     const beforeResume = new AfterlifeStore(dbPath);
-    const completedStep = beforeResume.getRepairWorkflowStep(
-      evidence.task.taskId,
-      'candidate.good.baseline_regression'
-    );
+    const completedStep = beforeResume.getRepairWorkflowStep(evidence.task.taskId, blockedStep);
     beforeResume.close();
     expect(completedStep).toMatchObject({ status: 'completed' });
     await delay(1600);
@@ -313,6 +317,7 @@ describe('repair worker recovery', () => {
       artifactsPath,
       runId: repairRunId,
       callLog,
+      blockedStep,
       resume: true,
     });
     expect(await waitForExit(resumedWorker, 300_000), capturedOutput(resumedWorker)).toBe(0);
@@ -330,12 +335,9 @@ describe('repair worker recovery', () => {
         null,
         2
       );
-      expect(
-        recoveredStore.getRepairWorkflowStep(
-          evidence.task.taskId,
-          'candidate.good.baseline_regression'
-        )
-      ).toEqual(completedStep);
+      expect(recoveredStore.getRepairWorkflowStep(evidence.task.taskId, blockedStep)).toEqual(
+        completedStep
+      );
       expect(
         readFileSync(callLog, 'utf8')
           .trim()
@@ -346,7 +348,7 @@ describe('repair worker recovery', () => {
         status: 'completed',
       });
       expect(recoveredStore.getRepairWorkflow(evidence.task.taskId)?.status, diagnostics).toBe(
-        'ready_for_review'
+        candidateVerification ? 'rejected' : 'ready_for_review'
       );
     } finally {
       recoveredStore.close();
