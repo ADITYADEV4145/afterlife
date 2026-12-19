@@ -10,7 +10,6 @@
     { "path": "packages/agents" },
     { "path": "packages/orchestration" },
     { "path": "apps/worker" },
-    { "path": "apps/cli" },
-    { "path": "apps/api" }
+    { "path": "apps/cli" }
   ]
 }

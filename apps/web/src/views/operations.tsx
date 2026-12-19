@@ -659,7 +659,7 @@ export function Repairs({
 }: {
   candidates: Candidate[];
   selectedId: string | null;
-  link: (view: string, id?: string) => string;
+  link: (view: string, id?: string, runId?: string) => string;
   artifact: (artifactId: string) => string | undefined;
   readArtifact: (artifactId: string) => Promise<string>;
 }) {
@@ -733,7 +733,13 @@ export function Repairs({
                   <strong>Vortex:</strong> {selectedCandidate.vortex ?? 'Unavailable'}
                 </div>
                 <div>Human review required; no automatic merge.</div>
-                <a href={link('replay', selectedCandidate.incidentId)}>
+                <a
+                  href={link(
+                    'replay',
+                    selectedCandidate.incidentId,
+                    selectedCandidate.incidentRunId
+                  )}
+                >
                   Original failure recording
                 </a>
                 <div>

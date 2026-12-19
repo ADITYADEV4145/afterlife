@@ -31,6 +31,7 @@ export type Artifact = z.infer<typeof artifactSchema>;
 export const healthSchema = z.object({
   status: z.string(),
   localDemoEnabled: z.boolean(),
+  runCreationEnabled: z.boolean().optional(),
 });
 export type Health = z.infer<typeof healthSchema>;
 
@@ -228,6 +229,7 @@ export type Replay = z.infer<typeof replaySchema>;
 export const candidateSchema = z.object({
   id: z.string(),
   incidentId: z.string(),
+  incidentRunId: z.string().optional(),
   revision: z.string(),
   title: z.string(),
   investigation: z.string(),
@@ -249,6 +251,12 @@ export const candidateSchema = z.object({
   vortex: z.string().optional(),
 });
 export type Candidate = z.infer<typeof candidateSchema>;
+
+export const candidateQualitySchema = z.object({
+  candidateId: z.string(),
+  sonar: sonarStatusSchema,
+  vortex: z.string().nullable(),
+});
 
 export const supervisorSchema = z.object({
   enabled: z.boolean(),

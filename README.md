@@ -21,6 +21,26 @@ The registered checkout fixture at `fixtures/checkout/` is a local-only syntheti
 with separate application and payment-ledger databases. Phase 02 interrupts only this fixture at
 declared boundaries; it does not execute arbitrary application code.
 
+## Local dashboard
+
+From the repository root, seed a fixture campaign and use the printed campaign run ID to record a
+repair review:
+
+```bash
+export AFTERLIFE_DB_PATH="$PWD/.afterlife/afterlife.sqlite"
+npm run dev -- experiment checkout --variant seeded_teaching --json
+npm run dev -- repair start <campaign-run-id> --mode fixture_test --json
+npm run build
+node apps/api/dist/main.js
+```
+
+In another terminal, run `npm run dev -w @afterlife/web` and open http://127.0.0.1:3000. Vite
+proxies to the loopback API on port 8787. The dashboard reads persisted evidence; use the CLI to
+launch runs. Worker interruption and restore are unavailable without a local supervisor.
+
+Run `npm run test:browser:real -w @afterlife/web` with the same absolute `AFTERLIFE_DB_PATH`.
+Set `AFTERLIFE_SCREENSHOT_DIR` to capture desktop and mobile views.
+
 ## CLI
 
 | Command                                                                                       | Purpose                                                                                      |

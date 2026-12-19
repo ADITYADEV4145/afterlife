@@ -87,11 +87,11 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
 }) => {
   await page.goto('/');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
   const skipLink = page.getByRole('link', { name: 'Skip to content' });
   await expect(skipLink).toBeAttached();
   await page.keyboard.press('Tab');
   await expect(skipLink).toBeFocused();
-  await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Operations Overview/ })).toHaveCount(0);
   await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();

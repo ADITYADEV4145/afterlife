@@ -252,10 +252,11 @@ function App() {
     window.history.replaceState({}, '', url.href);
   }, []);
   const link = useCallback(
-    (next: string, id?: string) => {
+    (next: string, id?: string, runId?: string) => {
       const nextParams = new URLSearchParams({ view: next });
+      const targetRun = runId ?? initial?.id;
       if (isSample) nextParams.set('sample', '1');
-      else if (initial) nextParams.set('run', initial.id);
+      else if (targetRun) nextParams.set('run', targetRun);
       else if (projectId) nextParams.set('project', projectId);
       if (id) nextParams.set('id', id);
       return '?' + nextParams;
@@ -335,7 +336,7 @@ function App() {
       if (isSample && sample.artifacts[id]) return sample.artifacts[id];
       const url = artifact(id);
       if (!url) throw new Error('No artifact recorded.');
-      const res = await fetch(url);
+      const res = await fetch(`${url}?format=diff`);
       if (!res.ok || !res.body) throw new Error('Artifact unavailable.');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -686,6 +687,7 @@ function App() {
                   current={run}
                   selectedId={incidentId}
                   sample={isSample}
+                  canStart={index?.health.runCreationEnabled !== false}
                   starting={starting}
                   error={startError}
                   link={link}
@@ -884,17 +886,26 @@ function App() {
                             ))}
                         </select>
                       </label>
-                      <div className="row">
-                        <button disabled={!project || starting} onClick={() => void start('live')}>
-                          Start live experiment
-                        </button>
-                        <button
-                          disabled={!project || starting}
-                          onClick={() => void start('fixture_test')}
-                        >
-                          Start approved fixture run
-                        </button>
-                      </div>
+                      {index.health.runCreationEnabled === false ? (
+                        <p>
+                          API run creation is unavailable. Start a registered campaign from the CLI.
+                        </p>
+                      ) : (
+                        <div className="row">
+                          <button
+                            disabled={!project || starting}
+                            onClick={() => void start('live')}
+                          >
+                            Start live experiment
+                          </button>
+                          <button
+                            disabled={!project || starting}
+                            onClick={() => void start('fixture_test')}
+                          >
+                            Start approved fixture run
+                          </button>
+                        </div>
+                      )}
                       {startError && <p role="alert">{startError}</p>}
                     </div>
                   )}

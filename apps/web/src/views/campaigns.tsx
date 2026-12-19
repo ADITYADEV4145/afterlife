@@ -9,6 +9,7 @@ export function Campaigns({
   current,
   selectedId,
   sample,
+  canStart,
   starting,
   error,
   link,
@@ -20,6 +21,7 @@ export function Campaigns({
   current?: Run;
   selectedId: string | null;
   sample: boolean;
+  canStart: boolean;
   starting: boolean;
   error: string;
   link: (view: string, id?: string) => string;
@@ -44,7 +46,7 @@ export function Campaigns({
             className="campaign-form"
             onSubmit={(event) => {
               event.preventDefault();
-              if (confirmed && project && !sample && !starting) void start(mode);
+              if (confirmed && project && !sample && canStart && !starting) void start(mode);
             }}
           >
             <p>Only projects registered by the local control plane are selectable.</p>
@@ -89,15 +91,21 @@ export function Campaigns({
                 type="checkbox"
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
-                disabled={sample || !project}
+                disabled={sample || !project || !canStart}
               />{' '}
               Confirm this repository is authorized for {mode === 'live' ? 'live' : 'fixture'}{' '}
               execution.
             </label>
-            <button disabled={!confirmed || !project || sample || starting} type="submit">
+            <button
+              disabled={!confirmed || !project || sample || !canStart || starting}
+              type="submit"
+            >
               {starting ? 'Starting campaign…' : 'Start campaign'}
             </button>
             {sample && <p className="muted">Sample mode is read-only.</p>}
+            {!sample && !canStart && (
+              <p>API run creation is unavailable. Start a registered campaign from the CLI.</p>
+            )}
             {error && <p role="alert">{error}</p>}
           </form>
         </Panel>

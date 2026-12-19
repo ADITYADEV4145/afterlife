@@ -1,0 +1,86 @@
+import { expect, test } from '@playwright/test';
+import { join } from 'node:path';
+import { listOf, runSchema, incidentSchema, candidateSchema } from '../src/api/contract';
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`persisted fixture dashboard at ${viewport.width}px`, async ({ page, request }) => {
+    const response = await request.get('/api/v1/runs');
+    expect(response.ok()).toBe(true);
+    const { items } = listOf(runSchema).parse(await response.json());
+    const campaign = items.find(
+      (run) => run.mode === 'fixture_test' && run.metrics.confirmedFailures
+    );
+    const repair = items.find(
+      (run) => run.mode === 'fixture_test' && run.metrics.verifiedRepairs !== null
+    );
+    if (!campaign || !repair)
+      throw new Error('Seed the API database with the fixture campaign and repair first');
+    const incidents = listOf(incidentSchema).parse(
+      await (await request.get(`/api/v1/runs/${campaign.id}/incidents`)).json()
+    );
+    const candidates = listOf(candidateSchema).parse(
+      await (await request.get(`/api/v1/runs/${repair.id}/candidates`)).json()
+    );
+    const incident = incidents.items[0];
+    const candidate = candidates.items.find((item) => item.incidentRunId === campaign.id);
+    if (!incident || !candidate)
+      throw new Error('Persisted incident and candidate evidence required');
+
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.addInitScript(() => localStorage.setItem('afterlife-theme', 'dark'));
+    const views = [
+      ['overview', 'Mission control', campaign.id],
+      ['incidents', 'Incidents', campaign.id],
+      ['incident', incident.title, campaign.id, incident.id],
+      ['replay', incident.title, campaign.id, incident.id],
+      ['repairs', 'Repairs & Candidates', repair.id, candidate.id],
+      ['agents', 'Agents', campaign.id],
+      ['topology', 'Agent Topology', campaign.id],
+      ['experiments', 'Experiments Matrix', campaign.id],
+      ['report', 'Checkout campaign evidence', campaign.id],
+      ['blackout', 'Blackout Mode', campaign.id],
+    ] as const;
+    for (const [view, heading, run, id] of views) {
+      const params = new URLSearchParams({ view, run, ...(id && { id }) });
+      await page.goto('/?' + params);
+      await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible();
+      await expect(
+        page
+          .getByText(view === 'replay' ? 'RECORDED REPLAY' : 'TEST FIXTURE', { exact: true })
+          .first()
+      ).toBeVisible();
+      await expect(page.getByText('LIVE', { exact: true })).toHaveCount(0);
+      await expect(page.getByText('Stream connected', { exact: true })).toBeVisible();
+      if (view === 'overview') {
+        await expect(page.locator('.signal-label')).toContainText(/[1-9]\d* retained/);
+        await expect(
+          page.getByRole('link', { name: new RegExp(incident.title, 'i') }).first()
+        ).toBeVisible();
+      }
+      if (view === 'replay') {
+        await expect(page.getByText('Candidate not evaluated', { exact: true })).toBeVisible();
+        await page.getByRole('slider', { name: 'Timeline scrubber' }).press('End');
+      }
+      if (view === 'repairs') {
+        await expect(page.getByText(/^ARGUS review\b/)).toBeVisible();
+        await expect(
+          page.getByRole('link', { name: 'Original failure recording' })
+        ).toHaveAttribute('href', new RegExp(campaign.id));
+        await page.getByRole('button', { name: 'Inspect source diff' }).click();
+        await expect(page.getByRole('region', { name: 'Recorded source diff' })).toBeVisible();
+      }
+      if (view === 'blackout')
+        await expect(page.getByText(/Controls require an enabled local supervisor/)).toBeVisible();
+      const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
+      if (output)
+        await page.screenshot({
+          path: join(output, `${view}-${viewport.width}.png`),
+          fullPage: true,
+        });
+    }
+  });
+}
