@@ -67,7 +67,14 @@ export const runMetricsSchema = z.object({
 });
 export type RunMetrics = z.infer<typeof runMetricsSchema>;
 
-export const runAgentIdSchema = z.enum(['ATLAS', 'CHAOS', 'PHOENIX', 'ARGUS']);
+export const runAgentIdSchema = z.enum([
+  'ATLAS',
+  'CHAOS',
+  'PHOENIX',
+  'ARGUS',
+  'LOKI',
+  'SUPERVISOR',
+]);
 export type RunAgentId = z.infer<typeof runAgentIdSchema>;
 
 export const runSchema = z.object({
@@ -93,9 +100,13 @@ export const runSchema = z.object({
         waitingReason: z.string().nullable(),
         evidence: identifier.nullable(),
         observedAt: timestamp.optional(),
+        heartbeatAt: timestamp.optional(),
+        checkpoint: z.string().optional(),
+        failed: count.optional(),
+        recoveries: count.optional(),
       })
     )
-    .max(4),
+    .max(6),
   integrations: z.object({
     omega: z.string(),
     tirion: z.string(),
@@ -112,6 +123,10 @@ export const runEventSchema = z.object({
   kind: z.string(),
   timestamp,
   title: z.string(),
+  agent: runAgentIdSchema.optional(),
+  severity: z.string().optional(),
+  traceId: identifier.optional(),
+  checkpoint: z.string().optional(),
   detail: z.string().optional(),
   boundary: z.string().optional(),
   operationId: z.string().optional(),

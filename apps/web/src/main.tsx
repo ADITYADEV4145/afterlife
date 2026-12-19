@@ -25,6 +25,8 @@ import { Overview, Experiments, Incidents, Repairs } from './views/operations';
 import { ReplayView } from './views/replay';
 import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
+import { Activity } from './views/activity';
+import { Campaigns } from './views/campaigns';
 
 const AgentTopology = lazy(() => import('./views/topology'));
 type Index = { health: Health; projects: Project[]; runs: Run[] };
@@ -562,43 +564,42 @@ function App() {
               <>
                 <header className="page-head">
                   <div>
-                    <div className="eyebrow">Afterlife / Operations</div>
                     <h1>Mission control</h1>
                     <p className="muted">
-                      Crash consistency, from interruption to independent verification.
+                      {project
+                        ? `${project.name} · ${run?.revision ?? 'No revision reported'}`
+                        : 'Select a repository to inspect its reliability evidence.'}
                     </p>
                   </div>
-                  <a className="button" href={link('blackout')}>
-                    {' '}
-                    <Icon name="bolt" /> Blackout Mode
-                  </a>
+                  <div className="row">
+                    <a className="button" href={link('campaigns')}>
+                      Campaigns
+                    </a>
+                    <a className="button primary-action" href={link('campaigns', 'new')}>
+                      Configure campaign
+                    </a>
+                  </div>
                 </header>
-                <div className="run-strip">
-                  <span>
-                    <small>PROJECT</small>
-                    {project?.name ?? '—'}
-                  </span>
-                  <span>
-                    <small>RUN</small>
-                    {run?.id ?? '—'}
-                  </span>
-                  <span>
-                    <small>AGENT</small>
-                    {run?.currentAgent ?? '—'}
-                  </span>
-                  <span>
-                    <small>ELAPSED</small>
-                    {run?.elapsedMs == null ? '—' : (run.elapsedMs / 1000).toFixed(1) + ' s'}
-                  </span>
-                  <span>
-                    <small>CHECKPOINT</small>
-                    {run?.checkpoint ?? '—'}
-                  </span>
-                  <span>
-                    <small>REVISION</small>
-                    {run?.revision ?? '—'}
-                  </span>
-                </div>
+                <dl className="operational-summary">
+                  {(
+                    [
+                      ['Campaign', run?.status],
+                      [
+                        'Runtime',
+                        run?.elapsedMs == null ? null : `${(run.elapsedMs / 1000).toFixed(1)} s`,
+                      ],
+                      ['Scenarios', run?.metrics.experimentsCompleted],
+                      ['Confirmed failures', run?.metrics.confirmedFailures],
+                      ['Verified repairs', run?.metrics.verifiedRepairs],
+                      ['Review decisions', run?.metrics.unresolvedDecisions],
+                    ] as const
+                  ).map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value ?? 'Not reported'}</dd>
+                    </div>
+                  ))}
+                </dl>
                 {!data ? (
                   <Empty
                     title={
@@ -615,15 +616,42 @@ function App() {
                     <a href={link('settings')}>Open Settings</a>
                   </Empty>
                 ) : (
-                  <Overview
-                    run={data.run}
-                    project={project}
-                    events={data.events}
-                    experiments={data.experiments}
-                    incidents={data.incidents}
-                    receipts={data.receipts}
-                    link={link}
-                  />
+                  <>
+                    <Activity compact events={data.events} artifact={artifact} />
+                    <section className="attention panel">
+                      <h2>Requires attention</h2>
+                      {data.incidents.length ? (
+                        data.incidents.slice(0, 5).map((entry) => (
+                          <a key={entry.id} href={link('incidents', entry.id)}>
+                            <span>{entry.title}</span>
+                            <span className="muted">{entry.severity} · Incident</span>
+                          </a>
+                        ))
+                      ) : (
+                        <p>No incidents reported in the available evidence.</p>
+                      )}
+                      {data.candidates
+                        .filter(
+                          (entry) => entry.verdict === 'pending' || entry.verdict === 'inconclusive'
+                        )
+                        .slice(0, 5)
+                        .map((entry) => (
+                          <a key={entry.id} href={link('repairs', entry.id)}>
+                            <span>{entry.title}</span>
+                            <span className="muted">{entry.verdict} · Review</span>
+                          </a>
+                        ))}
+                    </section>
+                    <Overview
+                      run={data.run}
+                      project={project}
+                      events={data.events}
+                      experiments={data.experiments}
+                      incidents={data.incidents}
+                      receipts={data.receipts}
+                      link={link}
+                    />
+                  </>
                 )}
               </>
             )}
@@ -640,6 +668,31 @@ function App() {
             {view === 'experiments' && (
               <Experiments experiments={data?.experiments ?? []} link={link} />
             )}
+            {view === 'campaigns' && (
+              <Campaigns
+                runs={isSample ? [sample.run] : (index?.runs ?? [])}
+                projects={isSample ? [sample.project] : (index?.projects ?? [])}
+                project={project}
+                current={run}
+                selectedId={incidentId}
+                sample={isSample}
+                starting={starting}
+                error={startError}
+                link={link}
+                start={start}
+              />
+            )}
+            {view === 'events' && (
+              <>
+                <header className="page-head">
+                  <div>
+                    <h1>Event log</h1>
+                    <p>Inspect the retained evidence stream and export a sanitized event index.</p>
+                  </div>
+                </header>
+                <Activity events={data?.events ?? []} initialId={incidentId} artifact={artifact} />
+              </>
+            )}
             {view === 'incidents' && (
               <Incidents
                 incidents={data?.incidents ?? []}
@@ -648,7 +701,7 @@ function App() {
                 artifact={artifact}
               />
             )}
-            {view === 'repairs' && (
+            {(view === 'repairs' || view === 'verification') && (
               <Repairs
                 candidates={data?.candidates ?? []}
                 selectedId={incidentId}
