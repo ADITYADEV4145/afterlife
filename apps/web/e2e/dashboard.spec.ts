@@ -141,11 +141,13 @@ for (const [size, width, height] of [
         await page.locator('main').evaluate((main) => main.clientWidth)
       );
       if (size === 'mobile') {
+        await page.getByRole('button', { name: 'Toggle navigation' }).click();
         const navTargets = await page
           .getByRole('navigation')
           .getByRole('link')
           .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
         expect(Math.min(...navTargets)).toBeGreaterThanOrEqual(38);
+        await page.keyboard.press('Escape');
       }
       if (process.env.SCREENSHOT_DIR)
         await page.screenshot({
@@ -169,7 +171,7 @@ for (const [size, width, height] of [
       page.getByRole('heading', { name: 'Authorization has no persisted order' })
     ).toBeVisible();
     await screenshot('replay-sample');
-    await page.getByRole('link', { name: 'Blackout Mode', exact: true }).click();
+    await page.goto('/?sample=1&view=blackout');
     await expect(page.getByRole('heading', { name: 'Blackout Mode', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'PULL THE PLUG', exact: true })).toBeDisabled();
     await screenshot('blackout-sample');

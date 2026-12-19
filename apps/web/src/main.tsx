@@ -4,6 +4,7 @@ import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import { ExecutionLine } from './execution-line';
+import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, Panel, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
@@ -40,16 +41,35 @@ type Data = {
 };
 const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'overview', label: 'Overview' },
+  { id: 'incidents', label: 'Incidents' },
+  { id: 'campaigns', label: 'Campaigns', icon: 'clock' },
+  { id: 'repairs', label: 'Repairs' },
+  { id: 'replay', label: 'Replay' },
+  { id: 'agents', label: 'Agents', icon: 'activity' },
   { id: 'topology', label: 'Agent Topology', icon: 'activity' },
   { id: 'experiments', label: 'Experiments' },
-  { id: 'incidents', label: 'Incidents' },
-  { id: 'replay', label: 'Replay' },
-  { id: 'repairs', label: 'Repairs' },
+  { id: 'events', label: 'Event log', icon: 'terminal' },
+  { id: 'verification', label: 'Verification', icon: 'shield' },
   { id: 'blackout', label: 'Blackout Mode' },
   { id: 'report', label: 'Morning Report' },
   { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
+  { id: 'integrations', label: 'Integrations', icon: 'plug' },
   { id: 'settings', label: 'Settings' },
 ];
+const navGroups = [
+  ['Workspace', ['overview', 'incidents', 'campaigns', 'repairs', 'replay', 'agents', 'topology']],
+  ['Observability', ['events', 'experiments', 'verification', 'blackout']],
+  ['Reporting', ['report', 'dispatch']],
+  ['Administration', ['integrations', 'settings']],
+] as const;
+const navigationShortcuts: Record<string, string> = {
+  o: 'overview',
+  i: 'incidents',
+  c: 'campaigns',
+  r: 'repairs',
+  a: 'agents',
+  m: 'report',
+};
 const details = (error: unknown) =>
   error instanceof Error ? error.message : 'The request failed.';
 const emptyData = (run: Run): Data => ({
@@ -161,6 +181,30 @@ function App() {
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
+  const [theme, setTheme] = useState(() =>
+    localStorage.getItem('afterlife-theme') === 'light' ? 'light' : 'dark'
+  );
+  const [compact, setCompact] = useState(
+    () => localStorage.getItem('afterlife-compact') === 'true'
+  );
+  const [drawer, setDrawer] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+  const [groups, setGroups] = useState(
+    () => new Set((localStorage.getItem('afterlife-groups') ?? '').split(',').filter(Boolean))
+  );
+  const [recent, setRecent] = useState(() =>
+    (localStorage.getItem('afterlife-commands') ?? '').split('\n').filter(Boolean)
+  );
+  const toggleSidebar = () =>
+    window.matchMedia('(max-width: 768px)').matches ? setDrawer(!drawer) : setCompact(!compact);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('afterlife-theme', theme);
+    localStorage.setItem('afterlife-compact', String(compact));
+    localStorage.setItem('afterlife-groups', [...groups].join(','));
+  }, [theme, compact, groups]);
 
   useEffect(() => {
     if (isSample) return;
@@ -201,14 +245,49 @@ function App() {
     url.searchParams.set('event', id);
     window.history.replaceState({}, '', url.href);
   }, []);
-  function link(next: string, id?: string) {
-    const nextParams = new URLSearchParams({ view: next });
-    if (isSample) nextParams.set('sample', '1');
-    else if (initial) nextParams.set('run', initial.id);
-    else if (projectId) nextParams.set('project', projectId);
-    if (id) nextParams.set('id', id);
-    return '?' + nextParams;
-  }
+  const link = useCallback(
+    (next: string, id?: string) => {
+      const nextParams = new URLSearchParams({ view: next });
+      if (isSample) nextParams.set('sample', '1');
+      else if (initial) nextParams.set('run', initial.id);
+      else if (projectId) nextParams.set('project', projectId);
+      if (id) nextParams.set('id', id);
+      return '?' + nextParams;
+    },
+    [initial, isSample, projectId]
+  );
+  useEffect(() => {
+    let prefix = 0;
+    function shortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandOpen((open) => !open);
+        return;
+      }
+      if (event.key === 'Escape') setDrawer(false);
+      if (
+        commandOpen ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        (event.target instanceof Element &&
+          event.target.closest('input,select,textarea,[contenteditable]'))
+      )
+        return;
+      if (event.key === '?') setShortcuts(true);
+      if (event.key === '/') {
+        event.preventDefault();
+        const search = document.querySelector<HTMLInputElement>('main input[type="search"]');
+        if (search) search.focus();
+        else setCommandOpen(true);
+      }
+      const target = navigationShortcuts[event.key.toLowerCase()];
+      if (target && Date.now() - prefix < 900) window.location.assign(link(target));
+      prefix = event.key.toLowerCase() === 'g' ? Date.now() : 0;
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [commandOpen, link]);
   async function start(mode: 'live' | 'fixture_test') {
     if (!project || starting || isSample) return;
     setStartError('');
@@ -233,9 +312,11 @@ function App() {
         ? 'RECORDED REPLAY'
         : run?.mode === 'fixture_test'
           ? 'TEST FIXTURE'
-          : index && !loadError
-            ? 'LIVE'
-            : 'UNAVAILABLE';
+          : connection === 'error'
+            ? 'DISCONNECTED'
+            : index && !loadError
+              ? 'LIVE'
+              : 'UNAVAILABLE';
     const artifact = (id: string) =>
       isSample
         ? sample.artifacts[id]
@@ -270,37 +351,172 @@ function App() {
     const incident =
       data?.incidents.find((item) => item.id === incidentId) ??
       (!incidentId ? data?.incidents[0] : undefined);
+    const commands: Command[] = [
+      ...nav.map((item) => ({
+        label: item.label,
+        group: 'Navigate',
+        run: () => window.location.assign(link(item.id)),
+      })),
+      ...(data?.incidents ?? []).map((item) => ({
+        label: item.title,
+        group: 'Incident',
+        run: () => window.location.assign(link('incidents', item.id)),
+      })),
+      ...(data?.candidates ?? []).map((item) => ({
+        label: item.title,
+        group: 'Repair',
+        run: () => window.location.assign(link('repairs', item.id)),
+      })),
+      ...(isSample ? [sample.run] : (index?.runs ?? [])).map((item) => ({
+        label: item.id,
+        group: 'Campaign',
+        run: () =>
+          window.location.assign(
+            isSample
+              ? link('campaigns', item.id)
+              : '?view=campaigns&run=' + encodeURIComponent(item.id)
+          ),
+      })),
+      {
+        label: 'Open repository settings',
+        group: 'Workspace',
+        run: () => window.location.assign(link('settings')),
+      },
+      {
+        label: 'Configure a campaign',
+        group: 'Workspace',
+        run: () => window.location.assign(link('campaigns', 'new')),
+      },
+      {
+        label: 'Change theme',
+        group: 'Workspace',
+        run: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+      },
+      { label: 'Toggle sidebar', group: 'Workspace', run: toggleSidebar },
+      { label: 'Keyboard shortcuts', group: 'Workspace', run: () => setShortcuts(true) },
+      {
+        label: 'Copy current link',
+        group: 'Workspace',
+        run: () => {
+          void navigator.clipboard?.writeText(window.location.href).catch(() => undefined);
+        },
+      },
+    ];
+    const recentCommands = recent.flatMap((label) => {
+      const command = commands.find((entry) => entry.label === label);
+      return command ? [{ ...command, group: 'Recent' }] : [];
+    });
+    const remember = (command: Command) => ({
+      ...command,
+      run: () => {
+        const next = [command.label, ...recent.filter((label) => label !== command.label)].slice(
+          0,
+          4
+        );
+        localStorage.setItem('afterlife-commands', next.join('\n'));
+        setRecent(next);
+        command.run();
+      },
+    });
     return (
-      <div className="shell">
+      <div className="shell" data-compact={compact} data-drawer={drawer}>
         <a href="#content" className="skip-link">
           Skip to content
         </a>
         <aside className="sidebar">
           <a className="brand" href={link('overview')}>
             <Icon name="logo" size={26} />
-            <span>AFTERLIFE</span>
+            <span className="nav-label">AFTERLIFE</span>
           </a>
-          <div className="eyebrow sidebar-eyebrow">Autonomous resilience engineering</div>
+          <a className="sidebar-context" href={link('settings')}>
+            {project?.name ?? 'No repository connected'}
+          </a>
+          <button
+            className="sidebar-search"
+            aria-label="Open command menu"
+            onClick={() => setCommandOpen(true)}
+          >
+            <Icon name="terminal" />
+            <span className="nav-label">Search</span>
+            <kbd className="nav-label">⌘ K</kbd>
+          </button>
           <nav className="nav" aria-label="Mission control">
-            {nav.map((item) => (
-              <a
-                key={item.id}
-                href={link(item.id)}
-                className={`nav-item ${view === item.id ? 'active' : ''}`}
-                aria-current={view === item.id ? 'page' : undefined}
+            {navGroups.map(([group, ids]) => (
+              <details
+                className="nav-group"
+                key={group}
+                open={!groups.has(group) || ids.some((id) => id === view)}
               >
-                <Icon name={item.icon ?? (item.id as IconName)} />
-                {item.label}
-              </a>
+                <summary
+                  onClick={(event) => {
+                    event.preventDefault();
+                    setGroups((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(group)) next.delete(group);
+                      else next.add(group);
+                      return next;
+                    });
+                  }}
+                >
+                  {group}
+                </summary>
+                {nav
+                  .filter((item) => ids.some((id) => item.id === id))
+                  .map((item) => (
+                    <a
+                      key={item.id}
+                      href={link(item.id)}
+                      className={`nav-item ${view === item.id ? 'active' : ''}`}
+                      aria-current={view === item.id ? 'page' : undefined}
+                      aria-label={item.label}
+                      title={compact ? item.label : undefined}
+                    >
+                      <Icon name={item.icon ?? (item.id as IconName)} />
+                      <span className="nav-label">{item.label}</span>
+                    </a>
+                  ))}
+              </details>
             ))}
           </nav>
-          <div className="sidebar-footer mono">CONTROL PLANE / PHASE 04</div>
+          <div className="sidebar-bottom">
+            <button onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+              {theme === 'light' ? 'Dark appearance' : 'Light appearance'}
+            </button>
+          </div>
         </aside>
+        {drawer && (
+          <button
+            className="mobile-scrim"
+            aria-label="Close navigation"
+            onClick={() => setDrawer(false)}
+          />
+        )}
         <div className="workspace">
           <header className="topbar">
             <div className="row">
+              <button
+                className="topbar-action"
+                aria-label="Toggle navigation"
+                onClick={toggleSidebar}
+              >
+                <Icon name="menu" />
+              </button>
+              <div className="topbar-context">
+                {project?.name ?? 'Workspace'} /{' '}
+                <strong>{nav.find((item) => item.id === view)?.label}</strong>
+              </div>
+            </div>
+            <div className="row">
               <Status
-                value={isSample ? 'warning' : mode === 'UNAVAILABLE' ? 'offline' : 'active'}
+                value={
+                  isSample
+                    ? 'warning'
+                    : ['UNAVAILABLE', 'DISCONNECTED'].includes(mode)
+                      ? 'offline'
+                      : mode === 'LIVE'
+                        ? 'active'
+                        : 'unknown'
+                }
                 label={mode}
               />
               <Status
@@ -315,14 +531,20 @@ function App() {
                         : connection
                 }
               />
-              <span className="mono">Worker: {data?.supervisor?.status ?? 'unavailable'}</span>
+              <button
+                className="topbar-action"
+                aria-label="Search workspace"
+                onClick={() => setCommandOpen(true)}
+              >
+                <Icon name="terminal" />
+              </button>
             </div>
             <a href={isSample ? '?view=overview' : '?sample=1&view=overview'}>
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
           <main id="content" className="content">
-            <ExecutionLine events={data?.events ?? []} />
+            {view !== 'overview' && <ExecutionLine events={data?.events ?? []} />}
             {isSample && (
               <div className="notice">
                 <strong>SAMPLE FIXTURE</strong> · Illustrative evidence only. No live execution,
@@ -597,6 +819,22 @@ function App() {
             )}
           </main>
         </div>
+        {commandOpen && (
+          <CommandMenu
+            commands={[...recentCommands, ...commands].map(remember)}
+            onClose={() => setCommandOpen(false)}
+          />
+        )}
+        {shortcuts && (
+          <CommandMenu
+            commands={Object.entries(navigationShortcuts).map(([key, target]) => ({
+              label: nav.find((item) => item.id === target)?.label ?? target,
+              group: `G then ${key.toUpperCase()}`,
+              run: () => window.location.assign(link(target)),
+            }))}
+            onClose={() => setShortcuts(false)}
+          />
+        )}
       </div>
     );
   }
