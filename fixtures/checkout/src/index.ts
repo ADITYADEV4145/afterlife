@@ -17,18 +17,25 @@ export interface CheckoutDatabasePaths {
 
 function openDatabase(path: string): DatabaseSyncInstance {
   const db = new DatabaseSync(path);
-  db.exec(
-    'PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;'
-  );
-  return db;
+  try {
+    db.exec('PRAGMA busy_timeout = 5000;');
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA synchronous = FULL;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 export function initializeCheckoutDatabases(paths: CheckoutDatabasePaths): void {
   mkdirSync(dirname(paths.appDatabasePath), { recursive: true });
   mkdirSync(dirname(paths.ledgerDatabasePath), { recursive: true });
   const app = openDatabase(paths.appDatabasePath);
-  const ledger = openDatabase(paths.ledgerDatabasePath);
+  let ledger: DatabaseSyncInstance | undefined;
   try {
+    ledger = openDatabase(paths.ledgerDatabasePath);
     app.exec(`
       CREATE TABLE IF NOT EXISTS products (
         sku TEXT PRIMARY KEY,
@@ -120,7 +127,7 @@ export function initializeCheckoutDatabases(paths: CheckoutDatabasePaths): void 
     `);
   } finally {
     app.close();
-    ledger.close();
+    ledger?.close();
   }
 }
 

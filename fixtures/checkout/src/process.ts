@@ -10,6 +10,42 @@ const { DatabaseSync } = createRequire(import.meta.url)(
   'node:sqlite'
 ) as typeof import('node:sqlite');
 type DatabaseSyncInstance = InstanceType<typeof DatabaseSync>;
+type CheckoutDatabaseName = 'app' | 'ledger';
+
+class FixtureDatabaseOperationError extends Error {
+  public readonly database: CheckoutDatabaseName;
+  public readonly operation: string;
+  public readonly sqliteErrorCode?: number;
+  public readonly sqliteErrorString?: string;
+
+  public constructor(error: unknown, database: CheckoutDatabaseName, operation: string) {
+    super(error instanceof Error ? error.message : 'Fixture database operation failed.');
+    this.name = 'FixtureDatabaseOperationError';
+    this.database = database;
+    this.operation = operation;
+    if (error !== null && typeof error === 'object') {
+      if ('errcode' in error && typeof error.errcode === 'number') {
+        this.sqliteErrorCode = error.errcode;
+      }
+      if ('errstr' in error && typeof error.errstr === 'string') {
+        this.sqliteErrorString = error.errstr;
+      }
+    }
+  }
+}
+
+export function withDatabaseOperation<T>(
+  database: CheckoutDatabaseName,
+  operation: string,
+  action: () => T
+): T {
+  try {
+    return action();
+  } catch (error) {
+    if (error instanceof FixtureDatabaseOperationError) throw error;
+    throw new FixtureDatabaseOperationError(error, database, operation);
+  }
+}
 
 const requestSchema = z
   .object({
@@ -59,10 +95,23 @@ const boundaryIds = new Set([
   'before_final_response',
 ]);
 
-function database(path: string): DatabaseSyncInstance {
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  return db;
+function database(databaseName: CheckoutDatabaseName, path: string): DatabaseSyncInstance {
+  const db = withDatabaseOperation(databaseName, 'open_database', () => new DatabaseSync(path));
+  try {
+    withDatabaseOperation(databaseName, 'set_busy_timeout', () =>
+      db.exec('PRAGMA busy_timeout = 5000;')
+    );
+    withDatabaseOperation(databaseName, 'set_synchronous', () =>
+      db.exec('PRAGMA synchronous = FULL;')
+    );
+    withDatabaseOperation(databaseName, 'set_foreign_keys', () =>
+      db.exec('PRAGMA foreign_keys = ON;')
+    );
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 function writeMessage(message: Record<string, unknown>): void {
@@ -116,14 +165,16 @@ async function boundary(
   if (!boundaryIds.has(boundaryId)) {
     throw new Error('Fixture attempted an undeclared boundary.');
   }
-  const app = database(request.appDatabasePath);
+  const app = database('app', request.appDatabasePath);
   try {
-    app
-      .prepare(
-        `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-       VALUES (?, ?, 'boundary', ?, ?)`
-      )
-      .run(request.intentId, request.requestId, boundaryId, new Date().toISOString());
+    withDatabaseOperation('app', 'record_boundary_event', () =>
+      app
+        .prepare(
+          `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
+         VALUES (?, ?, 'boundary', ?, ?)`
+        )
+        .run(request.intentId, request.requestId, boundaryId, new Date().toISOString())
+    );
   } finally {
     app.close();
   }
@@ -150,17 +201,21 @@ function stableIdentifier(prefix: string, value: string): string {
 }
 
 function recordRequestStart(db: DatabaseSyncInstance, request: FixtureRequest): void {
-  db.prepare(
-    `INSERT OR IGNORE INTO request_history
+  withDatabaseOperation('app', 'record_request_start', () =>
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO request_history
       (request_id, intent_id, customer_id, sku, quantity, status, response_json, created_at, completed_at)
      VALUES (?, ?, ?, ?, ?, 'started', NULL, ?, NULL)`
-  ).run(
-    request.requestId,
-    request.intentId,
-    request.customerId,
-    request.sku,
-    request.quantity,
-    new Date().toISOString()
+      )
+      .run(
+        request.requestId,
+        request.intentId,
+        request.customerId,
+        request.sku,
+        request.quantity,
+        new Date().toISOString()
+      )
   );
 }
 
@@ -169,17 +224,34 @@ function updateRequest(
   request: FixtureRequest,
   response: FixtureResponse
 ): void {
-  db.prepare(
-    `UPDATE request_history SET status = ?, response_json = ?, completed_at = ? WHERE request_id = ?`
-  ).run(response.status, JSON.stringify(response), new Date().toISOString(), request.requestId);
-  db.prepare(
-    `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-     VALUES (?, ?, ?, NULL, ?)`
-  ).run(
-    request.intentId,
-    request.requestId,
-    `response_${response.status}`,
-    new Date().toISOString()
+  withDatabaseOperation('app', 'update_request', () => {
+    db.prepare(
+      `UPDATE request_history SET status = ?, response_json = ?, completed_at = ? WHERE request_id = ?`
+    ).run(response.status, JSON.stringify(response), new Date().toISOString(), request.requestId);
+    db.prepare(
+      `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
+       VALUES (?, ?, ?, NULL, ?)`
+    ).run(
+      request.intentId,
+      request.requestId,
+      `response_${response.status}`,
+      new Date().toISOString()
+    );
+  });
+}
+
+function recordOperationEvent(
+  app: DatabaseSyncInstance,
+  request: FixtureRequest,
+  kind: 'payment_committed' | 'order_persisted' | 'inventory_committed' | 'confirmation_enqueued'
+): void {
+  withDatabaseOperation('app', `record_${kind}_event`, () =>
+    app
+      .prepare(
+        `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
+         VALUES (?, ?, ?, NULL, ?)`
+      )
+      .run(request.intentId, request.requestId, kind, new Date().toISOString())
   );
 }
 
@@ -187,13 +259,18 @@ function readPayment(
   ledger: DatabaseSyncInstance,
   idempotencyKey: string
 ): Record<string, unknown> | undefined {
-  return ledger
-    .prepare(
-      `SELECT payment_operation_id AS paymentOperationId, intent_id AS intentId,
+  return withDatabaseOperation(
+    'ledger',
+    'read_payment',
+    () =>
+      ledger
+        .prepare(
+          `SELECT payment_operation_id AS paymentOperationId, intent_id AS intentId,
               request_id AS requestId, amount_minor AS amountMinor
        FROM payments WHERE idempotency_key = ?`
-    )
-    .get(idempotencyKey) as Record<string, unknown> | undefined;
+        )
+        .get(idempotencyKey) as Record<string, unknown> | undefined
+  );
 }
 
 function ensurePayment(
@@ -202,51 +279,66 @@ function ensurePayment(
   idempotencyKey: string,
   amountMinor: number
 ): Record<string, unknown> {
-  const existing = readPayment(ledger, idempotencyKey);
-  if (existing !== undefined) {
-    return existing;
-  }
-  const paymentOperationId = stableIdentifier('pay', `${request.intentId}|${request.requestId}`);
-  ledger.exec('BEGIN IMMEDIATE');
-  try {
-    ledger
-      .prepare(
-        `INSERT OR IGNORE INTO payments
+  return withDatabaseOperation('ledger', 'ensure_payment', () => {
+    ledger.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = readPayment(ledger, idempotencyKey);
+      if (existing !== undefined) {
+        ledger.exec('COMMIT');
+        return existing;
+      }
+      const paymentOperationId = stableIdentifier(
+        'pay',
+        `${request.intentId}|${request.requestId}`
+      );
+      ledger
+        .prepare(
+          `INSERT OR IGNORE INTO payments
           (payment_operation_id, idempotency_key, intent_id, request_id, customer_id,
            amount_minor, currency, status, created_at)
          VALUES (?, ?, ?, ?, ?, ?, 'USD', 'succeeded', ?)`
-      )
-      .run(
-        paymentOperationId,
-        idempotencyKey,
-        request.intentId,
-        request.requestId,
-        request.customerId,
-        amountMinor,
-        new Date().toISOString()
-      );
-    const payment = readPayment(ledger, idempotencyKey);
-    if (payment === undefined) {
-      throw new Error('Synthetic payment did not create a ledger record.');
+        )
+        .run(
+          paymentOperationId,
+          idempotencyKey,
+          request.intentId,
+          request.requestId,
+          request.customerId,
+          amountMinor,
+          new Date().toISOString()
+        );
+      const payment = readPayment(ledger, idempotencyKey);
+      if (payment === undefined) {
+        throw new Error('Synthetic payment did not create a ledger record.');
+      }
+      ledger.exec('COMMIT');
+      return payment;
+    } catch (error) {
+      try {
+        ledger.exec('ROLLBACK');
+      } catch {
+        // The original transaction error carries the useful diagnostic.
+      }
+      throw error;
     }
-    ledger.exec('COMMIT');
-    return payment;
-  } catch (error) {
-    ledger.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
 function readOrder(
   app: DatabaseSyncInstance,
   idempotencyKey: string
 ): Record<string, unknown> | undefined {
-  return app
-    .prepare(
-      `SELECT order_id AS orderId, intent_id AS intentId, request_id AS requestId
+  return withDatabaseOperation(
+    'app',
+    'read_order',
+    () =>
+      app
+        .prepare(
+          `SELECT order_id AS orderId, intent_id AS intentId, request_id AS requestId
        FROM orders WHERE idempotency_key = ?`
-    )
-    .get(idempotencyKey) as Record<string, unknown> | undefined;
+        )
+        .get(idempotencyKey) as Record<string, unknown> | undefined
+  );
 }
 
 function ensureOrder(
@@ -255,34 +347,48 @@ function ensureOrder(
   idempotencyKey: string,
   amountMinor: number
 ): Record<string, unknown> {
-  const existing = readOrder(app, idempotencyKey);
-  if (existing !== undefined) {
-    return existing;
-  }
-  const orderId = stableIdentifier('ord', `${request.intentId}|${request.requestId}`);
-  app
-    .prepare(
-      `INSERT OR IGNORE INTO orders
+  return withDatabaseOperation('app', 'ensure_order', () => {
+    app.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = readOrder(app, idempotencyKey);
+      if (existing !== undefined) {
+        app.exec('COMMIT');
+        return existing;
+      }
+      const orderId = stableIdentifier('ord', `${request.intentId}|${request.requestId}`);
+      app
+        .prepare(
+          `INSERT OR IGNORE INTO orders
       (order_id, idempotency_key, intent_id, request_id, customer_id, sku, quantity,
        amount_minor, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'committed', ?)`
-    )
-    .run(
-      orderId,
-      idempotencyKey,
-      request.intentId,
-      request.requestId,
-      request.customerId,
-      request.sku,
-      request.quantity,
-      amountMinor,
-      new Date().toISOString()
-    );
-  const order = readOrder(app, idempotencyKey);
-  if (order === undefined) {
-    throw new Error('Synthetic order was not persisted.');
-  }
-  return order;
+        )
+        .run(
+          orderId,
+          idempotencyKey,
+          request.intentId,
+          request.requestId,
+          request.customerId,
+          request.sku,
+          request.quantity,
+          amountMinor,
+          new Date().toISOString()
+        );
+      const order = readOrder(app, idempotencyKey);
+      if (order === undefined) {
+        throw new Error('Synthetic order was not persisted.');
+      }
+      app.exec('COMMIT');
+      return order;
+    } catch (error) {
+      try {
+        app.exec('ROLLBACK');
+      } catch {
+        // The original transaction error carries the useful diagnostic.
+      }
+      throw error;
+    }
+  });
 }
 
 function ensureInventoryCommit(
@@ -290,46 +396,52 @@ function ensureInventoryCommit(
   request: FixtureRequest,
   idempotencyKey: string
 ): void {
-  app.exec('BEGIN IMMEDIATE');
-  try {
-    const existing = app
-      .prepare('SELECT commit_id FROM inventory_commits WHERE idempotency_key = ?')
-      .get(idempotencyKey);
-    if (existing === undefined) {
-      const available = app
-        .prepare('SELECT available_units AS available FROM inventory WHERE sku = ?')
-        .get(request.sku) as { available: number } | undefined;
-      if (available === undefined || Number(available.available) < request.quantity) {
-        throw new Error('Inventory changed before the checkout could commit.');
-      }
-      app
-        .prepare(
-          `UPDATE inventory
+  withDatabaseOperation('app', 'ensure_inventory_commit', () => {
+    app.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = app
+        .prepare('SELECT commit_id FROM inventory_commits WHERE idempotency_key = ?')
+        .get(idempotencyKey);
+      if (existing === undefined) {
+        const available = app
+          .prepare('SELECT available_units AS available FROM inventory WHERE sku = ?')
+          .get(request.sku) as { available: number } | undefined;
+        if (available === undefined || Number(available.available) < request.quantity) {
+          throw new Error('Inventory changed before the checkout could commit.');
+        }
+        app
+          .prepare(
+            `UPDATE inventory
            SET available_units = available_units - ?, committed_units = committed_units + ?
            WHERE sku = ?`
-        )
-        .run(request.quantity, request.quantity, request.sku);
-      app
-        .prepare(
-          `INSERT INTO inventory_commits
+          )
+          .run(request.quantity, request.quantity, request.sku);
+        app
+          .prepare(
+            `INSERT INTO inventory_commits
           (commit_id, idempotency_key, intent_id, request_id, sku, quantity, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          stableIdentifier('inv', `${request.intentId}|${request.requestId}`),
-          idempotencyKey,
-          request.intentId,
-          request.requestId,
-          request.sku,
-          request.quantity,
-          new Date().toISOString()
-        );
+          )
+          .run(
+            stableIdentifier('inv', `${request.intentId}|${request.requestId}`),
+            idempotencyKey,
+            request.intentId,
+            request.requestId,
+            request.sku,
+            request.quantity,
+            new Date().toISOString()
+          );
+      }
+      app.exec('COMMIT');
+    } catch (error) {
+      try {
+        app.exec('ROLLBACK');
+      } catch {
+        // The original transaction error carries the useful diagnostic.
+      }
+      throw error;
     }
-    app.exec('COMMIT');
-  } catch (error) {
-    app.exec('ROLLBACK');
-    throw error;
-  }
+  });
 }
 
 function ensureConfirmation(
@@ -338,20 +450,38 @@ function ensureConfirmation(
   idempotencyKey: string,
   orderId: string
 ): void {
-  app
-    .prepare(
-      `INSERT OR IGNORE INTO confirmation_outbox
+  withDatabaseOperation('app', 'ensure_confirmation', () => {
+    app.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = app
+        .prepare('SELECT confirmation_id FROM confirmation_outbox WHERE idempotency_key = ?')
+        .get(idempotencyKey);
+      if (existing === undefined) {
+        app
+          .prepare(
+            `INSERT OR IGNORE INTO confirmation_outbox
       (confirmation_id, idempotency_key, intent_id, order_id, request_id, status, created_at)
      VALUES (?, ?, ?, ?, ?, 'queued', ?)`
-    )
-    .run(
-      stableIdentifier('cnf', `${request.intentId}|${request.requestId}`),
-      idempotencyKey,
-      request.intentId,
-      orderId,
-      request.requestId,
-      new Date().toISOString()
-    );
+          )
+          .run(
+            stableIdentifier('cnf', `${request.intentId}|${request.requestId}`),
+            idempotencyKey,
+            request.intentId,
+            orderId,
+            request.requestId,
+            new Date().toISOString()
+          );
+      }
+      app.exec('COMMIT');
+    } catch (error) {
+      try {
+        app.exec('ROLLBACK');
+      } catch {
+        // The original transaction error carries the useful diagnostic.
+      }
+      throw error;
+    }
+  });
 }
 
 async function runCheckout(
@@ -359,16 +489,28 @@ async function runCheckout(
   iterator: AsyncIterator<string>
 ): Promise<FixtureResponse> {
   const paths = validateOwnedPaths(request);
-  const app = database(paths.appDatabasePath);
-  const ledger = database(paths.ledgerDatabasePath);
+  const app = database('app', paths.appDatabasePath);
+  let ledger: DatabaseSyncInstance;
+  try {
+    ledger = database('ledger', paths.ledgerDatabasePath);
+  } catch (error) {
+    app.close();
+    throw error;
+  }
   try {
     recordRequestStart(app, request);
-    const product = app
-      .prepare('SELECT unit_price_minor AS price FROM products WHERE sku = ?')
-      .get(request.sku) as { price: number } | undefined;
-    const available = app
-      .prepare('SELECT available_units AS units FROM inventory WHERE sku = ?')
-      .get(request.sku) as { units: number } | undefined;
+    const { product, available } = withDatabaseOperation(
+      'app',
+      'read_checkout_prerequisites',
+      () => ({
+        product: app
+          .prepare('SELECT unit_price_minor AS price FROM products WHERE sku = ?')
+          .get(request.sku) as { price: number } | undefined,
+        available: app
+          .prepare('SELECT available_units AS units FROM inventory WHERE sku = ?')
+          .get(request.sku) as { units: number } | undefined,
+      })
+    );
     if (product === undefined || available === undefined) {
       throw new Error('Checkout fixture manifest does not contain the requested SKU.');
     }
@@ -411,12 +553,7 @@ async function runCheckout(
         Number(product.price) * request.quantity
       );
       await boundary(request, iterator, 'after_payment_commit');
-      app
-        .prepare(
-          `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-           VALUES (?, ?, 'payment_committed', NULL, ?)`
-        )
-        .run(request.intentId, request.requestId, new Date().toISOString());
+      recordOperationEvent(app, request, 'payment_committed');
     }
 
     let order = readOrder(app, orderKey);
@@ -424,42 +561,31 @@ async function runCheckout(
       await boundary(request, iterator, 'before_order_persist');
       order = ensureOrder(app, request, orderKey, Number(product.price) * request.quantity);
       await boundary(request, iterator, 'after_order_persist');
-      app
-        .prepare(
-          `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-           VALUES (?, ?, 'order_persisted', NULL, ?)`
-        )
-        .run(request.intentId, request.requestId, new Date().toISOString());
+      recordOperationEvent(app, request, 'order_persisted');
     }
 
-    const inventoryCommit = app
-      .prepare('SELECT commit_id FROM inventory_commits WHERE idempotency_key = ?')
-      .get(inventoryKey);
+    const inventoryCommit = withDatabaseOperation('app', 'read_inventory_commit', () =>
+      app
+        .prepare('SELECT commit_id FROM inventory_commits WHERE idempotency_key = ?')
+        .get(inventoryKey)
+    );
     if (inventoryCommit === undefined) {
       await boundary(request, iterator, 'before_inventory_commit');
       ensureInventoryCommit(app, request, inventoryKey);
       await boundary(request, iterator, 'after_inventory_commit');
-      app
-        .prepare(
-          `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-           VALUES (?, ?, 'inventory_committed', NULL, ?)`
-        )
-        .run(request.intentId, request.requestId, new Date().toISOString());
+      recordOperationEvent(app, request, 'inventory_committed');
     }
 
-    const confirmation = app
-      .prepare('SELECT confirmation_id FROM confirmation_outbox WHERE idempotency_key = ?')
-      .get(confirmationKey);
+    const confirmation = withDatabaseOperation('app', 'read_confirmation', () =>
+      app
+        .prepare('SELECT confirmation_id FROM confirmation_outbox WHERE idempotency_key = ?')
+        .get(confirmationKey)
+    );
     if (confirmation === undefined) {
       await boundary(request, iterator, 'before_confirmation_enqueue');
       ensureConfirmation(app, request, confirmationKey, String(order.orderId));
       await boundary(request, iterator, 'after_confirmation_enqueue');
-      app
-        .prepare(
-          `INSERT INTO operation_events (intent_id, request_id, kind, boundary_id, created_at)
-           VALUES (?, ?, 'confirmation_enqueued', NULL, ?)`
-        )
-        .run(request.intentId, request.requestId, new Date().toISOString());
+      recordOperationEvent(app, request, 'confirmation_enqueued');
     }
 
     await boundary(request, iterator, 'before_final_response');
@@ -509,11 +635,27 @@ async function main(): Promise<void> {
       completedAt: new Date().toISOString(),
     });
   } catch (error) {
+    const databaseError = error instanceof FixtureDatabaseOperationError ? error : undefined;
+    const message = error instanceof Error ? error.message : 'Fixture process failed.';
+    const sanitize = (value: string) =>
+      value.replaceAll(request.attemptDirectory, '[attempt]').slice(0, 300);
     writeMessage({
       type: 'error',
       experimentId: request.experimentId,
       attemptId: request.attemptId,
-      message: error instanceof Error ? error.message.slice(0, 300) : 'Fixture process failed.',
+      message: sanitize(message),
+      ...(databaseError === undefined
+        ? {}
+        : {
+            database: databaseError.database,
+            operation: databaseError.operation,
+            ...(databaseError.sqliteErrorCode === undefined
+              ? {}
+              : { sqliteErrorCode: databaseError.sqliteErrorCode }),
+            ...(databaseError.sqliteErrorString === undefined
+              ? {}
+              : { sqliteErrorString: sanitize(databaseError.sqliteErrorString) }),
+          }),
     });
     process.exitCode = 1;
   } finally {

@@ -36,6 +36,8 @@ import {
 import { digestJson } from './canonical.js';
 import {
   reconcileOrphanedFixtureProcesses,
+  FixtureProcessError,
+  type FixtureProcessErrorDetails,
   runFixtureRequest,
   shouldHoldBoundaryForRecoveryTest,
   TwoRequestBoundaryBarrier,
@@ -122,6 +124,10 @@ interface AttemptExecutionResult {
   readonly snapshots: readonly SnapshotReference[];
   readonly errorCode?: string;
   readonly errorMessage?: string;
+  readonly database?: 'app' | 'ledger';
+  readonly operation?: string;
+  readonly sqliteErrorCode?: number;
+  readonly sqliteErrorString?: string;
   readonly unreachableBoundary?: CheckoutBoundaryId;
 }
 
@@ -359,6 +365,16 @@ function attemptResultFromRecord(
     snapshots,
     ...(typeof result.errorCode === 'string' ? { errorCode: result.errorCode } : {}),
     ...(typeof result.errorMessage === 'string' ? { errorMessage: result.errorMessage } : {}),
+    ...(result.database === 'app' || result.database === 'ledger'
+      ? { database: result.database }
+      : {}),
+    ...(typeof result.operation === 'string' ? { operation: result.operation } : {}),
+    ...(typeof result.sqliteErrorCode === 'number'
+      ? { sqliteErrorCode: result.sqliteErrorCode }
+      : {}),
+    ...(typeof result.sqliteErrorString === 'string'
+      ? { sqliteErrorString: result.sqliteErrorString }
+      : {}),
   };
 }
 
@@ -381,6 +397,7 @@ async function executeAttempt(
   const observedBoundaries = new Set<CheckoutBoundaryId>();
   let recoveryCompleted = false;
   let snapshotSequence = 0;
+  let infrastructureDiagnostics: FixtureProcessErrorDetails | undefined;
   const writeSnapshot = (
     label: string,
     currentBoundary: string | null,
@@ -623,6 +640,16 @@ async function executeAttempt(
       error instanceof Error
         ? removeCaseSensitiveDetails(error.message, attemptDirectory)
         : 'fixture_process_error';
+    if (error instanceof FixtureProcessError) {
+      infrastructureDiagnostics = {
+        ...(error.database === undefined ? {} : { database: error.database }),
+        ...(error.operation === undefined ? {} : { operation: error.operation }),
+        ...(error.sqliteErrorCode === undefined ? {} : { sqliteErrorCode: error.sqliteErrorCode }),
+        ...(error.sqliteErrorString === undefined
+          ? {}
+          : { sqliteErrorString: error.sqliteErrorString }),
+      };
+    }
     terminalOutcome = 'incomplete';
     try {
       writeSnapshot('after_infrastructure_error', lastBoundary, false);
@@ -667,7 +694,11 @@ async function executeAttempt(
     snapshots,
     ...(infrastructureError === undefined
       ? {}
-      : { errorCode: 'fixture_process_error', errorMessage: infrastructureError }),
+      : {
+          errorCode: 'fixture_process_error',
+          errorMessage: infrastructureError,
+          ...infrastructureDiagnostics,
+        }),
     ...(unreachableBoundary === undefined ? {} : { unreachableBoundary }),
   };
   return result;
@@ -715,6 +746,10 @@ function persistAttemptResult(
         observedBoundaryIds: result.observedBoundaryIds,
         errorCode: result.errorCode ?? null,
         errorMessage: result.errorMessage ?? null,
+        database: result.database ?? null,
+        operation: result.operation ?? null,
+        sqliteErrorCode: result.sqliteErrorCode ?? null,
+        sqliteErrorString: result.sqliteErrorString ?? null,
       },
       snapshots: result.snapshots.map(({ snapshot: _snapshot, ...reference }) => reference),
       evaluations: result.evaluations,
@@ -760,6 +795,10 @@ function persistAttemptResult(
       result.status === 'completed' && result.snapshots.length >= 2 ? 'complete' : 'partial',
     errorCode: result.errorCode ?? null,
     errorMessage: result.errorMessage ?? null,
+    database: result.database ?? null,
+    operation: result.operation ?? null,
+    sqliteErrorCode: result.sqliteErrorCode ?? null,
+    sqliteErrorString: result.sqliteErrorString ?? null,
     unreachableBoundary: result.unreachableBoundary ?? null,
     evidenceArtifactId: bundleArtifactId,
     evidenceArtifactDigest: bundleDigest,
@@ -980,6 +1019,12 @@ function aggregateFailures(
         classification,
         evidenceQuality: 'partial',
         errorCode: group.code,
+        database: typeof firstResult.database === 'string' ? firstResult.database : null,
+        operation: typeof firstResult.operation === 'string' ? firstResult.operation : null,
+        sqliteErrorCode:
+          typeof firstResult.sqliteErrorCode === 'number' ? firstResult.sqliteErrorCode : null,
+        sqliteErrorString:
+          typeof firstResult.sqliteErrorString === 'string' ? firstResult.sqliteErrorString : null,
         sourceRevision: options.sourceRevision,
         reproductionConfiguration,
         reproductionConfigurations: [reproductionConfiguration],
@@ -988,11 +1033,25 @@ function aggregateFailures(
           attemptId: firstAttempt.attemptId,
           errorCode: group.code,
           message: typeof firstResult.errorMessage === 'string' ? firstResult.errorMessage : null,
+          database: typeof firstResult.database === 'string' ? firstResult.database : null,
+          operation: typeof firstResult.operation === 'string' ? firstResult.operation : null,
+          sqliteErrorCode:
+            typeof firstResult.sqliteErrorCode === 'number' ? firstResult.sqliteErrorCode : null,
+          sqliteErrorString:
+            typeof firstResult.sqliteErrorString === 'string'
+              ? firstResult.sqliteErrorString
+              : null,
         },
         lastObservation: {
           attemptId: lastAttempt.attemptId,
           errorCode: group.code,
           message: typeof lastResult.errorMessage === 'string' ? lastResult.errorMessage : null,
+          database: typeof lastResult.database === 'string' ? lastResult.database : null,
+          operation: typeof lastResult.operation === 'string' ? lastResult.operation : null,
+          sqliteErrorCode:
+            typeof lastResult.sqliteErrorCode === 'number' ? lastResult.sqliteErrorCode : null,
+          sqliteErrorString:
+            typeof lastResult.sqliteErrorString === 'string' ? lastResult.sqliteErrorString : null,
         },
         evidenceReferences,
       },

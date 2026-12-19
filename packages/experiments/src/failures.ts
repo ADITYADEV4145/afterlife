@@ -29,6 +29,10 @@ export interface FailureGroupSummary {
   readonly evidenceQuality: 'complete' | 'partial' | 'insufficient';
   readonly sourceRevision: string;
   readonly errorCode?: string;
+  readonly database?: 'app' | 'ledger';
+  readonly operation?: string;
+  readonly sqliteErrorCode?: number;
+  readonly sqliteErrorString?: string;
   readonly reproductionConfiguration: Readonly<Record<string, unknown>>;
   readonly reproductionConfigurations: readonly Readonly<Record<string, unknown>>[];
   readonly attemptIds: readonly string[];

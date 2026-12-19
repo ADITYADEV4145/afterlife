@@ -73,12 +73,45 @@ const fixtureMessageSchema = z.discriminatedUnion('type', [
       experimentId: z.string().regex(/^[a-f0-9]{64}$/),
       attemptId: z.string().uuid(),
       message: z.string().min(1).max(300),
+      database: z.enum(['app', 'ledger']).optional(),
+      operation: z
+        .string()
+        .regex(/^[a-z][a-z0-9_]{0,99}$/)
+        .optional(),
+      sqliteErrorCode: z.number().int().optional(),
+      sqliteErrorString: z.string().max(300).optional(),
     })
     .strict(),
 ]);
 
 type FixtureMessage = z.infer<typeof fixtureMessageSchema>;
 export type FixtureResponse = z.infer<typeof fixtureResponseSchema>;
+type FixtureErrorMessage = Extract<FixtureMessage, { readonly type: 'error' }>;
+
+export interface FixtureProcessErrorDetails {
+  readonly database?: 'app' | 'ledger';
+  readonly operation?: string;
+  readonly sqliteErrorCode?: number;
+  readonly sqliteErrorString?: string;
+}
+
+export class FixtureProcessError extends Error implements FixtureProcessErrorDetails {
+  public readonly database?: 'app' | 'ledger';
+  public readonly operation?: string;
+  public readonly sqliteErrorCode?: number;
+  public readonly sqliteErrorString?: string;
+
+  public constructor(message: string, details: FixtureProcessErrorDetails = {}) {
+    super(message);
+    this.name = 'FixtureProcessError';
+    if (details.database !== undefined) this.database = details.database;
+    if (details.operation !== undefined) this.operation = details.operation;
+    if (details.sqliteErrorCode !== undefined) this.sqliteErrorCode = details.sqliteErrorCode;
+    if (details.sqliteErrorString !== undefined) {
+      this.sqliteErrorString = details.sqliteErrorString;
+    }
+  }
+}
 
 export interface FixtureProcessRequest {
   readonly variant: CheckoutVariant;
@@ -128,6 +161,20 @@ export interface RunFixtureRequestOptions {
 
 function sanitizedMessage(message: string, attemptDirectory: string): string {
   return message.replaceAll(attemptDirectory, '[attempt]').slice(0, 300);
+}
+
+export function fixtureProcessErrorFromMessage(
+  message: FixtureErrorMessage,
+  attemptDirectory: string
+): FixtureProcessError {
+  return new FixtureProcessError(sanitizedMessage(message.message, attemptDirectory), {
+    ...(message.database === undefined ? {} : { database: message.database }),
+    ...(message.operation === undefined ? {} : { operation: message.operation }),
+    ...(message.sqliteErrorCode === undefined ? {} : { sqliteErrorCode: message.sqliteErrorCode }),
+    ...(message.sqliteErrorString === undefined
+      ? {}
+      : { sqliteErrorString: sanitizedMessage(message.sqliteErrorString, attemptDirectory) }),
+  });
 }
 
 function writeSupervisorDecision(
@@ -360,7 +407,7 @@ export async function runFixtureRequest(
         continue;
       }
       if (message.type === 'error') {
-        throw new Error(sanitizedMessage(message.message, options.request.attemptDirectory));
+        throw fixtureProcessErrorFromMessage(message, options.request.attemptDirectory);
       }
       result = {
         response: message.response,
