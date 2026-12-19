@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './black-box.css';
+import './workspace.css';
 import { ExecutionLine } from './execution-line';
 import { Empty, Icon, Panel, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
