@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compareCodeUnits, trustedChildPath } from '@afterlife/domain';
 import { resolveExecutable } from '@afterlife/integrations';
 import type { RepairTask } from './contracts.js';
@@ -96,6 +98,15 @@ function assertInside(parent: string, child: string): void {
   }
 }
 
+function createCommandTempDirectory(cwd: string): string {
+  const canonicalCwd = realpathSync(cwd);
+  const tempRoot = resolve(canonicalCwd, '.afterlife', 'tmp');
+  mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
+  const canonicalTempRoot = realpathSync(tempRoot);
+  assertInside(canonicalCwd, canonicalTempRoot);
+  return mkdtempSync(join(canonicalTempRoot, 'afterlife-command-'));
+}
+
 function boundedCommand(input: {
   readonly executable: string;
   readonly args: readonly string[];
@@ -107,22 +118,7 @@ function boundedCommand(input: {
   readonly candidateDependencyRoot?: string;
 }): Promise<CandidateCommandResult> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(input.executable, [...input.args], {
-      cwd: input.cwd,
-      env: {
-        HOME: process.env.HOME ?? '',
-        PATH: trustedChildPath([input.executable]),
-        TMPDIR: process.env.TMPDIR ?? '/tmp',
-        CI: '1',
-        ...(input.candidateVerification ? { AFTERLIFE_REPAIR_CANDIDATE_VERIFICATION: '1' } : {}),
-        ...(input.candidateDependencyRoot === undefined
-          ? {}
-          : { AFTERLIFE_REPAIR_DEPENDENCY_ROOT: input.candidateDependencyRoot }),
-      },
-      shell: false,
-      detached: process.platform !== 'win32',
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const temporaryDirectory = createCommandTempDirectory(input.cwd);
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     const maxOutputBytes = input.maxOutputBytes ?? MAX_COMMAND_OUTPUT_BYTES;
@@ -130,6 +126,43 @@ function boundedCommand(input: {
     let timedOut = false;
     let outputExceeded = false;
     let killTimer: NodeJS.Timeout | undefined;
+    let timeout: NodeJS.Timeout | undefined;
+    let settled = false;
+    let child: ChildProcessWithoutNullStreams;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timeout !== undefined) clearTimeout(timeout);
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      try {
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+      } catch (error) {
+        rejectPromise(error);
+        return;
+      }
+      complete();
+    };
+    try {
+      child = spawn(input.executable, [...input.args], {
+        cwd: input.cwd,
+        env: {
+          HOME: process.env.HOME ?? '',
+          PATH: trustedChildPath([input.executable]),
+          TMPDIR: temporaryDirectory,
+          CI: '1',
+          ...(input.candidateVerification ? { AFTERLIFE_REPAIR_CANDIDATE_VERIFICATION: '1' } : {}),
+          ...(input.candidateDependencyRoot === undefined
+            ? {}
+            : { AFTERLIFE_REPAIR_DEPENDENCY_ROOT: input.candidateDependencyRoot }),
+        },
+        shell: false,
+        detached: process.platform !== 'win32',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      finish(() => rejectPromise(error));
+      return;
+    }
     const killGroup = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try {
@@ -159,7 +192,7 @@ function boundedCommand(input: {
         stop();
       }
     };
-    const timeout = setTimeout(() => {
+    timeout = setTimeout(() => {
       timedOut = true;
       stop();
     }, input.timeoutMs ?? 30_000);
@@ -167,21 +200,19 @@ function boundedCommand(input: {
     child.stdout.on('data', (chunk: Buffer) => collect(stdout, chunk));
     child.stderr.on('data', (chunk: Buffer) => collect(stderr, chunk));
     child.once('error', (error) => {
-      clearTimeout(timeout);
-      clearTimeout(killTimer);
-      rejectPromise(error);
+      finish(() => rejectPromise(error));
     });
     child.once('close', (exitCode, signal) => {
-      clearTimeout(timeout);
-      clearTimeout(killTimer);
-      resolvePromise({
-        exitCode,
-        signal,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-        timedOut,
-        outputExceeded,
-      });
+      finish(() =>
+        resolvePromise({
+          exitCode,
+          signal,
+          stdout: Buffer.concat(stdout).toString('utf8'),
+          stderr: Buffer.concat(stderr).toString('utf8'),
+          timedOut,
+          outputExceeded,
+        })
+      );
     });
     if (input.input === undefined) child.stdin.end();
     else child.stdin.end(input.input);

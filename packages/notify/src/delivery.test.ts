@@ -300,6 +300,36 @@ describe('notification delivery adapters', () => {
     }
   });
 
+  it('rejects non-TLS SMTP protocols with a safe error code', async () => {
+    const { store, runId } = seedRun();
+    const email = channel({
+      type: 'email',
+      id: 'email-invalid-smtp',
+      smtpUrlEnv: 'SMTP_URL',
+      from: 'alerts@example.test',
+      to: ['person@example.test'],
+    });
+    try {
+      const results = await deliverRunReport({
+        store,
+        runId,
+        channels: [email],
+        env: { SMTP_URL: 'https://username:password@smtp.example.test' },
+        now: () => timestamp,
+      });
+
+      expect(results).toMatchObject([{ status: 'failed', errorCode: 'smtp_url_invalid' }]);
+      expect(JSON.stringify([results, store.listNotificationDeliveries(runId)])).not.toContain(
+        'username'
+      );
+      expect(JSON.stringify([results, store.listNotificationDeliveries(runId)])).not.toContain(
+        'password'
+      );
+    } finally {
+      store.close();
+    }
+  });
+
   it('invokes iMessage with spawn argument arrays and shell disabled, and refuses non-macOS sends', async () => {
     const { store, runId } = seedRun();
     const imessage = channel({

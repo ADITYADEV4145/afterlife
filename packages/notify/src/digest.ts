@@ -8,6 +8,7 @@ import type {
   AfterlifeStore,
 } from '@afterlife/storage';
 import { reportOptionsSchema, type ReportOptions, type ReportSection } from './config.js';
+import { trimTrailingSlashes } from './strings.js';
 
 export interface ReportDigestSection {
   readonly key: ReportSection;
@@ -373,7 +374,7 @@ export function buildRunReportDigest(
     ...(options.dashboardUrl === undefined
       ? []
       : [
-          `Dashboard: ${options.dashboardUrl.replace(/\/+$/, '')}/runs/${encodeURIComponent(run.id)}.`,
+          `Dashboard: ${trimTrailingSlashes(options.dashboardUrl)}/runs/${encodeURIComponent(run.id)}.`,
         ]),
     ...artifacts.map(
       ({ runId: artifactRunId, artifact }) =>

@@ -236,11 +236,13 @@ export async function rebuildCandidateAndRunRegression(input: {
   };
 }
 
-function stripSgrColors(input: string): string {
+export function stripSgrColors(input: string): string {
   let output = '';
-  for (let index = 0; index < input.length; index += 1) {
+  let index = 0;
+  while (index < input.length) {
     if (input.charCodeAt(index) !== 27 || input[index + 1] !== '[') {
       output += input[index];
+      index += 1;
       continue;
     }
     let end = index + 2;
@@ -251,10 +253,11 @@ function stripSgrColors(input: string): string {
       end += 1;
     }
     if (input[end] === 'm') {
-      index = end;
+      index = end + 1;
       continue;
     }
     output += input[index];
+    index += 1;
   }
   return output;
 }

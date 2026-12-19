@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   isSeededFixtureRepairExpectation,
   prepareCandidateWorkspaceDependencies,
+  stripSgrColors,
 } from './verification.js';
 
 const temporaryDirectories: string[] = [];
@@ -52,6 +53,13 @@ afterEach(() => {
 });
 
 describe('seeded fixture repair test expectation', () => {
+  it('strips SGR sequences while preserving non-SGR escapes and plain text', () => {
+    const escape = '\u001b';
+    expect(stripSgrColors(`plain ${escape}[31mred${escape}[0m text ${escape}x`)).toBe(
+      `plain red text ${escape}x`
+    );
+  });
+
   it('recognizes the unchanged integration assertion in colored Vitest output', () => {
     const output = [
       '\u001B[31m❯\u001B[39m tests/integration/checkout-experiment.test.ts',

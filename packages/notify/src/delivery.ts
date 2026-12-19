@@ -17,6 +17,8 @@ import {
   formatSlackPayload,
   formatWhatsAppPayload,
 } from './formatters.js';
+import { smtpTransportOptions } from './smtp.js';
+import { trimTrailingSlashes } from './strings.js';
 
 export type DeliveryStatus =
   | 'sent'
@@ -162,7 +164,7 @@ async function postWebhook(fetchImpl: typeof fetch, url: string, body: string): 
 function twilioMessageUrl(apiBaseUrl: string, accountSid: string): string {
   const base = new URL(apiBaseUrl);
   if (base.protocol !== 'https:') throw new Error('twilio_url_invalid');
-  return `${base.toString().replace(/\/+$/, '')}/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
+  return `${trimTrailingSlashes(base.toString())}/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`;
 }
 
 async function sendMessage(
@@ -260,7 +262,7 @@ async function sendMessage(
 }
 
 function defaultEmailTransportFactory(smtpUrl: string): EmailTransport {
-  return nodemailer.createTransport(smtpUrl);
+  return nodemailer.createTransport(smtpTransportOptions(smtpUrl));
 }
 
 function safeErrorCode(error: unknown): string {
@@ -275,6 +277,7 @@ function safeErrorCode(error: unknown): string {
       'osascript_spawn_failed',
       'osascript_failed',
       'missing_smtp_url',
+      'smtp_url_invalid',
     ].includes(error.message)
   ) {
     return error.message;
