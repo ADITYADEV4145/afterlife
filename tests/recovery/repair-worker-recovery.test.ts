@@ -394,7 +394,27 @@ describe('repair worker recovery', () => {
       sourceRoot,
       resume: true,
     });
-    expect(await waitForExit(resumedWorker, 300_000), capturedOutput(resumedWorker)).toBe(0);
+    const resumedExitCode = await waitForExit(resumedWorker, 300_000);
+    if (resumedExitCode !== 0) {
+      const failedStore = new AfterlifeStore(dbPath);
+      let failureDiagnostics: string;
+      try {
+        failureDiagnostics = JSON.stringify(
+          {
+            run: failedStore.getRun(repairRunId),
+            workflow: failedStore.getRepairWorkflow(evidence.task.taskId),
+            steps: failedStore.listRepairWorkflowSteps(evidence.task.taskId),
+            events: failedStore.listRepairWorkflowEvents(evidence.task.taskId),
+            externalOperations: failedStore.listExternalOperations(repairRunId),
+          },
+          null,
+          2
+        );
+      } finally {
+        failedStore.close();
+      }
+      throw new Error(`${capturedOutput(resumedWorker)}\n${failureDiagnostics}`);
+    }
 
     const recoveredStore = new AfterlifeStore(dbPath);
     try {
