@@ -196,7 +196,7 @@ export function Activity({
           <div
             className="timeline-scroll"
             ref={track}
-            tabIndex={0}
+            role="region"
             aria-label="Execution timeline lanes"
           >
             <div style={{ width: `${zoom * 100}%` }}>
@@ -319,7 +319,7 @@ export function Activity({
       )}
       {!compact && (
         <>
-          <div className="event-index" ref={scroll} tabIndex={0} aria-label="Text event history">
+          <div className="event-index" ref={scroll} role="region" aria-label="Text event history">
             <ol style={{ height: virtual.getTotalSize(), position: 'relative' }}>
               {virtual.getVirtualItems().map(({ index, start, key }) => {
                 const event = visible[visible.length - 1 - index];

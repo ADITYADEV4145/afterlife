@@ -115,7 +115,7 @@ export function Experiments({
   });
   const invariants = [
     ...new Set(filtered.flatMap((ex) => ex.evaluations.map((ev) => ev.invariant))),
-  ].sort();
+  ].sort((left, right) => left.localeCompare(right));
   const selectedCell = filtered.find((item) => item.id === selection?.id);
   const selectedEvaluation = selectedCell?.evaluations.find(
     (item) => item.invariant === selection?.invariant
@@ -201,9 +201,11 @@ export function Experiments({
             {label}
             <select value={value} onChange={(event) => change(event.target.value)}>
               <option value="">All</option>
-              {[...new Set(options)].sort().map((item) => (
-                <option key={item}>{item}</option>
-              ))}
+              {[...new Set(options)]
+                .sort((left, right) => left.localeCompare(right))
+                .map((item) => (
+                  <option key={item}>{item}</option>
+                ))}
             </select>
           </label>
         ))}
@@ -219,7 +221,7 @@ export function Experiments({
           }
         />
       ) : (
-        <div className="table-scroll" role="region" aria-label="Experiment results" tabIndex={0}>
+        <div className="table-scroll" role="region" aria-label="Experiment results">
           <table className="experiment-matrix">
             <thead>
               <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
@@ -361,14 +363,14 @@ function Severity({ value }: { value: string }) {
   );
 }
 
-function navigateEvidenceRows(event: KeyboardEvent<HTMLElement>) {
+function navigateEvidenceRows(event: KeyboardEvent<HTMLAnchorElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const step = event.key === 'j' ? 1 : event.key === 'k' ? -1 : 0;
-  if (!step || !(event.target instanceof HTMLAnchorElement)) return;
-  const rows = Array.from(
-    event.currentTarget.querySelectorAll<HTMLAnchorElement>('a[data-evidence-row]')
-  );
-  const current = rows.indexOf(event.target);
+  const anchor = event.currentTarget;
+  const list = anchor.closest('.incident-table, .candidate-list');
+  if (!step || !list) return;
+  const rows = Array.from(list.querySelectorAll<HTMLAnchorElement>('a[data-evidence-row]'));
+  const current = rows.indexOf(anchor);
   if (current < 0) return;
   event.preventDefault();
   rows[current + step]?.focus();
@@ -452,13 +454,15 @@ export function Incidents({
                   Severity
                   <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
                     <option value="">All severities</option>
-                    {[...new Set(incidents.map((item) => item.severity))].sort().map((value) => (
-                      <option key={value}>{value}</option>
-                    ))}
+                    {[...new Set(incidents.map((item) => item.severity))]
+                      .sort((left, right) => left.localeCompare(right))
+                      .map((value) => (
+                        <option key={value}>{value}</option>
+                      ))}
                   </select>
                 </label>
               </div>
-              <div className="table-scroll incident-table" onKeyDown={navigateEvidenceRows}>
+              <div className="table-scroll incident-table">
                 <table aria-label="Recorded incidents">
                   <thead>
                     <tr>
@@ -487,6 +491,7 @@ export function Incidents({
                           <a
                             data-evidence-row
                             href={link('incidents', item.id)}
+                            onKeyDown={navigateEvidenceRows}
                             aria-current={item.id === selected?.id || undefined}
                           >
                             {item.title}
@@ -695,12 +700,13 @@ export function Repairs({
       ) : (
         <div className="split">
           <Panel title="Candidates">
-            <div className="candidate-list" onKeyDown={navigateEvidenceRows}>
+            <div className="candidate-list">
               {candidates.map((cand) => (
                 <a
                   key={cand.id}
                   data-evidence-row
                   href={link('repairs', cand.id)}
+                  onKeyDown={navigateEvidenceRows}
                   aria-current={selectedCandidate?.id === cand.id || undefined}
                 >
                   <div style={{ fontWeight: 'bold' }}>{cand.title}</div>
@@ -892,7 +898,7 @@ function DiffReview({ content }: { content: string }) {
           </ul>
         </nav>
       )}
-      <div className="diff-scroll" role="region" tabIndex={0} aria-label="Diff lines">
+      <div className="diff-scroll" role="region" aria-label="Diff lines">
         <table>
           <thead>
             <tr>

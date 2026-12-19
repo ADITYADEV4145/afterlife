@@ -444,7 +444,11 @@ export class DashboardData {
     });
     const evidence = this.store
       .listArtifacts(run.id)
-      .filter((entry) => /^(repair-review-bundle|.*campaign-report)/.test(entry.name))
+      .filter(
+        (entry) =>
+          entry.name.startsWith('repair-review-bundle-') ||
+          entry.name === 'checkout-experiment-campaign-report'
+      )
       .map((entry) => entry.id);
     return {
       version: 1,
