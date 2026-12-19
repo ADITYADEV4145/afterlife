@@ -84,15 +84,31 @@ function prepareSourceFixture(sourceRoot: string, sourceRevision: string): strin
   const typescript = resolveExecutable('tsc');
   if (typescript === undefined)
     throw new Error('TypeScript is unavailable to the recovery fixture.');
+  const recoveryTsConfig = join(fixtureRoot, 'tsconfig.recovery.json');
+  writeFileSync(
+    recoveryTsConfig,
+    `${JSON.stringify(
+      {
+        extends: resolve(dependencyRoot, 'tsconfig.base.json'),
+        compilerOptions: { composite: false, outDir: './dist', rootDir: './src' },
+        include: ['src/**/*'],
+      },
+      null,
+      2
+    )}\n`,
+    'utf8'
+  );
   rmSync(join(fixtureRoot, 'dist'), { recursive: true, force: true });
-  execFileSync(typescript, ['--project', 'tsconfig.json'], {
+  execFileSync(typescript, ['--project', 'tsconfig.recovery.json'], {
     cwd: fixtureRoot,
     env: {
       PATH: trustedChildPath([typescript]),
       ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
     },
     encoding: 'utf8',
+    stdio: 'inherit',
   });
+  rmSync(recoveryTsConfig, { force: true });
   return fixtureRoot;
 }
 
