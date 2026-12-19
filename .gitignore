@@ -4,4 +4,5 @@ dist/
 runs/
 .env
 *.log
+*.tsbuildinfo
 .DS_Store

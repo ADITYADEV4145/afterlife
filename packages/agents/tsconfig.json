@@ -6,8 +6,5 @@
     "rootDir": "./src"
   },
   "include": ["src/**/*"],
-  "references": [
-    { "path": "../domain" },
-    { "path": "../integrations" }
-  ]
+  "references": [{ "path": "../domain" }, { "path": "../integrations" }]
 }

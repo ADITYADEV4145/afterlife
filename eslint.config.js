@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import tsParser from '@typescript-eslint/parser';
 import tsPlugin from '@typescript-eslint/eslint-plugin';
+import globals from 'globals';
 
 export default [
   js.configs.recommended,
@@ -11,7 +12,7 @@ export default [
       ecmaVersion: 2022,
       sourceType: 'module',
       globals: {
-        node: true,
+        ...globals.node,
       },
     },
     plugins: {
@@ -30,7 +31,7 @@ export default [
       ecmaVersion: 2022,
       sourceType: 'module',
       globals: {
-        node: true,
+        ...globals.node,
       },
     },
     rules: {

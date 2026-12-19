@@ -14,9 +14,9 @@
   "scripts": {
     "dev": "tsx apps/cli/src/bin.ts",
     "build": "tsc -b",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "format:check": "prettier --check \"{packages,apps}/**/*.{ts,tsx,json,md}\" \"*.{ts,json,md}\"",
+    "format:check": "prettier --check .",
     "test": "vitest run --config vitest.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:recovery": "vitest run --config vitest.recovery.config.ts",
@@ -38,7 +38,8 @@
     "prettier": "^3.4.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "globals": "^15.14.0"
   },
   "packageManager": "npm@10.8.3"
 }
