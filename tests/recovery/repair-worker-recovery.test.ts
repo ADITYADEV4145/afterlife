@@ -81,6 +81,18 @@ function prepareSourceFixture(sourceRoot: string, sourceRevision: string): strin
     }
   );
   writeFileSync(join(fixtureRoot, 'src/process.ts'), processSource, 'utf8');
+  const typescript = resolveExecutable('tsc');
+  if (typescript === undefined)
+    throw new Error('TypeScript is unavailable to the recovery fixture.');
+  rmSync(join(fixtureRoot, 'dist'), { recursive: true, force: true });
+  execFileSync(typescript, ['--project', 'tsconfig.json'], {
+    cwd: fixtureRoot,
+    env: {
+      PATH: trustedChildPath([typescript]),
+      ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
+    },
+    encoding: 'utf8',
+  });
   return fixtureRoot;
 }
 
