@@ -487,8 +487,8 @@ const fixtureResponses: Readonly<Record<string, string>> = {
     sourceReferences: [
       {
         path: 'fixtures/checkout/src/process.ts',
-        startLine: 400,
-        endLine: 404,
+        startLine: 542,
+        endLine: 542,
         symbol: 'paymentKey',
       },
     ],
