@@ -181,6 +181,7 @@ const candidates: Candidate[] = [
     sonar: 'unavailable',
     verification: [{ label: 'Original scenario replay', mandatory: true, status: 'unavailable' }],
     evidence,
+    diff: 'sample-review-diff',
   },
 ];
 const supervisor: Supervisor = {
@@ -194,7 +195,26 @@ const supervisor: Supervisor = {
   artifactDigests: [],
   workflowId: null,
 };
-const receipts: Receipt[] = [];
+const receipts: Receipt[] = [
+  {
+    id: 'sample-reconciliation-receipt',
+    runId,
+    previousWorkerId: null,
+    newWorkerId: null,
+    checkpoint: null,
+    workflowId: null,
+    completedBefore: [],
+    reused: [],
+    newlyCompleted: [],
+    retried: [],
+    ambiguous: ['sample-order-persistence'],
+    interruptedAttempts: [],
+    reconciled: [],
+    remaining: ['sample-order-persistence'],
+    duplicateEffects: null,
+    durationMs: null,
+  },
+];
 const report: Report = {
   version: 1,
   runId,
@@ -220,6 +240,8 @@ const report: Report = {
   limitations: ['Sample data only. No backend, sponsor analysis, or worker recovery was observed.'],
 };
 const artifacts: Record<string, string> = {
+  'sample-review-diff':
+    'diff --git a/order-status.ts b/order-status.ts\n--- a/order-status.ts\n+++ b/order-status.ts\n@@ -1 +1 @@\n-export const label = "pending";\n+export const label = "awaiting reconciliation";\n',
   [evidence]:
     'SAMPLE ONLY: The illustrative checkout has one authorization and no persisted corresponding order.',
 };

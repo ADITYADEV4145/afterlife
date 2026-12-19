@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import type { Supervisor, Receipt, Report } from '../api/contract';
+import type { Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { Panel, Empty, Icon, Status } from '../ui';
+import { ExecutionLine } from '../execution-line';
 
 export interface BlackoutProps {
   supervisor: Supervisor | null;
@@ -24,12 +25,19 @@ export function Blackout({
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
   const canPullPlug = enabled && supervisor.status === 'running';
+  const durations = receipts
+    .flatMap((receipt) => (receipt.durationMs == null ? [] : [receipt.durationMs]))
+    .sort((a, b) => a - b);
+  const midpoint = Math.floor(durations.length / 2);
+  const median = durations.length
+    ? (durations[midpoint] + durations[Math.floor((durations.length - 1) / 2)]) / 2
+    : null;
 
   return (
     <div className="blackout-layout p-6 space-y-6 max-w-5xl mx-auto">
       <div className="page-head">
         <div>
-          <div className="eyebrow">Resilience / Worker lifecycle</div>
+          <div className="eyebrow">Agent Survival</div>
           <h1>Blackout Mode</h1>
           <p className="muted">
             Interrupt the owned Omega worker. Keep the control plane available.
@@ -50,6 +58,24 @@ export function Blackout({
           {error}
         </div>
       )}
+      <dl className="recovery-summary">
+        <div>
+          <dt>Recorded receipts</dt>
+          <dd>{receipts.length}</dd>
+        </div>
+        <div>
+          <dt>Median measured duration</dt>
+          <dd>{median == null ? 'Not reported' : `${median} ms`}</dd>
+          <small>
+            {durations.length} of {receipts.length} receipts specify duration
+          </small>
+        </div>
+        <div>
+          <dt>Recovery success rate</dt>
+          <dd>Not reported</dd>
+          <small>Requires confirmed outcomes and a complete attempt count.</small>
+        </div>
+      </dl>
 
       <div className="split">
         <Panel title="Supervisor control" className="blackout-action">
@@ -99,13 +125,14 @@ export function Blackout({
                     onClick={() => setConfirmingPlug(true)}
                     className="w-full bg-destructive text-destructive-foreground hover:bg-destructive/90 py-2 px-4 rounded font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
-                    PULL THE PLUG
+                    Interrupt agents
                   </button>
                 ) : (
                   <div className="p-3 bg-destructive/5 border border-destructive/20 rounded space-y-2">
                     <p className="text-xs font-medium text-destructive">
-                      Are you sure you want to pull the plug? This action will interrupt the running
-                      worker.
+                      Interrupt worker {supervisor.workerId} on campaign {supervisor.runId}? The
+                      supervisor remains available to observe the outcome. Recovery is not
+                      guaranteed.
                     </p>
                     <div className="flex gap-2">
                       <button
@@ -254,9 +281,11 @@ export interface MorningReportProps {
   report: Report | null;
   artifact: (id: string) => string | undefined;
   source: string;
+  events: RunEvent[];
+  link: (view: string, id?: string) => string;
 }
 
-export function MorningReport({ report, artifact, source }: MorningReportProps) {
+export function MorningReport({ report, artifact, source, events, link }: MorningReportProps) {
   if (!report) {
     return (
       <div className="paper p-8 max-w-4xl mx-auto my-6 bg-amber-50/30 border shadow-sm rounded-lg">
@@ -351,6 +380,29 @@ export function MorningReport({ report, artifact, source }: MorningReportProps) 
         </div>
       </div>
 
+      <div className="report-brief">
+        <h2>Next actions</h2>
+        {report.decisions.length ? (
+          <ul>
+            {report.decisions.map((decision, index) => (
+              <li key={index}>{decision}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>No review decisions recorded.</p>
+        )}
+        <div className="row">
+          {report.incident && (
+            <>
+              <a href={link('incident', report.incident.id)}>Open incident</a>
+              <a href={link('replay', report.incident.id)}>Replay failure</a>
+            </>
+          )}
+          <a href={link('dispatch')}>Prepare a public summary</a>
+          <span>Voice briefing not configured</span>
+        </div>
+      </div>
+      <ExecutionLine events={events} />
       {/* Timestamp info */}
       <div className="flex justify-between text-xs text-amber-900/60 font-sans border-b border-amber-900/10 pb-2">
         <div>Local Time: {localTimeStr}</div>

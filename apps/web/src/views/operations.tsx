@@ -135,41 +135,36 @@ export function Overview({
         </div>
       </div>
 
-      <div
-        className="metrics"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-          gap: '12px',
-          marginBottom: '20px',
-        }}
-      >
-        <Metric
-          label="Experiments"
-          value={`${metrics.experimentsCompleted ?? '—'} / ${metrics.experimentsDeclared ?? '—'}`}
-          detail="Unique cases completed"
-        />
-        <Metric
-          label="Failures"
-          value={metrics.confirmedFailures ?? '—'}
-          detail="Confirmed behavior"
-        />
-        <Metric
-          label="Repairs"
-          value={metrics.verifiedRepairs ?? '—'}
-          detail="Independently verified"
-        />
-        <Metric
-          label="Decisions"
-          value={metrics.unresolvedDecisions ?? '—'}
-          detail="Awaiting review"
-        />
-        <Metric
-          label="Boundaries"
-          value={`${metrics.boundariesReached ?? '—'} / ${metrics.boundariesDeclared ?? '—'}`}
-          detail="Declared coverage"
-        />
-      </div>
+      <details className="overview-evidence">
+        <summary>Coverage and verification totals</summary>
+        <div className="metrics">
+          <Metric
+            label="Experiments"
+            value={`${metrics.experimentsCompleted ?? '—'} / ${metrics.experimentsDeclared ?? '—'}`}
+            detail="Unique cases completed"
+          />
+          <Metric
+            label="Failures"
+            value={metrics.confirmedFailures ?? '—'}
+            detail="Confirmed behavior"
+          />
+          <Metric
+            label="Repairs"
+            value={metrics.verifiedRepairs ?? '—'}
+            detail="Independently verified"
+          />
+          <Metric
+            label="Decisions"
+            value={metrics.unresolvedDecisions ?? '—'}
+            detail="Awaiting review"
+          />
+          <Metric
+            label="Boundaries"
+            value={`${metrics.boundariesReached ?? '—'} / ${metrics.boundariesDeclared ?? '—'}`}
+            detail="Declared coverage"
+          />
+        </div>
+      </details>
 
       <div className="stack">
         <Panel title="Agent workflow" label="01 / ORCHESTRATION">
@@ -625,11 +620,13 @@ export function Incidents({
   link,
   selectedId,
   artifact,
+  fullPage = false,
 }: {
   incidents: Incident[];
   link: (view: string, id?: string) => string;
   selectedId: string | null;
   artifact: (id: string) => string | undefined;
+  fullPage?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [severity, setSeverity] = useState('');
@@ -671,71 +668,80 @@ export function Incidents({
           description="No incident evidence is available for this selection."
         />
       ) : (
-        <div className="stack">
-          <div className="incident-filters">
-            <label className="filter-field">
-              Find incident
-              <input
-                type="search"
-                placeholder="Search title, invariant, fingerprint"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-            <label className="filter-field">
-              Severity
-              <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
-                <option value="">All severities</option>
-                {[...new Set(incidents.map((item) => item.severity))].sort().map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="table-scroll incident-table">
-            <table aria-label="Recorded incidents">
-              <thead>
-                <tr>
-                  {(['title', 'severity'] as const).map((field) => (
-                    <th
-                      key={field}
-                      scope="col"
-                      aria-sort={
-                        sort === field ? (descending ? 'descending' : 'ascending') : undefined
-                      }
-                    >
-                      <button onClick={() => orderBy(field)}>
-                        {field === 'title' ? 'Incident' : 'Severity'}
-                        <span aria-hidden="true">
-                          {sort === field ? (descending ? '↓' : '↑') : '↕'}
-                        </span>
-                      </button>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((item) => (
-                  <tr key={item.id} data-selected={item.id === selected?.id}>
-                    <td>
-                      <a
-                        href={link('incidents', item.id)}
-                        aria-current={item.id === selected?.id || undefined}
-                      >
-                        {item.title}
-                      </a>
-                    </td>
-                    <td>
-                      <Severity value={item.severity} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {!visible.length && <p role="status">No incidents match these filters.</p>}
-          {selectedId && !selected && (
-            <p role="status">The requested incident was not recorded for this run.</p>
+        <div className={fullPage ? 'stack' : 'incident-workspace'}>
+          {!fullPage && (
+            <div className="stack">
+              <div className="incident-filters">
+                <label className="filter-field">
+                  Find incident
+                  <input
+                    type="search"
+                    placeholder="Search title, invariant, fingerprint"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                </label>
+                <label className="filter-field">
+                  Severity
+                  <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
+                    <option value="">All severities</option>
+                    {[...new Set(incidents.map((item) => item.severity))].sort().map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="table-scroll incident-table">
+                <table aria-label="Recorded incidents">
+                  <thead>
+                    <tr>
+                      {(['title', 'severity'] as const).map((field) => (
+                        <th
+                          key={field}
+                          scope="col"
+                          aria-sort={
+                            sort === field ? (descending ? 'descending' : 'ascending') : undefined
+                          }
+                        >
+                          <button onClick={() => orderBy(field)}>
+                            {field === 'title' ? 'Incident' : 'Severity'}
+                            <span aria-hidden="true">
+                              {sort === field ? (descending ? '↓' : '↑') : '↕'}
+                            </span>
+                          </button>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((item) => (
+                      <tr key={item.id} data-selected={item.id === selected?.id}>
+                        <td>
+                          <a
+                            href={link('incidents', item.id)}
+                            aria-current={item.id === selected?.id || undefined}
+                          >
+                            {item.title}
+                          </a>
+                        </td>
+                        <td>
+                          <Severity value={item.severity} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {!visible.length && <p role="status">No incidents match these filters.</p>}
+              {selectedId && !selected && (
+                <p role="status">The requested incident was not recorded for this run.</p>
+              )}
+            </div>
+          )}
+          {fullPage && !selected && (
+            <Empty title="Incident unavailable">
+              <a href={link('incidents')}>Back to incident list</a>
+            </Empty>
           )}
           {selected && (
             <article className="incident-detail" aria-labelledby="incident-title">
@@ -743,6 +749,7 @@ export function Incidents({
                 <div>
                   <p className="eyebrow">Incident record</p>
                   <h2 id="incident-title">{selected.title}</h2>
+                  <small className="muted">{selected.id}</small>
                 </div>
                 <Severity value={selected.severity} />
               </header>
@@ -804,6 +811,9 @@ export function Incidents({
                 <a className="button incident-replay" href={link('replay', selected.id)}>
                   <Icon name="play" size={14} />
                   Open recorded replay
+                </a>
+                <a href={link(fullPage ? 'incidents' : 'incident', selected.id)}>
+                  {fullPage ? 'Back to incident list' : 'Open full incident'}
                 </a>
               </footer>
             </article>
@@ -968,21 +978,7 @@ export function Repairs({
                   )}
                 </div>
                 {diff && diff.id === selectedCandidate.diff && (
-                  <div>
-                    <strong>Safe Plaintext Diff:</strong>
-                    <pre
-                      style={{
-                        background: '#000',
-                        padding: '8px',
-                        borderRadius: '4px',
-                        overflowX: 'auto',
-                        fontSize: '0.85em',
-                        marginTop: '4px',
-                      }}
-                    >
-                      {diff.content}
-                    </pre>
-                  </div>
+                  <DiffReview content={diff.content} />
                 )}
               </div>
             ) : (
@@ -995,6 +991,110 @@ export function Repairs({
         </div>
       )}
     </div>
+  );
+}
+
+function DiffReview({ content }: { content: string }) {
+  const [layout, setLayout] = useState<'unified' | 'split'>('unified');
+  const [copyStatus, setCopyStatus] = useState('');
+  const lines = content.split('\n');
+  let before = 0;
+  let after = 0;
+  const rows = lines.map((line) => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hunk) {
+      before = Number(hunk[1]);
+      after = Number(hunk[2]);
+    }
+    if (hunk || /^(diff|index|---|\+\+\+)|^\\/.test(line)) return { line, kind: 'metadata' };
+    if (line.startsWith('+')) return { line, kind: 'addition', after: after++ };
+    if (line.startsWith('-')) return { line, kind: 'removal', before: before++ };
+    if (line.startsWith(' ')) return { line, kind: 'context', before: before++, after: after++ };
+    return { line, kind: 'metadata' };
+  });
+  return (
+    <section className="diff-review" aria-label="Recorded source diff">
+      <div className="row">
+        <strong>Recorded source diff</strong>
+        <button aria-pressed={layout === 'unified'} onClick={() => setLayout('unified')}>
+          Unified
+        </button>
+        <button aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+          Side by side
+        </button>
+        <button
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(content);
+              setCopyStatus('Diff copied');
+            } catch {
+              setCopyStatus('Clipboard unavailable');
+            }
+          }}
+        >
+          Copy diff
+        </button>
+        <span role="status">{copyStatus}</span>
+      </div>
+      <div className="diff-scroll" role="region" tabIndex={0} aria-label="Diff lines">
+        <table>
+          <thead>
+            <tr>
+              {layout === 'split' ? (
+                <>
+                  <th>Original</th>
+                  <th>Candidate</th>
+                </>
+              ) : (
+                <>
+                  <th>Old</th>
+                  <th>New</th>
+                  <th>Change</th>
+                </>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ line, kind, before, after }, index) => (
+              <tr key={index} data-kind={kind}>
+                {layout === 'split' ? (
+                  kind === 'metadata' ? (
+                    <td colSpan={2}>
+                      <code>{line}</code>
+                    </td>
+                  ) : (
+                    <>
+                      <td>
+                        {before != null && (
+                          <code>
+                            {before} {line}
+                          </code>
+                        )}
+                      </td>
+                      <td>
+                        {after != null && (
+                          <code>
+                            {after} {line}
+                          </code>
+                        )}
+                      </td>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <td>{before}</td>
+                    <td>{after}</td>
+                    <td>
+                      <code>{line}</code>
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 

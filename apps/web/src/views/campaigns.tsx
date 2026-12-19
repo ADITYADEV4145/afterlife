@@ -71,9 +71,10 @@ export function Campaigns({
               Execution mode
               <select
                 value={mode}
-                onChange={(event) =>
-                  setMode(event.target.value === 'live' ? 'live' : 'fixture_test')
-                }
+                onChange={(event) => {
+                  setConfirmed(false);
+                  setMode(event.target.value === 'live' ? 'live' : 'fixture_test');
+                }}
               >
                 <option value="fixture_test">Approved fixture</option>
                 <option value="live">Live</option>

@@ -26,6 +26,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
         : 'LIVE';
 
   const [copiedEmail, setCopiedEmail] = useState('');
+  const [channel, setChannel] = useState('Slack');
   if (!report)
     return (
       <Empty
@@ -229,20 +230,43 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
           </div>
         </Panel>
 
-        <Panel title="Slack / Discord Digest (Public / Social Safe)" label="03 / CHAT DIGEST">
+        <Panel title="Channel preview">
           <div className="workflow">
-            <pre
-              style={{
-                background: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                padding: '12px',
-                borderRadius: '6px',
-                whiteSpace: 'pre-wrap',
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {`📢 Reliability & Execution Digest\nWatermark: ${watermark}\nUnique Defects: ${uniqueDefects}\nCandidates: ${candidates}\nAccepted: ${acceptedForReview}`}
-            </pre>
+            <label className="filter-field">
+              Channel
+              <select value={channel} onChange={(event) => setChannel(event.target.value)}>
+                <option>Slack</option>
+                <option>Discord</option>
+                <option>Email</option>
+                <option>WhatsApp Business</option>
+                <option>Voice briefing</option>
+              </select>
+            </label>
+            {channel === 'Email' ? (
+              <p>
+                {report.headline} — {report.summary}
+              </p>
+            ) : channel === 'Slack' || channel === 'Discord' ? (
+              <pre
+                style={{
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  padding: '12px',
+                  borderRadius: '6px',
+                  whiteSpace: 'pre-wrap',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {`Reliability & Execution Digest\nSource: ${watermark}\nUnique defects: ${uniqueDefects}\nCandidates: ${candidates}\nAccepted for review: ${acceptedForReview}`}
+              </pre>
+            ) : (
+              <p>Not configured. No delivery is available for this channel.</p>
+            )}
+            <p className="muted">
+              {channel === 'Email'
+                ? 'Private preview · manual export'
+                : 'Preview only · nothing sent'}
+            </p>
           </div>
         </Panel>
 

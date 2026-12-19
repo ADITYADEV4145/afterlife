@@ -27,6 +27,8 @@ import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
 import { Activity } from './views/activity';
 import { Campaigns } from './views/campaigns';
+import { Agents } from './views/agents';
+import { Integrations } from './views/integrations';
 
 const AgentTopology = lazy(() => import('./views/topology'));
 type Index = { health: Health; projects: Project[]; runs: Run[] };
@@ -176,7 +178,10 @@ function LiveRun({
 function App() {
   const params = new URLSearchParams(window.location.search);
   const selectedView = params.get('view');
-  const view = nav.some((item) => item.id === selectedView) ? selectedView : 'overview';
+  const view =
+    selectedView === 'incident' || nav.some((item) => item.id === selectedView)
+      ? selectedView
+      : 'overview';
   const isSample = params.get('sample') === '1';
   const [index, setIndex] = useState<Index | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -693,12 +698,13 @@ function App() {
                 <Activity events={data?.events ?? []} initialId={incidentId} artifact={artifact} />
               </>
             )}
-            {view === 'incidents' && (
+            {(view === 'incidents' || view === 'incident') && (
               <Incidents
                 incidents={data?.incidents ?? []}
                 link={link}
                 selectedId={incidentId}
                 artifact={artifact}
+                fullPage={view === 'incident'}
               />
             )}
             {(view === 'repairs' || view === 'verification') && (
@@ -738,13 +744,28 @@ function App() {
               />
             )}
             {view === 'report' && (
-              <MorningReport report={data?.report ?? null} artifact={artifact} source={mode} />
+              <MorningReport
+                report={data?.report ?? null}
+                artifact={artifact}
+                source={mode}
+                events={data?.events ?? []}
+                link={link}
+              />
             )}
             {view === 'topology' && (
               <Suspense fallback={<p role="status">Loading agent topology…</p>}>
                 <AgentTopology run={run ?? null} artifact={artifact} />
               </Suspense>
             )}
+            {view === 'agents' && (
+              <Agents
+                run={run}
+                supervisor={data?.supervisor ?? null}
+                selectedId={incidentId}
+                link={link}
+              />
+            )}
+            {view === 'integrations' && <Integrations run={run} sample={isSample} link={link} />}
             {view === 'dispatch' && (
               <Dispatch
                 report={data?.report ?? null}

@@ -51,6 +51,7 @@ export function ReplayView({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [copied, setCopied] = useState('');
+  const [compare, setCompare] = useState(false);
   const frames = timelines[side];
   const found = frames.findIndex((item) => item.id === (positions[side] ?? eventId));
   const currentIndex = Math.max(0, found);
@@ -259,6 +260,31 @@ export function ReplayView({
               </div>
             </Panel>
             <Panel title="State difference" label="EVIDENCE">
+              <button aria-pressed={compare} onClick={() => setCompare(!compare)}>
+                {compare ? 'Hide aligned state' : 'Show aligned state'}
+              </button>
+              {compare && (
+                <div className="business-state">
+                  {comparison ? (
+                    Object.entries(comparison).map(([key, value]) => (
+                      <div className="state-cell" key={key}>
+                        <small>{stateLabel(key)}</small>
+                        <strong>
+                          {value == null ? (
+                            'Not measured'
+                          ) : typeof value === 'object' ? (
+                            <pre>{JSON.stringify(value, null, 2)}</pre>
+                          ) : (
+                            String(value)
+                          )}
+                        </strong>
+                      </div>
+                    ))
+                  ) : (
+                    <p>No aligned recording for this event.</p>
+                  )}
+                </div>
+              )}
               <p>
                 Changed from previous event:{' '}
                 {sequentialChange.length

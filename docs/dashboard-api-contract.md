@@ -96,3 +96,9 @@ Optional experiment fields are `agentRunId`, `reproductionFrequency: { reproduce
 The execution trace recognizes `application_interrupted`, `application_recovered`, and `incident_resolved` in persisted sequence order. Resolution is shown only when its event cites evidence. Process recovery and incident resolution are separate observations.
 
 Agent summaries may include an ISO 8601 `observedAt` timestamp. When omitted, the topology shows that observation time was not recorded; it does not substitute the run start or an unrelated event timestamp.
+
+The dashboard also recognizes `LOKI` and `SUPERVISOR` in agent summaries and as the current agent. Summaries accept up to six agents. `heartbeatAt`, `checkpoint`, `failed`, and `recoveries` are optional agent observations; absent fields are not zero or healthy. The independent supervisor endpoint remains authoritative for worker controls.
+
+Run events may include `agent`, `severity`, `traceId`, and `checkpoint`. The execution workspace positions observations by persisted sequence, not inferred wall-clock durations. Its downloadable event index is restricted to sequence, timestamp, and the validated agent identifier.
+
+The campaign configuration screen submits the existing start-run request only. Schedules, budgets, workflow/invariant selection, provider configuration and delivery history are not part of that request and are not simulated in the UI.
