@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
+import { sample } from '../src/sample';
 
 test('live API without runs is honest and never starts a run', async ({ page }) => {
   let posts = 0;
@@ -42,18 +43,18 @@ test('sample incident scrubs measured state and preserves a deep link', async ({
 test('sample blackout cannot mutate; report exports its manifest', async ({ page }) => {
   await page.goto('/?sample=1&view=blackout');
   await expect(page.getByRole('button', { name: 'Interrupt agents', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'RESTORE WORKER', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Restore worker', exact: true })).toBeDisabled();
   await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
   ).toBeVisible();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'JSON Export' }).click();
+  await page.getByRole('button', { name: 'Export JSON' }).click();
   const manifest = await download;
   expect(manifest.suggestedFilename()).toContain('.json');
   expect(JSON.parse(await readFile(await manifest.path(), 'utf8')).source).toBe('SAMPLE FIXTURE');
   const markdown = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Markdown Export' }).click();
+  await page.getByRole('button', { name: 'Export Markdown' }).click();
   expect(await readFile(await (await markdown).path(), 'utf8')).toContain(
     'Worker interruptions: Not measured'
   );
@@ -90,7 +91,8 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await expect(skipLink).toBeAttached();
   await page.keyboard.press('Tab');
   await expect(skipLink).toBeFocused();
-  await expect(page.getByRole('heading', { name: /Operations Overview/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Operations Overview/ })).toHaveCount(0);
   await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();
   await page.keyboard.press('Control+k');
@@ -124,12 +126,46 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   );
   await page.getByRole('combobox', { name: 'Severity', exact: true }).selectOption('high');
   await expect(page.getByRole('article').getByText('high', { exact: true })).toBeVisible();
-  await expect(page.getByText('EXECUTION TRACE / RECOVERY OBSERVED')).toBeVisible();
-  await expect(page.getByText('Process interrupted')).toBeVisible();
-  await expect(page.getByText('Process recovered')).toBeVisible();
+  await page.getByRole('link', { name: 'Open full incident' }).click();
+  await expect(page.getByText('EXECUTION TRACE / RECOVERY OBSERVED')).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Incident properties' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Application interrupted' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Application restarted' })).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Control plane readiness' })).toBeVisible();
   await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
+});
+
+test('incident rows support j/k focus and Enter without capturing the search field', async ({
+  page,
+}) => {
+  await page.route('**/runs/*/incidents*', (route) => {
+    const incident = sample.incidents[0];
+    return route.fulfill({
+      json: {
+        items: [incident, { ...incident, id: 'sample-second', title: 'Second synthetic incident' }],
+        nextCursor: null,
+      },
+    });
+  });
+  await page.goto('/?view=incidents');
+  const list = page.getByRole('table', { name: 'Recorded incidents' });
+  const first = list.getByRole('link', { name: 'Payment interrupted after authorization' });
+  const second = list.getByRole('link', { name: 'Second synthetic incident' });
+  const search = page.getByRole('searchbox', { name: 'Find incident' });
+  await search.press('j');
+  await expect(search).toHaveValue('j');
+  await search.clear();
+  await first.press('j');
+  await expect(second).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('j');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/id=sample-second/);
+  await expect(
+    page.getByRole('article').getByRole('heading', { name: 'Second synthetic incident' })
+  ).toBeVisible();
 });
 
 for (const [size, width, height] of [
@@ -149,9 +185,22 @@ for (const [size, width, height] of [
         await page.locator('main').evaluate((main) => main.clientWidth)
       );
       if (size === 'mobile' && !name.startsWith('command-palette')) {
+        const broken = await page
+          .locator('.status, .severity-chip, .badge')
+          .evaluateAll((elements) =>
+            elements
+              .filter(
+                (element) =>
+                  element.getClientRects().length > 0 &&
+                  (getComputedStyle(element).whiteSpace !== 'nowrap' ||
+                    element.scrollWidth > element.clientWidth + 1)
+              )
+              .map((element) => element.textContent)
+          );
+        expect(broken).toEqual([]);
         await page.getByRole('button', { name: 'Toggle navigation' }).click();
         const navTargets = await page
-          .getByRole('navigation')
+          .getByRole('navigation', { name: 'Mission control' })
           .getByRole('link')
           .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
         expect(Math.min(...navTargets)).toBeGreaterThanOrEqual(38);
@@ -187,6 +236,8 @@ for (const [size, width, height] of [
     await page.goto('/?sample=1');
     await expect(page.getByRole('heading', { name: 'Execution timeline' })).toBeVisible();
     await screenshot('overview-sample');
+    if (size === 'mobile')
+      expect(await page.locator('body').evaluate((body) => body.scrollHeight)).toBeLessThan(1300);
     await page.getByRole('button', { name: 'Jump to incident' }).click();
     await expect(page.getByRole('complementary', { name: 'Event details' })).toBeVisible();
     await screenshot('execution-timeline-sample');
@@ -210,7 +261,7 @@ for (const [size, width, height] of [
     await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();
     await screenshot('incidents-sample');
     await page.getByRole('link', { name: 'Open full incident' }).click();
-    await expect(page.getByRole('link', { name: 'Back to incident list' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to incidents' })).toBeVisible();
     await screenshot('incident-full-sample');
     await page.goto('/?sample=1&view=report');
     await expect(
@@ -250,6 +301,11 @@ for (const [size, width, height] of [
     await page.getByRole('button', { name: 'Inspect source diff' }).click();
     await expect(page.getByText('awaiting reconciliation', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Side by side' }).click();
+    await page
+      .getByRole('navigation', { name: 'Changed files' })
+      .getByRole('button', { name: 'order-status.ts' })
+      .click();
+    await expect(page.getByRole('row').filter({ hasText: 'diff --git' })).toBeFocused();
     await screenshot('code-diff-sample');
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();

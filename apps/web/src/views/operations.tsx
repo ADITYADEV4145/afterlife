@@ -1,331 +1,77 @@
-import { useRef, useState } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { Status, Panel, Empty, Metric, Icon } from '../ui';
-import type {
-  Project,
-  Run,
-  RunEvent,
-  Experiment,
-  Incident,
-  Candidate,
-  Receipt,
-} from '../api/contract';
+import { useState, type KeyboardEvent } from 'react';
+import { Status, Panel, Empty, Icon } from '../ui';
+import type { Project, Run, RunEvent, Experiment, Incident, Candidate } from '../api/contract';
 
-function EventList({ events }: { events: RunEvent[] }) {
-  const scroll = useRef<HTMLDivElement>(null);
-  const virtual = useVirtualizer({
-    count: events.length,
-    getScrollElement: () => scroll.current,
-    estimateSize: () => 52,
-    overscan: 5,
-    getItemKey: (index) => events[events.length - 1 - index].id,
-  });
-  return (
-    <div
-      className="event-scroll"
-      ref={scroll}
-      role="region"
-      aria-label="Recorded events"
-      tabIndex={0}
-    >
-      <ol style={{ height: virtual.getTotalSize(), position: 'relative' }}>
-        {virtual.getVirtualItems().map(({ index, key, start }) => {
-          const ev = events[events.length - 1 - index];
-          return (
-            <li
-              key={key}
-              data-index={index}
-              aria-posinset={index + 1}
-              aria-setsize={events.length}
-              ref={virtual.measureElement}
-              style={{ position: 'absolute', insetInline: 0, top: start }}
-            >
-              <time dateTime={ev.timestamp}>{new Date(ev.timestamp).toLocaleTimeString()}</time>
-              <div>
-                <strong>
-                  #{ev.sequence} · {ev.title}
-                </strong>
-                {ev.detail && <p>{ev.detail}</p>}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
-
-export function Overview({
+export function CampaignEvidence({
   run,
   project,
-  events,
-  experiments,
-  incidents,
-  receipts,
   link,
 }: {
-  run: Run | null;
-  project: Project | null;
-  events: RunEvent[];
-  experiments: Experiment[];
-  incidents: Incident[];
-  receipts: Receipt[];
+  run: Run;
+  project: Project;
   link: (view: string, id?: string) => string;
 }) {
-  const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
-
-  if (!project) {
-    return (
-      <div className="workflow">
-        <Empty
-          title="No Project Loaded"
-          description="Provide project and run data to view operations overview."
-        />
-      </div>
-    );
-  }
-
-  const agents = run?.agents || [];
-  const defaultAgents = [
-    { id: 'ATLAS', name: 'Map' },
-    { id: 'CHAOS', name: 'Experiment' },
-    { id: 'PHOENIX', name: 'Repair' },
-    { id: 'ARGUS', name: 'Verify' },
-  ] as const;
-
-  const displayAgents = defaultAgents.map((def) => {
-    const found = agents.find((a) => a.id === def.id);
-    return { ...def, record: found };
-  });
-
-  const metrics = run?.metrics || {
-    experimentsCompleted: null,
-    experimentsDeclared: null,
-    confirmedFailures: null,
-    verifiedRepairs: null,
-    unresolvedDecisions: null,
-    boundariesReached: null,
-    boundariesDeclared: null,
-  };
-
-  const integrations = run?.integrations || {
-    omega: 'unavailable',
-    tirion: 'unavailable',
-    vortex: 'unavailable',
-    sonar: 'unknown',
-  };
-
-  const latestExperiment = experiments[experiments.length - 1];
-  const latestIncident = incidents[incidents.length - 1];
-
+  const [componentId, setComponentId] = useState('');
+  const component = project.components.find((entry) => entry.id === componentId);
   return (
-    <div className="stack">
-      <div
-        className="toolbar"
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <h2>{project.name} Operations Overview</h2>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <Status value={run?.status ?? 'offline'} label={run?.status || 'No Run'} />
+    <details className="campaign-evidence">
+      <summary>Campaign evidence and project components</summary>
+      <dl className="campaign-facts">
+        <div>
+          <dt>Campaign</dt>
+          <dd>
+            <code>{run.id}</code>
+          </dd>
         </div>
-      </div>
-
-      <details className="overview-evidence">
-        <summary>Coverage and verification totals</summary>
-        <div className="metrics">
-          <Metric
-            label="Experiments"
-            value={`${metrics.experimentsCompleted ?? '—'} / ${metrics.experimentsDeclared ?? '—'}`}
-            detail="Unique cases completed"
-          />
-          <Metric
-            label="Failures"
-            value={metrics.confirmedFailures ?? '—'}
-            detail="Confirmed behavior"
-          />
-          <Metric
-            label="Repairs"
-            value={metrics.verifiedRepairs ?? '—'}
-            detail="Independently verified"
-          />
-          <Metric
-            label="Decisions"
-            value={metrics.unresolvedDecisions ?? '—'}
-            detail="Awaiting review"
-          />
-          <Metric
-            label="Boundaries"
-            value={`${metrics.boundariesReached ?? '—'} / ${metrics.boundariesDeclared ?? '—'}`}
-            detail="Declared coverage"
-          />
+        <div>
+          <dt>Revision</dt>
+          <dd>
+            <code>{run.revision}</code>
+          </dd>
         </div>
-      </details>
-
-      <div className="stack">
-        <Panel title="Agent workflow" label="01 / ORCHESTRATION">
-          <div className="workflow">
-            {displayAgents.map((agent) => (
-              <div className="agent" key={agent.id}>
-                <div className="eyebrow">{agent.name}</div>
-                <strong>{agent.id}</strong>
-                <Status value={agent.record?.status ?? 'unavailable'} />
-                <p>{agent.record?.task ?? 'No invocation recorded'}</p>
-                {agent.record?.completed != null && (
-                  <small>{agent.record.completed} tasks completed</small>
-                )}
-                {agent.record?.action && <small>{agent.record.action}</small>}
-                {agent.record?.handoff && <small>Handoff: {agent.record.handoff}</small>}
-                {agent.record?.waitingReason && (
-                  <small>Waiting: {agent.record.waitingReason}</small>
-                )}
-              </div>
-            ))}
-          </div>
-        </Panel>
-
-        <Panel title="Integration Status">
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-            {Object.entries(integrations).map(([name, active]) => (
-              <div
-                key={name}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px',
-                  background: 'rgba(255,255,255,0.03)',
-                  borderRadius: '4px',
-                }}
-              >
-                <span style={{ textTransform: 'capitalize' }}>{name}</span>
-                <Status value={active} />
-              </div>
-            ))}
-          </div>
-        </Panel>
+        <div>
+          <dt>Checkpoint</dt>
+          <dd>{run.checkpoint ? <code>{run.checkpoint}</code> : 'Not reported'}</dd>
+        </div>
+        <div>
+          <dt>Scenario coverage</dt>
+          <dd>
+            {run.metrics.experimentsCompleted ?? '—'} / {run.metrics.experimentsDeclared ?? '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Boundary coverage</dt>
+          <dd>
+            {run.metrics.boundariesReached ?? '—'} / {run.metrics.boundariesDeclared ?? '—'}
+          </dd>
+        </div>
+      </dl>
+      <div className="row">
+        {project.components.map((entry) => (
+          <button
+            key={entry.id}
+            aria-pressed={componentId === entry.id}
+            onClick={() => setComponentId(entry.id)}
+          >
+            {entry.name} ({entry.kind})
+          </button>
+        ))}
       </div>
-
-      <div className="topology" style={{ marginBottom: '20px' }}>
-        <Panel title="Project Topology & Components">
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-            {project.components.map((comp) => (
-              <button
-                key={comp.id}
-                onClick={() => setSelectedComponentId(comp.id)}
-                style={{
-                  padding: '6px 12px',
-                  background:
-                    selectedComponentId === comp.id
-                      ? 'var(--accent, #3b82f6)'
-                      : 'rgba(255,255,255,0.05)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  color: 'inherit',
-                }}
-              >
-                {comp.name} ({comp.kind})
-              </button>
-            ))}
-          </div>
-          {selectedComponentId && (
-            <div
-              style={{
-                padding: '8px',
-                background: 'rgba(0,0,0,0.2)',
-                borderRadius: '4px',
-                fontSize: '0.9em',
-              }}
-            >
-              <strong>Active Component Evidence:</strong> Component {selectedComponentId} selected.
-              Edges connected:{' '}
-              {
-                project.edges.filter(
-                  (e) => e.from === selectedComponentId || e.to === selectedComponentId
-                ).length
-              }
-              .
-            </div>
-          )}
-        </Panel>
+      {component && (
+        <p>
+          Component <code>{component.id}</code> ·{' '}
+          {
+            project.edges.filter((edge) => edge.from === component.id || edge.to === component.id)
+              .length
+          }{' '}
+          connected edges
+        </p>
+      )}
+      <div className="row">
+        <a href={link('experiments')}>Experiment results</a>
+        <a href={link('events')}>Event log</a>
       </div>
-
-      <div className="split">
-        <Panel title="Current Experiment & Latest Incident">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div>
-              <strong>Latest Experiment:</strong>{' '}
-              {latestExperiment
-                ? `${latestExperiment.class} (${latestExperiment.id})`
-                : 'None declared'}
-            </div>
-            <div>
-              <strong>Latest Incident:</strong>{' '}
-              {latestIncident ? (
-                <a
-                  href={link('incidents', latestIncident.id)}
-                  style={{ color: 'inherit', textDecoration: 'underline' }}
-                >
-                  {latestIncident.title} [{latestIncident.severity}]
-                </a>
-              ) : (
-                'None recorded'
-              )}
-            </div>
-          </div>
-        </Panel>
-
-        <Panel title="Recovery History">
-          {receipts.length === 0 ? (
-            <Empty
-              title="No Recovery Receipts"
-              description="No recovery attempts or receipts recorded yet."
-            />
-          ) : (
-            <div
-              className="evidence-table"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-                maxHeight: '150px',
-                overflowY: 'auto',
-              }}
-            >
-              {receipts.map((r) => (
-                <div
-                  key={r.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    fontSize: '0.9em',
-                    padding: '4px 8px',
-                    background: 'rgba(255,255,255,0.02)',
-                    borderRadius: '3px',
-                  }}
-                >
-                  <span>Run: {r.runId}</span>
-                  <span style={{ opacity: 0.7 }}>Checkpoint: {r.checkpoint || 'N/A'}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </Panel>
-      </div>
-
-      <Panel title="Recorded Events">
-        {events.length === 0 ? (
-          <Empty title="No Events" description="Run has produced no events." />
-        ) : (
-          <EventList events={events} />
-        )}
-      </Panel>
-    </div>
+    </details>
   );
 }
 
@@ -615,18 +361,33 @@ function Severity({ value }: { value: string }) {
   );
 }
 
+function navigateEvidenceRows(event: KeyboardEvent<HTMLElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const step = event.key === 'j' ? 1 : event.key === 'k' ? -1 : 0;
+  if (!step || !(event.target instanceof HTMLAnchorElement)) return;
+  const rows = Array.from(
+    event.currentTarget.querySelectorAll<HTMLAnchorElement>('a[data-evidence-row]')
+  );
+  const current = rows.indexOf(event.target);
+  if (current < 0) return;
+  event.preventDefault();
+  rows[current + step]?.focus();
+}
+
 export function Incidents({
   incidents,
   link,
   selectedId,
   artifact,
   fullPage = false,
+  events,
 }: {
   incidents: Incident[];
   link: (view: string, id?: string) => string;
   selectedId: string | null;
   artifact: (id: string) => string | undefined;
   fullPage?: boolean;
+  events: RunEvent[];
 }) {
   const [query, setQuery] = useState('');
   const [severity, setSeverity] = useState('');
@@ -655,13 +416,19 @@ export function Incidents({
   }
   return (
     <div className="stack incident-explorer">
-      <header className="page-head">
-        <div>
-          <div className="eyebrow">Investigation / persisted evidence</div>
-          <h1>Incident Explorer</h1>
-          <p>Find recorded violations and trace them to the original execution.</p>
-        </div>
-      </header>
+      {fullPage ? (
+        <a className="incident-back" href={link('incidents', selected?.id)}>
+          ← Back to incidents
+        </a>
+      ) : (
+        <header className="page-head">
+          <div>
+            <div className="eyebrow">Investigation / persisted evidence</div>
+            <h1>Incidents</h1>
+            <p>Find recorded violations and trace them to the original execution.</p>
+          </div>
+        </header>
+      )}
       {incidents.length === 0 ? (
         <Empty
           title="No Incidents Recorded"
@@ -691,7 +458,7 @@ export function Incidents({
                   </select>
                 </label>
               </div>
-              <div className="table-scroll incident-table">
+              <div className="table-scroll incident-table" onKeyDown={navigateEvidenceRows}>
                 <table aria-label="Recorded incidents">
                   <thead>
                     <tr>
@@ -718,6 +485,7 @@ export function Incidents({
                       <tr key={item.id} data-selected={item.id === selected?.id}>
                         <td>
                           <a
+                            data-evidence-row
                             href={link('incidents', item.id)}
                             aria-current={item.id === selected?.id || undefined}
                           >
@@ -744,83 +512,141 @@ export function Incidents({
             </Empty>
           )}
           {selected && (
-            <article className="incident-detail" aria-labelledby="incident-title">
-              <header className="incident-detail-header">
-                <div>
-                  <p className="eyebrow">Incident record</p>
-                  <h2 id="incident-title">{selected.title}</h2>
-                  <small className="muted">{selected.id}</small>
+            <article
+              className={fullPage ? 'issue-detail' : 'incident-detail'}
+              aria-labelledby="incident-title"
+            >
+              <div className="issue-main">
+                <header className="incident-detail-header">
+                  <div>
+                    <code className="muted">{selected.id}</code>
+                    {fullPage ? (
+                      <h1 id="incident-title">{selected.title}</h1>
+                    ) : (
+                      <h2 id="incident-title">{selected.title}</h2>
+                    )}
+                  </div>
+                  {!fullPage && <Severity value={selected.severity} />}
+                </header>
+                <p className="incident-lede">{selected.severityReason}</p>
+                <div className="incident-findings">
+                  <section>
+                    <h3>Affected invariant</h3>
+                    <p>{selected.invariant}</p>
+                  </section>
+                  <section>
+                    <h3>Reproduction</h3>
+                    <p>{selected.reproduction}</p>
+                  </section>
                 </div>
-                <Severity value={selected.severity} />
-              </header>
-              <p className="incident-lede">{selected.severityReason}</p>
-              <div className="incident-findings">
-                <section>
-                  <h3>Affected invariant</h3>
-                  <p>{selected.invariant}</p>
-                </section>
-                <section>
-                  <h3>Reproduction</h3>
-                  <p>{selected.reproduction}</p>
-                </section>
+                {fullPage && <RecordedActivity events={events} link={link} incidentContext />}
               </div>
-              <dl className="incident-meta">
-                <div>
-                  <dt>Fingerprint</dt>
-                  <dd>
-                    <code>{selected.fingerprint}</code>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Original revision</dt>
-                  <dd>
-                    <code>{selected.originalRevision}</code>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Candidate revision</dt>
-                  <dd>
-                    <code>{selected.candidateRevision ?? 'Not recorded'}</code>
-                  </dd>
-                </div>
-              </dl>
-              <footer className="incident-detail-footer">
-                <div>
-                  <h3>Evidence artifacts</h3>
-                  {selected.evidence.length ? (
-                    <ul>
-                      {selected.evidence.map((id) => {
-                        const url = artifact(id);
-                        return (
-                          <li key={id}>
-                            {url ? (
-                              <a href={url} download>
-                                {id}
-                              </a>
-                            ) : (
-                              <code>{id} (unavailable)</code>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <p>None recorded</p>
+              <aside className="issue-properties" aria-label="Incident properties">
+                {fullPage && <h2>Properties</h2>}
+                <dl className="incident-meta">
+                  {fullPage && (
+                    <div>
+                      <dt>Severity</dt>
+                      <dd>
+                        <Severity value={selected.severity} />
+                      </dd>
+                    </div>
                   )}
-                </div>
-                <a className="button incident-replay" href={link('replay', selected.id)}>
-                  <Icon name="play" size={14} />
-                  Open recorded replay
-                </a>
-                <a href={link(fullPage ? 'incidents' : 'incident', selected.id)}>
-                  {fullPage ? 'Back to incident list' : 'Open full incident'}
-                </a>
-              </footer>
+                  <div>
+                    <dt>Fingerprint</dt>
+                    <dd>
+                      <code>{selected.fingerprint}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Original revision</dt>
+                    <dd>
+                      <code>{selected.originalRevision}</code>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Candidate revision</dt>
+                    <dd>
+                      <code>{selected.candidateRevision ?? 'Not recorded'}</code>
+                    </dd>
+                  </div>
+                </dl>
+                <footer className="incident-detail-footer">
+                  <div>
+                    <h3>Evidence artifacts</h3>
+                    {selected.evidence.length ? (
+                      <ul>
+                        {selected.evidence.map((id) => {
+                          const url = artifact(id);
+                          return (
+                            <li key={id}>
+                              {url ? (
+                                <a href={url} download>
+                                  {id}
+                                </a>
+                              ) : (
+                                <code>{id} (unavailable)</code>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p>None recorded</p>
+                    )}
+                  </div>
+                  <a className="button incident-replay" href={link('replay', selected.id)}>
+                    <Icon name="play" size={14} />
+                    Open recorded replay
+                  </a>
+                  {!fullPage && <a href={link('incident', selected.id)}>Open full incident</a>}
+                </footer>
+              </aside>
             </article>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+export function RecordedActivity({
+  events,
+  link,
+  incidentContext = false,
+}: {
+  events: RunEvent[];
+  link: (view: string, id?: string) => string;
+  incidentContext?: boolean;
+}) {
+  return (
+    <section className="issue-activity">
+      <h2>Recorded run activity</h2>
+      {incidentContext && (
+        <p className="muted">
+          Recent events from this campaign, not all necessarily linked to this incident.
+        </p>
+      )}
+      {events.length ? (
+        <ol>
+          {[...events]
+            .sort((a, b) => a.sequence - b.sequence)
+            .slice(-8)
+            .map((event) => (
+              <li key={event.id}>
+                <code>#{event.sequence}</code>
+                <a href={link('events', event.id)}>{event.title}</a>
+                <time dateTime={event.timestamp}>
+                  {new Date(event.timestamp).toISOString().slice(11, 19)} UTC
+                </time>
+              </li>
+            ))}
+        </ol>
+      ) : (
+        <p>No recorded events available.</p>
+      )}
+      {events.length > 0 && <a href={link('events')}>View all recorded events</a>}
+    </section>
   );
 }
 
@@ -869,22 +695,13 @@ export function Repairs({
       ) : (
         <div className="split">
           <Panel title="Candidates">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="candidate-list" onKeyDown={navigateEvidenceRows}>
               {candidates.map((cand) => (
                 <a
                   key={cand.id}
+                  data-evidence-row
                   href={link('repairs', cand.id)}
                   aria-current={selectedCandidate?.id === cand.id || undefined}
-                  style={{
-                    padding: '8px',
-                    background:
-                      selectedCandidate?.id === cand.id
-                        ? 'rgba(59, 130, 246, 0.2)'
-                        : 'rgba(255,255,255,0.03)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: '4px',
-                    cursor: 'pointer',
-                  }}
                 >
                   <div style={{ fontWeight: 'bold' }}>{cand.title}</div>
                   <div style={{ fontSize: '0.85em', opacity: 0.8 }}>{candidateVerdict(cand)}</div>
@@ -978,7 +795,7 @@ export function Repairs({
                   )}
                 </div>
                 {diff && diff.id === selectedCandidate.diff && (
-                  <DiffReview content={diff.content} />
+                  <DiffReview key={diff.id} content={diff.content} />
                 )}
               </div>
             ) : (
@@ -998,6 +815,17 @@ function DiffReview({ content }: { content: string }) {
   const [layout, setLayout] = useState<'unified' | 'split'>('unified');
   const [copyStatus, setCopyStatus] = useState('');
   const lines = content.split('\n');
+  const hasGitHeaders = lines.some((line) => line.startsWith('diff --git '));
+  const files = lines.flatMap((line, index) => {
+    const git = /^diff --git .+? (?:"b\/(.*)"|b\/(.+))$/.exec(line);
+    if (git) return [{ index, name: git[1] ?? git[2] }];
+    if (!hasGitHeaders && line.startsWith('+++ ') && lines[index - 1]?.startsWith('--- ')) {
+      const next = line.slice(4).split('\t')[0];
+      const path = next === '/dev/null' ? lines[index - 1].slice(4).split('\t')[0] : next;
+      return [{ index, name: path.replace(/^[ab]\//, '') }];
+    }
+    return [];
+  });
   let before = 0;
   let after = 0;
   const rows = lines.map((line) => {
@@ -1036,6 +864,28 @@ function DiffReview({ content }: { content: string }) {
         </button>
         <span role="status">{copyStatus}</span>
       </div>
+      {files.length > 0 && (
+        <nav aria-label="Changed files" className="changed-files">
+          <strong>
+            Changed files <span className="muted">· {files.length}</span>
+          </strong>
+          <ul>
+            {files.map(({ index, name }) => (
+              <li key={index}>
+                <button
+                  onClick={() => {
+                    const row = document.getElementById(`source-diff-line-${index}`);
+                    row?.focus({ preventScroll: true });
+                    row?.scrollIntoView({ block: 'nearest' });
+                  }}
+                >
+                  <code>{name}</code>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
       <div className="diff-scroll" role="region" tabIndex={0} aria-label="Diff lines">
         <table>
           <thead>
@@ -1056,7 +906,7 @@ function DiffReview({ content }: { content: string }) {
           </thead>
           <tbody>
             {rows.map(({ line, kind, before, after }, index) => (
-              <tr key={index} data-kind={kind}>
+              <tr key={index} id={`source-diff-line-${index}`} tabIndex={-1} data-kind={kind}>
                 {layout === 'split' ? (
                   kind === 'metadata' ? (
                     <td colSpan={2}>

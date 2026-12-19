@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { Panel, Empty, Icon, Status } from '../ui';
-import { ExecutionLine } from '../execution-line';
+import { RecordedActivity } from './operations';
 
 export interface BlackoutProps {
   supervisor: Supervisor | null;
@@ -162,7 +162,7 @@ export function Blackout({
                   onClick={() => action('restore')}
                   className="w-full bg-primary text-primary-foreground hover:bg-primary/90 py-2 px-4 rounded font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
-                  {pending ? 'Awaiting supervisor…' : 'RESTORE WORKER'}
+                  {pending ? 'Awaiting supervisor…' : 'Restore worker'}
                 </button>
               </div>
             </div>
@@ -353,7 +353,7 @@ export function MorningReport({ report, artifact, source, events, link }: Mornin
       {/* Header & Controls */}
       <div className="flex justify-between items-start border-b border-amber-900/20 pb-4">
         <div>
-          <div className="eyebrow">THE MORNING AFTER / ENGINEERING HANDOVER</div>
+          <div className="eyebrow">The morning after · Engineering handover</div>
           <div className="eyebrow report-source">{source}</div>
           <h1 className="text-3xl font-bold tracking-tight mt-1 font-serif">{report.headline}</h1>
           <p className="text-sm text-muted-foreground mt-1 font-sans">{report.summary}</p>
@@ -363,13 +363,13 @@ export function MorningReport({ report, artifact, source, events, link }: Mornin
             onClick={handleExportJson}
             className="px-3 py-1 text-xs border border-amber-900/20 rounded hover:bg-amber-100/55 transition-colors"
           >
-            JSON Export
+            Export JSON
           </button>
           <button
             onClick={handleExportMarkdown}
             className="px-3 py-1 text-xs border border-amber-900/20 rounded hover:bg-amber-100/55 transition-colors"
           >
-            Markdown Export
+            Export Markdown
           </button>
           <button
             onClick={handlePrint}
@@ -402,7 +402,7 @@ export function MorningReport({ report, artifact, source, events, link }: Mornin
           <span>Voice briefing not configured</span>
         </div>
       </div>
-      <ExecutionLine events={events} />
+      <RecordedActivity events={events} link={link} />
       {/* Timestamp info */}
       <div className="flex justify-between text-xs text-amber-900/60 font-sans border-b border-amber-900/10 pb-2">
         <div>Local Time: {localTimeStr}</div>

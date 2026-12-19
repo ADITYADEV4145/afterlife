@@ -167,10 +167,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
       </div>
 
       <div className="stack">
-        <Panel
-          title="Internal Engineering Preview & Private Email"
-          label="01 / ENGINEERING & PRIVATE EMAIL"
-        >
+        <Panel title="Internal Engineering Preview & Private Email">
           <div className="workflow">
             {report ? (
               <>
@@ -222,7 +219,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
           </div>
         </Panel>
 
-        <Panel title="Downloads (HTML & SVG Social Card)" label="02 / DOWNLOADS">
+        <Panel title="Downloads">
           <div className="workflow" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
             <button className="button primary" onClick={downloadSvg}>
               Download SVG Social Card
@@ -270,7 +267,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
           </div>
         </Panel>
 
-        <Panel title="Public Redacted Digest" label="04 / PUBLIC DIGEST">
+        <Panel title="Public redacted digest">
           <div className="workflow">
             <p>
               Public redacted digest strictly featuring allowlisted nullable aggregate counts plus
@@ -284,7 +281,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
           </div>
         </Panel>
 
-        <Panel title="X & LinkedIn Social Drafts" label="05 / SOCIAL DRAFTS">
+        <Panel title="X and LinkedIn drafts">
           <div className="workflow">
             <div style={{ marginBottom: '16px' }}>
               <strong>X (Twitter) Draft:</strong>
@@ -304,7 +301,7 @@ export function Dispatch({ report, isSample, mode }: DispatchProps) {
           </div>
         </Panel>
 
-        <Panel title="Voice & WhatsApp Status" label="06 / CHANNELS">
+        <Panel title="Voice and WhatsApp readiness">
           <div className="workflow">
             <p style={{ color: 'var(--text-muted, #666)' }}>
               Voice & WhatsApp integration: <strong>Not Configured</strong> (Voice/WhatsApp not

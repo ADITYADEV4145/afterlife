@@ -24,3 +24,9 @@ The screenshot journeys assert no main/document horizontal overflow, visible dra
 - Favorites, inbox/profile, full keyboard row navigation and exhaustive coverage of every possible state/action are not implemented. Recorded provider statuses are read-only; email/social are manual exports and chat previews.
 
 Final automated results: typecheck and lint exited 0, Vitest reported 10 passed in 2 files, Playwright reported 7 passed, and Vite built in 3.00s. The main Vite entry grew from 135.08 kB gzip at baseline to 142.78 kB gzip; no runtime performance improvement is claimed.
+
+## v5 refinement
+
+Reviewed the complete desktop and mobile light/dark contact sheets for the 92 captures in `~/screenshots/afterlife/v5/`. The dark mobile sample overview is 1,250 px tall, down from 3,093 px in v4. The desktop overview shows the run summary, execution timeline and attention list within the 900 px viewport. The incident detail uses a single issue heading, a properties panel and recorded campaign activity. Since the contract does not associate each event with an incident, the activity list says so and links to retained events without claiming a causal match.
+
+Chromium checks covered drawer tap targets, non-wrapping chips without clipped text, no page-level horizontal overflow, incident row keyboard navigation, and jumping from a changed-file button to the recorded diff header. Explicit mode badges and exported source markers remain unchanged. Wide tables and diff panes can still scroll locally. Final checks: typecheck and lint exited 0; 10 Vitest tests and 8 Playwright tests passed; Vite built in 3.00s.

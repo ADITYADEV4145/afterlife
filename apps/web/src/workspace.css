@@ -189,8 +189,186 @@ th {
   border-radius: 8px;
   background: var(--bg-surface);
 }
-.panel-header {
+.panel-head {
   background: transparent;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:is(
+  button,
+  select,
+  .button,
+  .eyebrow,
+  .panel-head,
+  .panel-head small,
+  .status,
+  .badge,
+  .notice,
+  .empty,
+  .evidence-table,
+  .evidence-table th,
+  .filter-field,
+  .metric-label,
+  .signal-label,
+  .severity-chip,
+  .incident-table th button
+) {
+  font-family: var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+}
+select {
+  appearance: none;
+  max-width: 100%;
+  border: 1px solid var(--border-active);
+  background: var(--bg-elevated)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4 3 3 3-3' stroke='%23898996' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    no-repeat right 8px center / 12px;
+  color: var(--text-primary);
+  padding: 4px 26px 4px 8px;
+}
+.content :is(.status, .badge, .severity-chip),
+.topbar .status {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  max-width: 100%;
+}
+.content {
+  overflow-wrap: normal;
+}
+.content :is(code, pre) {
+  overflow-wrap: anywhere;
+}
+.content pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.issue-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(230px, 290px);
+  align-items: start;
+  gap: 28px;
+}
+.issue-main,
+.issue-properties {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.issue-detail h1 {
+  font-size: clamp(22px, 3vw, 32px);
+  margin-top: 6px;
+}
+.issue-detail .incident-findings section {
+  border: 0;
+  border-top: 1px solid var(--border-dim);
+  border-radius: 0;
+  padding-inline: 0;
+}
+.issue-properties h3,
+.issue-detail h2,
+.issue-detail h3 {
+  font-size: 14px;
+}
+.issue-detail .issue-properties {
+  border-inline-start: 1px solid var(--border-dim);
+  padding-inline-start: 18px;
+}
+.issue-detail .incident-meta {
+  grid-template-columns: 1fr;
+}
+.issue-properties .incident-detail-footer,
+.overview-context,
+.overview-context nav {
+  flex-wrap: wrap;
+}
+.issue-detail .incident-detail-footer {
+  display: grid;
+}
+.issue-activity {
+  padding-block: 10px;
+  border-top: 1px solid var(--border-dim);
+}
+.issue-activity ol {
+  margin: 6px 0 10px;
+  list-style: none;
+}
+.issue-activity li {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-dim);
+}
+.issue-activity time {
+  font: 11px var(--font-mono);
+  white-space: nowrap;
+}
+.overview-context,
+.overview-context nav {
+  display: flex;
+  gap: 8px 16px;
+  font-size: 12px;
+  align-items: center;
+}
+.campaign-evidence {
+  border: 1px solid var(--border-dim);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.campaign-evidence summary {
+  cursor: pointer;
+}
+.campaign-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-block: 12px;
+}
+.campaign-evidence .row {
+  margin-block: 8px;
+}
+.candidate-list {
+  display: grid;
+  gap: 4px;
+}
+.candidate-list > a {
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.candidate-list > a[aria-current],
+.candidate-list > a:hover {
+  border-color: var(--border-dim);
+  background: var(--bg-surface-hover);
+}
+.changed-files {
+  border-block: 1px solid var(--border-dim);
+  padding: 8px 0;
+}
+.changed-files ul {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+}
+@media (max-width: 768px) {
+  .issue-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .issue-detail .issue-properties {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border-dim);
+    padding: 12px 0 0;
+  }
+  .operational-summary dd {
+    font-size: 15px;
+  }
 }
 button,
 select,
@@ -220,12 +398,6 @@ a {
 }
 .badge {
   border-radius: 5px;
-}
-.execution-rail {
-  background: var(--bg-surface);
-}
-.execution-rail > p {
-  color: var(--text-muted);
 }
 .command-dialog {
   width: min(560px, calc(100% - 24px));
@@ -558,11 +730,6 @@ a {
   font-size: 18px;
   font-weight: 600;
 }
-.overview-evidence > summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  padding-block: 6px;
-}
 .report-brief {
   margin-block: 12px;
   padding: 12px 0;
@@ -575,13 +742,15 @@ a {
 .report-brief li {
   margin-inline-start: 18px;
 }
-.paper .execution-rail {
-  background: transparent;
+.paper .issue-activity {
   --text-muted: #50473a;
-  --semantic-red: #a42e3b;
-  --semantic-amber: #835407;
-  --semantic-green: #167b59;
   --border-dim: #d6cbb7;
+}
+.paper .issue-activity a {
+  color: #5140a1;
+}
+.issue-detail .incident-meta dt {
+  font-family: var(--font-sans);
 }
 .agent-name {
   display: inline-flex;

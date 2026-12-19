@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './black-box.css';
 import './workspace.css';
-import { ExecutionLine } from './execution-line';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, Panel, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
@@ -21,7 +20,7 @@ import type {
   Supervisor,
 } from './api/contract';
 import { sample } from './sample';
-import { Overview, Experiments, Incidents, Repairs } from './views/operations';
+import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
 import { ReplayView } from './views/replay';
 import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
@@ -510,7 +509,11 @@ function App() {
               </button>
               <div className="topbar-context">
                 {project?.name ?? 'Workspace'} /{' '}
-                <strong>{nav.find((item) => item.id === view)?.label}</strong>
+                <strong>
+                  {view === 'incident'
+                    ? 'Incident detail'
+                    : nav.find((item) => item.id === view)?.label}
+                </strong>
               </div>
             </div>
             <div className="row">
@@ -551,10 +554,9 @@ function App() {
             </a>
           </header>
           <main id="content" className="content">
-            {view !== 'overview' && <ExecutionLine events={data?.events ?? []} />}
             {isSample && (
               <div className="notice">
-                <strong>SAMPLE FIXTURE</strong> · Illustrative evidence only. No live execution,
+                <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,
                 supervisor or sponsor connection.
               </div>
             )}
@@ -647,15 +649,17 @@ function App() {
                           </a>
                         ))}
                     </section>
-                    <Overview
-                      run={data.run}
-                      project={project}
-                      events={data.events}
-                      experiments={data.experiments}
-                      incidents={data.incidents}
-                      receipts={data.receipts}
-                      link={link}
-                    />
+                    <div className="overview-context">
+                      <span>
+                        Agent activity: {run?.currentAgent ?? 'No current agent reported'}
+                      </span>
+                      <nav aria-label="Campaign evidence">
+                        <a href={link('agents')}>Agents</a>
+                        <a href={link('events')}>Event log</a>
+                        <a href={link('blackout')}>Recovery</a>
+                        <a href={link('integrations')}>Integrations</a>
+                      </nav>
+                    </div>
                   </>
                 )}
               </>
@@ -674,18 +678,23 @@ function App() {
               <Experiments experiments={data?.experiments ?? []} link={link} />
             )}
             {view === 'campaigns' && (
-              <Campaigns
-                runs={isSample ? [sample.run] : (index?.runs ?? [])}
-                projects={isSample ? [sample.project] : (index?.projects ?? [])}
-                project={project}
-                current={run}
-                selectedId={incidentId}
-                sample={isSample}
-                starting={starting}
-                error={startError}
-                link={link}
-                start={start}
-              />
+              <>
+                <Campaigns
+                  runs={isSample ? [sample.run] : (index?.runs ?? [])}
+                  projects={isSample ? [sample.project] : (index?.projects ?? [])}
+                  project={project}
+                  current={run}
+                  selectedId={incidentId}
+                  sample={isSample}
+                  starting={starting}
+                  error={startError}
+                  link={link}
+                  start={start}
+                />
+                {run && project && incidentId !== 'new' && (
+                  <CampaignEvidence run={run} project={project} link={link} />
+                )}
+              </>
             )}
             {view === 'events' && (
               <>
@@ -705,6 +714,7 @@ function App() {
                 selectedId={incidentId}
                 artifact={artifact}
                 fullPage={view === 'incident'}
+                events={data?.events ?? []}
               />
             )}
             {(view === 'repairs' || view === 'verification') && (
