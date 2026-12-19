@@ -18,6 +18,7 @@ import {
   failureSchema,
   repairCandidateSchema,
   qualityAnalysisSchema,
+  notificationDeliverySchema,
   verificationResultSchema,
   artifactSchema,
   externalOperationSchema,
@@ -677,6 +678,28 @@ describe('Zod Domain Schemas & Security/Digest Constraints', () => {
         evidenceReferences: [],
       })
     ).toBeDefined();
+
+    const sendingDelivery = {
+      runId: 'run_1',
+      channelId: 'slack-main',
+      reportDigest: validSha,
+      status: 'sending' as const,
+      recipientMasked: 'webhook',
+      payloadSha256: validSha,
+      createdAt: validTimestamp,
+      updatedAt: validTimestamp,
+    };
+    expect(notificationDeliverySchema.parse(sendingDelivery)).toEqual(sendingDelivery);
+    expect(() =>
+      notificationDeliverySchema.parse({ ...sendingDelivery, status: 'sent' })
+    ).toThrow();
+    expect(() =>
+      notificationDeliverySchema.parse({
+        ...sendingDelivery,
+        status: 'failed',
+        errorCode: 'https://smtp.example/secret',
+      })
+    ).toThrow();
 
     expect(
       morningReportSchema.parse({

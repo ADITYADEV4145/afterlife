@@ -24,8 +24,11 @@ import {
   externalOperationSchema,
   runEventSchema,
   morningReportSchema,
+  notificationDeliverySchema,
   transitionRunStatus,
   transitionExternalOperationStatus,
+  type NotificationDelivery,
+  type NotificationDeliveryStatus,
   type Project,
   type Run,
   type WorkflowCheckpoint,
@@ -56,6 +59,12 @@ export type StoreOptions = string | { dbPath?: string };
 
 type SQLInputValue = string | number | bigint | Uint8Array | null;
 type RecordValidator<T> = { parse(value: unknown): T };
+
+export type NotificationDeliveryStart =
+  | { readonly disposition: 'started'; readonly delivery: NotificationDelivery }
+  | { readonly disposition: 'sent'; readonly delivery: NotificationDelivery }
+  | { readonly disposition: 'ambiguous'; readonly delivery: NotificationDelivery }
+  | { readonly disposition: 'failed'; readonly delivery: NotificationDelivery };
 
 const privateFieldParts = [
   'prompt',
@@ -947,6 +956,29 @@ export class AfterlifeStore {
             BEGIN
               SELECT RAISE(ABORT, 'Repair workflow events are append-only');
             END;
+        `,
+      },
+      {
+        version: 5,
+        name: 'durable_report_notification_deliveries',
+        sql: `
+          CREATE TABLE notification_deliveries (
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            channel_id TEXT NOT NULL CHECK(length(channel_id) BETWEEN 1 AND 40),
+            report_digest TEXT NOT NULL CHECK(length(report_digest) = 64),
+            status TEXT NOT NULL CHECK(status IN ('sending', 'sent', 'failed')),
+            recipient_masked TEXT NOT NULL CHECK(length(recipient_masked) <= 4096),
+            payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256) = 64),
+            error_code TEXT CHECK(error_code IS NULL OR length(error_code) BETWEEN 1 AND 80),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            sent_at TEXT CHECK(sent_at IS NULL OR length(sent_at) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            PRIMARY KEY(run_id, channel_id, report_digest),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_notification_deliveries_run_status
+            ON notification_deliveries(run_id, status, created_at);
         `,
       },
     ];
@@ -2085,6 +2117,137 @@ export class AfterlifeStore {
 
   public listArtifacts(runId: string): Artifact[] {
     return this.listRecords('artifacts', artifactSchema, 'run_id = ?', [runId]);
+  }
+
+  public beginNotificationDelivery(input: {
+    readonly runId: string;
+    readonly channelId: string;
+    readonly reportDigest: string;
+    readonly recipientMasked: string;
+    readonly payloadSha256: string;
+    readonly now?: string;
+  }): NotificationDeliveryStart {
+    const now = input.now ?? new Date().toISOString();
+    const requested = notificationDeliverySchema.parse({
+      runId: input.runId,
+      channelId: input.channelId,
+      reportDigest: input.reportDigest,
+      status: 'sending',
+      recipientMasked: input.recipientMasked,
+      payloadSha256: input.payloadSha256,
+      createdAt: now,
+      updatedAt: now,
+    });
+    return this.transaction(() => {
+      const existing = this.getNotificationDelivery(
+        requested.runId,
+        requested.channelId,
+        requested.reportDigest
+      );
+      if (existing !== null) {
+        if (existing.status === 'sent') return { disposition: 'sent', delivery: existing };
+        if (existing.status === 'failed') return { disposition: 'failed', delivery: existing };
+        return { disposition: 'ambiguous', delivery: existing };
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO notification_deliveries
+            (run_id, channel_id, report_digest, status, recipient_masked, payload_sha256,
+             error_code, created_at, updated_at, sent_at, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          requested.runId,
+          requested.channelId,
+          requested.reportDigest,
+          requested.status,
+          requested.recipientMasked,
+          requested.payloadSha256,
+          null,
+          requested.createdAt,
+          requested.updatedAt,
+          null,
+          JSON.stringify(requested)
+        );
+      return { disposition: 'started', delivery: requested };
+    });
+  }
+
+  public completeNotificationDelivery(input: {
+    readonly runId: string;
+    readonly channelId: string;
+    readonly reportDigest: string;
+    readonly status: Extract<NotificationDeliveryStatus, 'sent' | 'failed'>;
+    readonly errorCode?: string;
+    readonly updatedAt?: string;
+  }): NotificationDelivery {
+    return this.transaction(() => {
+      const existing = this.getNotificationDelivery(
+        input.runId,
+        input.channelId,
+        input.reportDigest
+      );
+      if (existing === null) throw new Error('Notification delivery was not started.');
+      if (existing.status === input.status) return existing;
+      if (existing.status !== 'sending') {
+        throw new Error(
+          `Cannot change notification delivery from ${existing.status} to ${input.status}.`
+        );
+      }
+      const updatedAt = input.updatedAt ?? new Date().toISOString();
+      const delivery = notificationDeliverySchema.parse({
+        ...existing,
+        status: input.status,
+        updatedAt,
+        ...(input.status === 'sent'
+          ? { sentAt: updatedAt }
+          : { errorCode: input.errorCode ?? 'delivery_failed' }),
+      });
+      this.db
+        .prepare(
+          `UPDATE notification_deliveries
+           SET status = ?, error_code = ?, updated_at = ?, sent_at = ?, payload_json = ?
+           WHERE run_id = ? AND channel_id = ? AND report_digest = ? AND status = 'sending'`
+        )
+        .run(
+          delivery.status,
+          delivery.errorCode ?? null,
+          delivery.updatedAt,
+          delivery.sentAt ?? null,
+          JSON.stringify(delivery),
+          delivery.runId,
+          delivery.channelId,
+          delivery.reportDigest
+        );
+      return delivery;
+    });
+  }
+
+  public getNotificationDelivery(
+    runId: string,
+    channelId: string,
+    reportDigest: string
+  ): NotificationDelivery | null {
+    const row = this.db
+      .prepare(
+        `SELECT payload_json FROM notification_deliveries
+         WHERE run_id = ? AND channel_id = ? AND report_digest = ?`
+      )
+      .get(runId, channelId, reportDigest) as { payload_json: string } | undefined;
+    return row === undefined
+      ? null
+      : notificationDeliverySchema.parse(JSON.parse(row.payload_json));
+  }
+
+  public listNotificationDeliveries(runId: string): NotificationDelivery[] {
+    const rows = this.db
+      .prepare(
+        `SELECT payload_json FROM notification_deliveries
+         WHERE run_id = ? ORDER BY created_at, channel_id, report_digest`
+      )
+      .all(runId) as { payload_json: string }[];
+    return rows.map((row) => notificationDeliverySchema.parse(JSON.parse(row.payload_json)));
   }
 
   // --- 18. ExternalOperation ---

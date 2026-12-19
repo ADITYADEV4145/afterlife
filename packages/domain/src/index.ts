@@ -454,6 +454,58 @@ export const qualityStatusSchema = z.enum([
 ]);
 export type QualityStatus = z.infer<typeof qualityStatusSchema>;
 
+export const notificationDeliveryStatusSchema = z.enum(['sending', 'sent', 'failed']);
+export type NotificationDeliveryStatus = z.infer<typeof notificationDeliveryStatusSchema>;
+
+export const notificationDeliverySchema = z
+  .object({
+    runId: z.string().min(1),
+    channelId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    reportDigest: sha256DigestSchema,
+    status: notificationDeliveryStatusSchema,
+    recipientMasked: z.string().min(1).max(4096),
+    payloadSha256: sha256DigestSchema,
+    createdAt: z.string().min(1),
+    updatedAt: z.string().min(1),
+    sentAt: z.string().min(1).optional(),
+    errorCode: z
+      .string()
+      .regex(/^[a-z0-9_]{1,80}$/)
+      .optional(),
+  })
+  .strict()
+  .superRefine((delivery, context) => {
+    if (delivery.status === 'sent' && delivery.sentAt === undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sentAt'],
+        message: 'Sent notification deliveries require sentAt.',
+      });
+    }
+    if (delivery.status === 'failed' && delivery.errorCode === undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['errorCode'],
+        message: 'Failed notification deliveries require a safe errorCode.',
+      });
+    }
+    if (delivery.status !== 'sent' && delivery.sentAt !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['sentAt'],
+        message: 'Only sent notification deliveries may contain sentAt.',
+      });
+    }
+    if (delivery.status !== 'failed' && delivery.errorCode !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['errorCode'],
+        message: 'Only failed notification deliveries may contain errorCode.',
+      });
+    }
+  });
+export type NotificationDelivery = z.infer<typeof notificationDeliverySchema>;
+
 export const qualityAnalysisSchema = baseRecordSchema
   .extend({
     projectId: z.string().min(1),

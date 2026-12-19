@@ -20,9 +20,9 @@ describe('AfterlifeStore & Migration Core', () => {
   const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
   const validTimestamp = '2026-03-30T12:00:00Z';
 
-  const seedRun = (): string => {
+  const seedRun = (target: AfterlifeStore = store): string => {
     const projectId = randomUUID();
-    store.saveProject({
+    target.saveProject({
       id: projectId,
       schemaVersion: 1,
       createdAt: validTimestamp,
@@ -33,7 +33,7 @@ describe('AfterlifeStore & Migration Core', () => {
       evidenceReferences: [],
     });
     const runId = randomUUID();
-    store.saveRun({
+    target.saveRun({
       id: runId,
       schemaVersion: 1,
       createdAt: validTimestamp,
@@ -114,6 +114,7 @@ describe('AfterlifeStore & Migration Core', () => {
       { version: 2, name: 'durable_leases_artifact_versions_and_operation_attempts' },
       { version: 3, name: 'systematic_checkout_experiment_journal' },
       { version: 4, name: 'durable_autonomous_repair_workflows' },
+      { version: 5, name: 'durable_report_notification_deliveries' },
     ]);
     store2.close();
 
@@ -160,6 +161,95 @@ describe('AfterlifeStore & Migration Core', () => {
     expect(store.getRepairWorkflow(taskId)?.payload).toEqual({
       candidateId: 'candidate-fixture-good',
     });
+  });
+
+  it('keeps report delivery keys durable and never retries sent, failed, or stale sending rows', () => {
+    const runId = seedRun();
+    const sentInput = {
+      runId,
+      channelId: 'slack-main',
+      reportDigest: 'd'.repeat(64),
+      recipientMasked: 'webhook',
+      payloadSha256: 'e'.repeat(64),
+      now: validTimestamp,
+    };
+    expect(store.beginNotificationDelivery(sentInput).disposition).toBe('started');
+    expect(
+      store.completeNotificationDelivery({
+        runId,
+        channelId: 'slack-main',
+        reportDigest: sentInput.reportDigest,
+        status: 'sent',
+        updatedAt: validTimestamp,
+      })
+    ).toMatchObject({ status: 'sent', sentAt: validTimestamp });
+    expect(store.beginNotificationDelivery(sentInput).disposition).toBe('sent');
+
+    const failedInput = {
+      ...sentInput,
+      channelId: 'email-main',
+      reportDigest: 'f'.repeat(64),
+    };
+    expect(store.beginNotificationDelivery(failedInput).disposition).toBe('started');
+    expect(
+      store.completeNotificationDelivery({
+        runId,
+        channelId: failedInput.channelId,
+        reportDigest: failedInput.reportDigest,
+        status: 'failed',
+        errorCode: 'http_503',
+        updatedAt: validTimestamp,
+      })
+    ).toMatchObject({ status: 'failed', errorCode: 'http_503' });
+    expect(store.beginNotificationDelivery(failedInput).disposition).toBe('failed');
+
+    const staleInput = {
+      ...sentInput,
+      channelId: 'discord-main',
+      reportDigest: '1'.repeat(64),
+    };
+    expect(store.beginNotificationDelivery(staleInput).disposition).toBe('started');
+    expect(store.beginNotificationDelivery(staleInput)).toMatchObject({
+      disposition: 'ambiguous',
+      delivery: { status: 'sending' },
+    });
+    expect(store.listNotificationDeliveries(runId)).toHaveLength(3);
+  });
+
+  it('preserves a sending row across database reopen and treats it as ambiguous for human review', () => {
+    const directory = join(tmpdir(), `afterlife-notify-${randomUUID()}`);
+    const dbPath = join(directory, 'notify.sqlite');
+    const firstStore = new AfterlifeStore(dbPath);
+    const runId = seedRun(firstStore);
+    const input = {
+      runId,
+      channelId: 'whatsapp-main',
+      reportDigest: '2'.repeat(64),
+      recipientMasked: 'whatsapp:+14•••0123',
+      payloadSha256: '3'.repeat(64),
+      now: validTimestamp,
+    };
+    try {
+      expect(firstStore.beginNotificationDelivery(input).disposition).toBe('started');
+      firstStore.close();
+
+      const reopened = new AfterlifeStore(dbPath);
+      try {
+        expect(reopened.beginNotificationDelivery(input)).toMatchObject({
+          disposition: 'ambiguous',
+          delivery: { status: 'sending' },
+        });
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      try {
+        firstStore.close();
+      } catch {
+        // The first store was closed before reopening.
+      }
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('durably journals experiment plans, claims, events, process ownership, evaluations and recovery', () => {
