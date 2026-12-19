@@ -26,6 +26,7 @@ const outputSchemas = {
       observedBehavior: { type: 'string', maxLength: 1000 },
       invariants: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 1000 } },
       risks: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 1000 } },
+      selectedCaseIds: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 64 } },
     },
   },
   chaos: {
@@ -35,6 +36,7 @@ const outputSchemas = {
     properties: {
       interruptions: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 1000 } },
       expectedRecovery: { type: 'string', maxLength: 1000 },
+      selectedCaseIds: { type: 'array', maxItems: 64, items: { type: 'string', maxLength: 64 } },
     },
   },
   phoenix: {
@@ -74,12 +76,14 @@ const agentOutputValidators = {
       observedBehavior: z.string().max(1000),
       invariants: boundedTextList,
       risks: boundedTextList,
+      selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
     })
     .strict(),
   [AFTERLIFE_AGENT_IDS.chaos]: z
     .object({
       interruptions: boundedTextList,
       expectedRecovery: z.string().max(1000),
+      selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
     })
     .strict(),
   [AFTERLIFE_AGENT_IDS.phoenix]: z
@@ -193,6 +197,16 @@ export function createAfterlifeAgents(model = DEFAULT_AFTERLIFE_MODEL) {
 }
 
 export type ExecutionMode = 'live' | 'fixture_test' | 'recorded_replay';
+
+export function modelForExecutionMode(mode: ExecutionMode, configuredModel: string): string {
+  if (mode === 'fixture_test') {
+    return 'afterlife:fixture';
+  }
+  if (mode === 'recorded_replay') {
+    return 'afterlife:recorded_replay';
+  }
+  return configuredModel;
+}
 
 const fixtureResponses: Readonly<Record<string, string>> = {
   [AFTERLIFE_AGENT_IDS.atlas]: JSON.stringify({

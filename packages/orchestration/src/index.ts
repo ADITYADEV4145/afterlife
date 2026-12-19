@@ -25,6 +25,7 @@ import {
   DEFAULT_AFTERLIFE_MODEL,
   createAfterlifeAgents,
   createExecutionProvider,
+  modelForExecutionMode,
   type ExecutionMode,
 } from '@afterlife/agents';
 import type {
@@ -86,16 +87,6 @@ const tirionInspectionInputSchema = z.object({
   application: z.string().min(1),
   sourceRevision: z.string().min(1),
 });
-
-function modelForMode(mode: ExecutionMode, configuredModel: string): string {
-  if (mode === 'fixture_test') {
-    return 'afterlife:fixture';
-  }
-  if (mode === 'recorded_replay') {
-    return 'afterlife:recorded_replay';
-  }
-  return configuredModel;
-}
 
 function isInvalidAgentOutput(error: unknown): boolean {
   const details =
@@ -706,7 +697,10 @@ export async function executeAfterlifeWorkflow(
   options: ExecuteWorkflowOptions
 ): Promise<AgentWorkflowRunOutput> {
   options.assertLease?.();
-  const model = modelForMode(options.run.executionMode, options.model ?? DEFAULT_AFTERLIFE_MODEL);
+  const model = modelForExecutionMode(
+    options.run.executionMode,
+    options.model ?? DEFAULT_AFTERLIFE_MODEL
+  );
   const provider = createExecutionProvider(
     options.run.executionMode,
     model,
@@ -891,3 +885,5 @@ export async function executeAfterlifeWorkflow(
 
   return result;
 }
+
+export * from './experiment-workflow.js';

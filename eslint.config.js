@@ -40,6 +40,6 @@ export default [
     },
   },
   {
-    ignores: ['dist/', 'node_modules/', '.afterlife/', 'runs/'],
+    ignores: ['**/dist/**', 'node_modules/', '.afterlife/', 'runs/'],
   },
 ];

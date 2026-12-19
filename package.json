@@ -6,7 +6,8 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "fixtures/checkout"
   ],
   "engines": {
     "node": ">=22.18.0"

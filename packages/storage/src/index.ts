@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { z } from 'zod';
 import {
   projectSchema,
   runSchema,
@@ -92,6 +93,14 @@ function assertPersistable(value: unknown): void {
   visit(value, '$');
 }
 
+function parseStoredJsonObject(value: string): Record<string, unknown> {
+  const parsed = JSON.parse(value) as unknown;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Persisted experiment payload must be a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
+}
+
 export interface WorkerLease {
   runId: string;
   ownerId: string;
@@ -116,6 +125,126 @@ export type ExternalOperationStart =
   | { disposition: 'already_completed'; operation: ExternalOperation }
   | { disposition: 'ambiguous'; operation: ExternalOperation }
   | { disposition: 'skipped'; operation: ExternalOperation };
+
+export type ExperimentCampaignStatus = 'planned' | 'running' | 'completed' | 'failed';
+export type ExperimentCaseStatus =
+  'planned' | 'running' | 'completed' | 'inconclusive' | 'unreachable' | 'infrastructure_error';
+export type ExperimentCaseAttemptStatus =
+  'claimed' | 'completed' | 'inconclusive' | 'interrupted' | 'infrastructure_error';
+export type ExperimentResultOutcome = 'passed' | 'violated' | 'inconclusive';
+
+export interface ExperimentCampaignRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly fixtureId: 'checkout';
+  readonly variant: 'reference' | 'seeded_teaching';
+  readonly contractVersion: string;
+  readonly fixtureRevision: string;
+  readonly planDigest: string;
+  readonly planJson: Record<string, unknown>;
+  readonly status: ExperimentCampaignStatus;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ExperimentCaseRecord {
+  readonly experimentId: string;
+  readonly campaignId: string;
+  readonly runId: string;
+  readonly caseDigest: string;
+  readonly caseClass:
+    'control' | 'controlled_interruption' | 'sequential_duplicate' | 'concurrent_double_submit';
+  readonly boundaryId: string | null;
+  readonly status: ExperimentCaseStatus;
+  readonly planJson: Record<string, unknown>;
+  readonly activeAttemptId: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ExperimentCaseAttemptRecord {
+  readonly attemptId: string;
+  readonly experimentId: string;
+  readonly attemptNumber: number;
+  readonly ownerId: string;
+  readonly status: ExperimentCaseAttemptStatus;
+  readonly outcome: ExperimentResultOutcome | null;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly resultJson: Record<string, unknown> | null;
+  readonly artifactId: string | null;
+  readonly artifactDigest: string | null;
+}
+
+export interface ExperimentCaseEventRecord {
+  readonly eventId: string;
+  readonly attemptId: string;
+  readonly sequenceNumber: number;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface ExperimentInvariantEvaluationRecord {
+  readonly evaluationId: string;
+  readonly attemptId: string;
+  readonly invariantId: string;
+  readonly outcome: 'passed' | 'violated' | 'inconclusive' | 'not_applicable';
+  readonly payload: Record<string, unknown>;
+}
+
+export interface ExperimentOwnedProcessRecord {
+  readonly attemptId: string;
+  readonly pid: number;
+  readonly ownerToken: string;
+  readonly executablePath: string;
+  readonly startedAt: string;
+  readonly stoppedAt: string | null;
+}
+
+export interface ExperimentFailureGroupRecord {
+  readonly fingerprint: string;
+  readonly campaignId: string;
+  readonly failureKind: 'application' | 'infrastructure';
+  readonly invariantId: string | null;
+  readonly firstObservedAt: string;
+  readonly mostRecentlyObservedAt: string;
+  readonly attemptCount: number;
+  readonly violationCount: number;
+  readonly reproductionRate: number;
+  readonly classification: 'unconfirmed' | 'reproducible' | 'intermittent';
+  readonly evidenceQuality: 'complete' | 'partial' | 'insufficient';
+  readonly sourceRevision: string;
+  readonly payload: Record<string, unknown>;
+}
+
+export interface CompleteExperimentCaseAttemptInput {
+  readonly attemptId: string;
+  readonly experimentId: string;
+  readonly ownerId: string;
+  readonly status: Extract<
+    ExperimentCaseAttemptStatus,
+    'completed' | 'inconclusive' | 'infrastructure_error'
+  >;
+  readonly outcome: ExperimentResultOutcome;
+  readonly finishedAt: string;
+  readonly resultJson: Record<string, unknown>;
+  readonly artifactId: string | null;
+  readonly artifactDigest: string | null;
+  readonly evaluations: readonly ExperimentInvariantEvaluationRecord[];
+  readonly finalCaseStatus: Extract<
+    ExperimentCaseStatus,
+    'running' | 'completed' | 'inconclusive' | 'unreachable' | 'infrastructure_error'
+  >;
+}
+
+export interface AppendExperimentCaseEventInput {
+  readonly eventId: string;
+  readonly attemptId: string;
+  readonly occurredAt: string;
+  readonly eventType: string;
+  readonly payload: Record<string, unknown>;
+}
 
 export class AfterlifeStore {
   private db: InstanceType<typeof DatabaseSync>;
@@ -591,6 +720,146 @@ export class AfterlifeStore {
           END;
         `,
       },
+      {
+        version: 3,
+        name: 'systematic_checkout_experiment_journal',
+        sql: `
+          CREATE TABLE experiment_campaigns (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            run_id TEXT NOT NULL UNIQUE,
+            fixture_id TEXT NOT NULL CHECK(fixture_id = 'checkout'),
+            variant TEXT NOT NULL CHECK(variant IN ('reference', 'seeded_teaching')),
+            contract_version TEXT NOT NULL CHECK(length(contract_version) > 0),
+            fixture_revision TEXT NOT NULL CHECK(length(fixture_revision) = 64),
+            plan_digest TEXT NOT NULL CHECK(length(plan_digest) = 64),
+            plan_json TEXT NOT NULL CHECK(length(plan_json) > 0),
+            status TEXT NOT NULL CHECK(status IN ('planned', 'running', 'completed', 'failed')),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_campaigns_status ON experiment_campaigns(status, updated_at);
+
+          CREATE TABLE experiment_cases (
+            experiment_id TEXT PRIMARY KEY CHECK(length(experiment_id) > 0),
+            campaign_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            case_digest TEXT NOT NULL CHECK(length(case_digest) = 64),
+            case_class TEXT NOT NULL CHECK(case_class IN (
+              'control', 'controlled_interruption', 'sequential_duplicate', 'concurrent_double_submit'
+            )),
+            boundary_id TEXT,
+            status TEXT NOT NULL CHECK(status IN (
+              'planned', 'running', 'completed', 'inconclusive', 'unreachable', 'infrastructure_error'
+            )),
+            plan_json TEXT NOT NULL CHECK(length(plan_json) > 0),
+            active_attempt_id TEXT,
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            UNIQUE(campaign_id, case_digest),
+            FOREIGN KEY (campaign_id) REFERENCES experiment_campaigns(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_cases_campaign_status
+            ON experiment_cases(campaign_id, status, experiment_id);
+
+          CREATE TABLE experiment_case_attempts (
+            attempt_id TEXT PRIMARY KEY CHECK(length(attempt_id) > 0),
+            experiment_id TEXT NOT NULL,
+            attempt_number INTEGER NOT NULL CHECK(attempt_number > 0),
+            owner_id TEXT NOT NULL CHECK(length(owner_id) > 0),
+            status TEXT NOT NULL CHECK(status IN (
+              'claimed', 'completed', 'inconclusive', 'interrupted', 'infrastructure_error'
+            )),
+            outcome TEXT CHECK(outcome IS NULL OR outcome IN ('passed', 'violated', 'inconclusive')),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            finished_at TEXT,
+            result_json TEXT,
+            artifact_id TEXT,
+            artifact_digest TEXT CHECK(artifact_digest IS NULL OR length(artifact_digest) = 64),
+            UNIQUE(experiment_id, attempt_number),
+            FOREIGN KEY (experiment_id) REFERENCES experiment_cases(experiment_id) ON DELETE CASCADE,
+            FOREIGN KEY (artifact_id) REFERENCES artifacts(id) ON DELETE SET NULL
+          );
+          CREATE INDEX idx_experiment_case_attempts_experiment
+            ON experiment_case_attempts(experiment_id, attempt_number);
+
+          CREATE TABLE experiment_case_events (
+            event_id TEXT PRIMARY KEY CHECK(length(event_id) > 0),
+            attempt_id TEXT NOT NULL,
+            sequence_number INTEGER NOT NULL CHECK(sequence_number >= 0),
+            occurred_at TEXT NOT NULL CHECK(length(occurred_at) > 0),
+            event_type TEXT NOT NULL CHECK(length(event_type) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            UNIQUE(attempt_id, sequence_number),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_case_events_attempt
+            ON experiment_case_events(attempt_id, sequence_number);
+          CREATE TRIGGER trg_experiment_case_events_no_update
+            BEFORE UPDATE ON experiment_case_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Experiment case events are append-only');
+            END;
+          CREATE TRIGGER trg_experiment_case_events_no_delete
+            BEFORE DELETE ON experiment_case_events
+            BEGIN
+              SELECT RAISE(ABORT, 'Experiment case events are append-only');
+            END;
+
+          CREATE TABLE experiment_invariant_evaluations (
+            evaluation_id TEXT PRIMARY KEY CHECK(length(evaluation_id) > 0),
+            attempt_id TEXT NOT NULL,
+            invariant_id TEXT NOT NULL CHECK(invariant_id IN ('I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7')),
+            outcome TEXT NOT NULL CHECK(outcome IN ('passed', 'violated', 'inconclusive', 'not_applicable')),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            UNIQUE(attempt_id, invariant_id),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_evaluations_attempt_outcome
+            ON experiment_invariant_evaluations(attempt_id, outcome);
+
+          CREATE TABLE experiment_owned_processes (
+            attempt_id TEXT NOT NULL,
+            pid INTEGER NOT NULL CHECK(pid > 0),
+            owner_token TEXT NOT NULL CHECK(length(owner_token) > 0),
+            executable_path TEXT NOT NULL CHECK(length(executable_path) > 0),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            stopped_at TEXT,
+            PRIMARY KEY(attempt_id, pid),
+            UNIQUE(owner_token),
+            FOREIGN KEY (attempt_id) REFERENCES experiment_case_attempts(attempt_id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_owned_processes_active
+            ON experiment_owned_processes(stopped_at, pid);
+
+          CREATE TABLE experiment_failure_groups (
+            campaign_id TEXT NOT NULL,
+            fingerprint TEXT NOT NULL CHECK(length(fingerprint) = 64),
+            failure_kind TEXT NOT NULL CHECK(failure_kind IN ('application', 'infrastructure')),
+            invariant_id TEXT CHECK(invariant_id IS NULL OR invariant_id IN (
+              'I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7'
+            )),
+            first_observed_at TEXT NOT NULL CHECK(length(first_observed_at) > 0),
+            most_recently_observed_at TEXT NOT NULL CHECK(length(most_recently_observed_at) > 0),
+            attempt_count INTEGER NOT NULL CHECK(attempt_count >= 0),
+            violation_count INTEGER NOT NULL CHECK(violation_count >= 0),
+            reproduction_rate REAL NOT NULL CHECK(reproduction_rate >= 0 AND reproduction_rate <= 1),
+            classification TEXT NOT NULL CHECK(classification IN (
+              'unconfirmed', 'reproducible', 'intermittent'
+            )),
+            evidence_quality TEXT NOT NULL CHECK(evidence_quality IN (
+              'complete', 'partial', 'insufficient'
+            )),
+            source_revision TEXT NOT NULL CHECK(length(source_revision) > 0),
+            payload_json TEXT NOT NULL CHECK(length(payload_json) > 0),
+            PRIMARY KEY(campaign_id, fingerprint),
+            FOREIGN KEY (campaign_id) REFERENCES experiment_campaigns(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_experiment_failure_groups_campaign
+            ON experiment_failure_groups(campaign_id, failure_kind, invariant_id);
+        `,
+      },
     ];
 
     this.transaction(() => {
@@ -1004,6 +1273,651 @@ export class AfterlifeStore {
 
   public listFailures(runId: string): Failure[] {
     return this.listRecords('failures', failureSchema, 'run_id = ?', [runId]);
+  }
+
+  // --- Phase 02 experiment journal ---
+  public saveExperimentCampaign(campaign: ExperimentCampaignRecord): ExperimentCampaignRecord {
+    assertPersistable(campaign.planJson);
+    return this.transaction(() => {
+      const existing = this.getExperimentCampaign(campaign.id);
+      if (existing !== null) {
+        if (
+          existing.planDigest !== campaign.planDigest ||
+          existing.runId !== campaign.runId ||
+          existing.fixtureId !== campaign.fixtureId ||
+          existing.variant !== campaign.variant ||
+          existing.contractVersion !== campaign.contractVersion ||
+          existing.fixtureRevision !== campaign.fixtureRevision
+        ) {
+          throw new Error('Experiment campaign identity conflicts with its persisted plan.');
+        }
+        return existing;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO experiment_campaigns
+            (id, run_id, fixture_id, variant, contract_version, fixture_revision,
+             plan_digest, plan_json, status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          campaign.id,
+          campaign.runId,
+          campaign.fixtureId,
+          campaign.variant,
+          campaign.contractVersion,
+          campaign.fixtureRevision,
+          campaign.planDigest,
+          JSON.stringify(campaign.planJson),
+          campaign.status,
+          campaign.createdAt,
+          campaign.updatedAt
+        );
+      return this.getExperimentCampaign(campaign.id)!;
+    });
+  }
+
+  public getExperimentCampaign(id: string): ExperimentCampaignRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, run_id AS runId, fixture_id AS fixtureId, variant,
+                contract_version AS contractVersion, fixture_revision AS fixtureRevision,
+                plan_digest AS planDigest, plan_json AS planJson, status,
+                created_at AS createdAt, updated_at AS updatedAt
+         FROM experiment_campaigns WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          runId: string;
+          fixtureId: 'checkout';
+          variant: 'reference' | 'seeded_teaching';
+          contractVersion: string;
+          fixtureRevision: string;
+          planDigest: string;
+          planJson: string;
+          status: ExperimentCampaignStatus;
+          createdAt: string;
+          updatedAt: string;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          planJson: parseStoredJsonObject(row.planJson),
+        };
+  }
+
+  public getExperimentCampaignForRun(runId: string): ExperimentCampaignRecord | null {
+    const row = this.db
+      .prepare('SELECT id FROM experiment_campaigns WHERE run_id = ?')
+      .get(runId) as { id: string } | undefined;
+    return row === undefined ? null : this.getExperimentCampaign(row.id);
+  }
+
+  public updateExperimentCampaignStatus(
+    campaignId: string,
+    status: ExperimentCampaignStatus,
+    updatedAt = new Date().toISOString()
+  ): void {
+    const result = this.db
+      .prepare('UPDATE experiment_campaigns SET status = ?, updated_at = ? WHERE id = ?')
+      .run(status, updatedAt, campaignId);
+    if (Number(result.changes) !== 1) {
+      throw new Error(`Experiment campaign not found: ${campaignId}`);
+    }
+  }
+
+  public saveExperimentCase(experimentCase: ExperimentCaseRecord): ExperimentCaseRecord {
+    assertPersistable(experimentCase.planJson);
+    return this.transaction(() => {
+      const existing = this.getExperimentCase(experimentCase.experimentId);
+      if (existing !== null) {
+        if (
+          existing.caseDigest !== experimentCase.caseDigest ||
+          existing.campaignId !== experimentCase.campaignId
+        ) {
+          throw new Error('Experiment case identity conflicts with its persisted plan.');
+        }
+        return existing;
+      }
+      this.db
+        .prepare(
+          `INSERT INTO experiment_cases
+            (experiment_id, campaign_id, run_id, case_digest, case_class, boundary_id,
+             status, plan_json, active_attempt_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          experimentCase.experimentId,
+          experimentCase.campaignId,
+          experimentCase.runId,
+          experimentCase.caseDigest,
+          experimentCase.caseClass,
+          experimentCase.boundaryId,
+          experimentCase.status,
+          JSON.stringify(experimentCase.planJson),
+          experimentCase.activeAttemptId,
+          experimentCase.createdAt,
+          experimentCase.updatedAt
+        );
+      return this.getExperimentCase(experimentCase.experimentId)!;
+    });
+  }
+
+  public getExperimentCase(experimentId: string): ExperimentCaseRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT experiment_id AS experimentId, campaign_id AS campaignId, run_id AS runId,
+                case_digest AS caseDigest, case_class AS caseClass, boundary_id AS boundaryId,
+                status, plan_json AS planJson, active_attempt_id AS activeAttemptId,
+                created_at AS createdAt, updated_at AS updatedAt
+         FROM experiment_cases WHERE experiment_id = ?`
+      )
+      .get(experimentId) as
+      | {
+          experimentId: string;
+          campaignId: string;
+          runId: string;
+          caseDigest: string;
+          caseClass: ExperimentCaseRecord['caseClass'];
+          boundaryId: string | null;
+          status: ExperimentCaseStatus;
+          planJson: string;
+          activeAttemptId: string | null;
+          createdAt: string;
+          updatedAt: string;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          planJson: parseStoredJsonObject(row.planJson),
+        };
+  }
+
+  public getExperimentCaseByDigest(
+    campaignId: string,
+    caseDigest: string
+  ): ExperimentCaseRecord | null {
+    const row = this.db
+      .prepare(
+        'SELECT experiment_id AS experimentId FROM experiment_cases WHERE campaign_id = ? AND case_digest = ?'
+      )
+      .get(campaignId, caseDigest) as { experimentId: string } | undefined;
+    return row === undefined ? null : this.getExperimentCase(row.experimentId);
+  }
+
+  public listExperimentCases(campaignId: string): ExperimentCaseRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT experiment_id AS experimentId FROM experiment_cases
+         WHERE campaign_id = ? ORDER BY experiment_id COLLATE BINARY`
+      )
+      .all(campaignId) as { experimentId: string }[];
+    return rows.flatMap((row) => {
+      const experimentCase = this.getExperimentCase(row.experimentId);
+      return experimentCase === null ? [] : [experimentCase];
+    });
+  }
+
+  public beginExperimentCaseAttempt(input: {
+    readonly experimentId: string;
+    readonly ownerId: string;
+    readonly attemptId?: string;
+    readonly startedAt?: string;
+    readonly forceTerminal?: boolean;
+  }): ExperimentCaseAttemptRecord | null {
+    const attemptId = input.attemptId ?? randomUUID();
+    const startedAt = input.startedAt ?? new Date().toISOString();
+    return this.transaction(() => {
+      const experimentCase = this.getExperimentCase(input.experimentId);
+      if (experimentCase === null) {
+        throw new Error(`Experiment case not found: ${input.experimentId}`);
+      }
+      if (
+        input.forceTerminal !== true &&
+        (experimentCase.status === 'completed' ||
+          experimentCase.status === 'inconclusive' ||
+          experimentCase.status === 'unreachable' ||
+          experimentCase.status === 'infrastructure_error')
+      ) {
+        return null;
+      }
+      if (experimentCase.activeAttemptId !== null) {
+        const active = this.getExperimentCaseAttempt(experimentCase.activeAttemptId);
+        if (active?.status === 'claimed') {
+          throw new Error(`Experiment case is already claimed: ${input.experimentId}`);
+        }
+      }
+      const latest = this.db
+        .prepare(
+          'SELECT COALESCE(MAX(attempt_number), 0) AS attemptNumber FROM experiment_case_attempts WHERE experiment_id = ?'
+        )
+        .get(input.experimentId) as { attemptNumber: number };
+      const attemptNumber = Number(latest.attemptNumber) + 1;
+      this.db
+        .prepare(
+          `INSERT INTO experiment_case_attempts
+            (attempt_id, experiment_id, attempt_number, owner_id, status, outcome,
+             started_at, finished_at, result_json, artifact_id, artifact_digest)
+           VALUES (?, ?, ?, ?, 'claimed', NULL, ?, NULL, NULL, NULL, NULL)`
+        )
+        .run(attemptId, input.experimentId, attemptNumber, input.ownerId, startedAt);
+      this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = 'running', active_attempt_id = ?, updated_at = ?
+           WHERE experiment_id = ?`
+        )
+        .run(attemptId, startedAt, input.experimentId);
+      return this.getExperimentCaseAttempt(attemptId)!;
+    });
+  }
+
+  public getExperimentCaseAttempt(attemptId: string): ExperimentCaseAttemptRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT attempt_id AS attemptId, experiment_id AS experimentId,
+                attempt_number AS attemptNumber, owner_id AS ownerId, status, outcome,
+                started_at AS startedAt, finished_at AS finishedAt,
+                result_json AS resultJson, artifact_id AS artifactId,
+                artifact_digest AS artifactDigest
+         FROM experiment_case_attempts WHERE attempt_id = ?`
+      )
+      .get(attemptId) as
+      | {
+          attemptId: string;
+          experimentId: string;
+          attemptNumber: number;
+          ownerId: string;
+          status: ExperimentCaseAttemptStatus;
+          outcome: ExperimentResultOutcome | null;
+          startedAt: string;
+          finishedAt: string | null;
+          resultJson: string | null;
+          artifactId: string | null;
+          artifactDigest: string | null;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : {
+          ...row,
+          attemptNumber: Number(row.attemptNumber),
+          resultJson: row.resultJson === null ? null : parseStoredJsonObject(row.resultJson),
+        };
+  }
+
+  public listExperimentCaseAttempts(experimentId: string): ExperimentCaseAttemptRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT attempt_id AS attemptId FROM experiment_case_attempts
+         WHERE experiment_id = ? ORDER BY attempt_number ASC`
+      )
+      .all(experimentId) as { attemptId: string }[];
+    return rows.flatMap((row) => {
+      const attempt = this.getExperimentCaseAttempt(row.attemptId);
+      return attempt === null ? [] : [attempt];
+    });
+  }
+
+  public listClaimedExperimentCaseAttempts(runId: string): ExperimentCaseAttemptRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT attempts.attempt_id AS attemptId
+         FROM experiment_case_attempts AS attempts
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.run_id = ? AND attempts.status = 'claimed'
+         ORDER BY attempts.started_at ASC`
+      )
+      .all(runId) as { attemptId: string }[];
+    return rows.flatMap((row) => {
+      const attempt = this.getExperimentCaseAttempt(row.attemptId);
+      return attempt === null ? [] : [attempt];
+    });
+  }
+
+  public completeExperimentCaseAttempt(
+    input: CompleteExperimentCaseAttemptInput
+  ): ExperimentCaseAttemptRecord {
+    assertPersistable(input.resultJson);
+    for (const evaluation of input.evaluations) {
+      assertPersistable(evaluation.payload);
+    }
+    return this.transaction(() => {
+      const attempt = this.getExperimentCaseAttempt(input.attemptId);
+      if (
+        attempt === null ||
+        attempt.experimentId !== input.experimentId ||
+        attempt.ownerId !== input.ownerId ||
+        attempt.status !== 'claimed'
+      ) {
+        throw new Error('Experiment attempt is not claimed by this worker.');
+      }
+      for (const evaluation of input.evaluations) {
+        if (evaluation.attemptId !== input.attemptId) {
+          throw new Error('Invariant evaluation belongs to a different experiment attempt.');
+        }
+        this.db
+          .prepare(
+            `INSERT INTO experiment_invariant_evaluations
+              (evaluation_id, attempt_id, invariant_id, outcome, payload_json)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(
+            evaluation.evaluationId,
+            input.attemptId,
+            evaluation.invariantId,
+            evaluation.outcome,
+            JSON.stringify(evaluation.payload)
+          );
+      }
+      const caseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_case_attempts
+           SET status = ?, outcome = ?, finished_at = ?, result_json = ?,
+               artifact_id = ?, artifact_digest = ?
+           WHERE attempt_id = ?`
+        )
+        .run(
+          input.status,
+          input.outcome,
+          input.finishedAt,
+          JSON.stringify(input.resultJson),
+          input.artifactId,
+          input.artifactDigest,
+          input.attemptId
+        );
+      const activeCaseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = ?, active_attempt_id = NULL, updated_at = ?
+           WHERE experiment_id = ? AND active_attempt_id = ?`
+        )
+        .run(input.finalCaseStatus, input.finishedAt, input.experimentId, input.attemptId);
+      if (Number(caseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the completed attempt.');
+      }
+      if (Number(activeCaseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the completed attempt.');
+      }
+      return this.getExperimentCaseAttempt(input.attemptId)!;
+    });
+  }
+
+  public interruptExperimentCaseAttempt(input: {
+    readonly attemptId: string;
+    readonly ownerId: string;
+    readonly interruptedAt?: string;
+    readonly resultJson: Record<string, unknown>;
+  }): ExperimentCaseAttemptRecord {
+    assertPersistable(input.resultJson);
+    const interruptedAt = input.interruptedAt ?? new Date().toISOString();
+    return this.transaction(() => {
+      const attempt = this.getExperimentCaseAttempt(input.attemptId);
+      if (attempt === null || attempt.ownerId !== input.ownerId || attempt.status !== 'claimed') {
+        throw new Error('Experiment attempt cannot be marked interrupted by this worker.');
+      }
+      const caseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_case_attempts
+           SET status = 'interrupted', outcome = 'inconclusive', finished_at = ?, result_json = ?
+           WHERE attempt_id = ?`
+        )
+        .run(interruptedAt, JSON.stringify(input.resultJson), input.attemptId);
+      const activeCaseUpdate = this.db
+        .prepare(
+          `UPDATE experiment_cases
+           SET status = 'planned', active_attempt_id = NULL, updated_at = ?
+           WHERE experiment_id = ? AND active_attempt_id = ?`
+        )
+        .run(interruptedAt, attempt.experimentId, input.attemptId);
+      if (Number(caseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the interrupted attempt.');
+      }
+      if (Number(activeCaseUpdate.changes) !== 1) {
+        throw new Error('Experiment case is not active for the interrupted attempt.');
+      }
+      return this.getExperimentCaseAttempt(input.attemptId)!;
+    });
+  }
+
+  public appendExperimentCaseEvent(
+    input: AppendExperimentCaseEventInput
+  ): ExperimentCaseEventRecord {
+    assertPersistable(input.payload);
+    return this.transaction(() => {
+      const existing = this.db
+        .prepare(
+          `SELECT event_id AS eventId, attempt_id AS attemptId,
+                  sequence_number AS sequenceNumber, occurred_at AS occurredAt,
+                  event_type AS eventType, payload_json AS payload
+           FROM experiment_case_events WHERE event_id = ?`
+        )
+        .get(input.eventId) as
+        | {
+            eventId: string;
+            attemptId: string;
+            sequenceNumber: number;
+            occurredAt: string;
+            eventType: string;
+            payload: string;
+          }
+        | undefined;
+      if (existing !== undefined) {
+        if (existing.attemptId !== input.attemptId || existing.eventType !== input.eventType) {
+          throw new Error('Experiment event identity conflicts with an existing event.');
+        }
+        return {
+          ...existing,
+          sequenceNumber: Number(existing.sequenceNumber),
+          payload: parseStoredJsonObject(existing.payload),
+        };
+      }
+      const sequence = this.db
+        .prepare(
+          'SELECT COALESCE(MAX(sequence_number), -1) + 1 AS sequenceNumber FROM experiment_case_events WHERE attempt_id = ?'
+        )
+        .get(input.attemptId) as { sequenceNumber: number };
+      const sequenceNumber = Number(sequence.sequenceNumber);
+      this.db
+        .prepare(
+          `INSERT INTO experiment_case_events
+            (event_id, attempt_id, sequence_number, occurred_at, event_type, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          input.eventId,
+          input.attemptId,
+          sequenceNumber,
+          input.occurredAt,
+          input.eventType,
+          JSON.stringify(input.payload)
+        );
+      return {
+        eventId: input.eventId,
+        attemptId: input.attemptId,
+        sequenceNumber,
+        occurredAt: input.occurredAt,
+        eventType: input.eventType,
+        payload: input.payload,
+      };
+    });
+  }
+
+  public listExperimentCaseEvents(attemptId: string): ExperimentCaseEventRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT event_id AS eventId, attempt_id AS attemptId,
+                sequence_number AS sequenceNumber, occurred_at AS occurredAt,
+                event_type AS eventType, payload_json AS payload
+         FROM experiment_case_events WHERE attempt_id = ? ORDER BY sequence_number ASC`
+      )
+      .all(attemptId) as {
+      eventId: string;
+      attemptId: string;
+      sequenceNumber: number;
+      occurredAt: string;
+      eventType: string;
+      payload: string;
+    }[];
+    return rows.map((row) => ({
+      ...row,
+      sequenceNumber: Number(row.sequenceNumber),
+      payload: parseStoredJsonObject(row.payload),
+    }));
+  }
+
+  public registerExperimentOwnedProcess(input: {
+    readonly attemptId: string;
+    readonly pid: number;
+    readonly ownerToken: string;
+    readonly executablePath: string;
+    readonly startedAt?: string;
+  }): ExperimentOwnedProcessRecord {
+    const startedAt = input.startedAt ?? new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO experiment_owned_processes
+          (attempt_id, pid, owner_token, executable_path, started_at, stopped_at)
+         VALUES (?, ?, ?, ?, ?, NULL)`
+      )
+      .run(input.attemptId, input.pid, input.ownerToken, input.executablePath, startedAt);
+    return {
+      attemptId: input.attemptId,
+      pid: input.pid,
+      ownerToken: input.ownerToken,
+      executablePath: input.executablePath,
+      startedAt,
+      stoppedAt: null,
+    };
+  }
+
+  public markExperimentOwnedProcessStopped(
+    attemptId: string,
+    pid: number,
+    stoppedAt = new Date().toISOString()
+  ): void {
+    this.db
+      .prepare(
+        'UPDATE experiment_owned_processes SET stopped_at = ? WHERE attempt_id = ? AND pid = ? AND stopped_at IS NULL'
+      )
+      .run(stoppedAt, attemptId, pid);
+  }
+
+  public listActiveExperimentOwnedProcesses(runId: string): ExperimentOwnedProcessRecord[] {
+    const rowSchema = z
+      .object({
+        attemptId: z.string(),
+        pid: z.number().int().positive(),
+        ownerToken: z.string(),
+        executablePath: z.string(),
+        startedAt: z.string(),
+        stoppedAt: z.string().nullable(),
+      })
+      .strict();
+    return this.db
+      .prepare(
+        `SELECT processes.attempt_id AS attemptId, processes.pid,
+                processes.owner_token AS ownerToken, processes.executable_path AS executablePath,
+                processes.started_at AS startedAt, processes.stopped_at AS stoppedAt
+         FROM experiment_owned_processes AS processes
+         JOIN experiment_case_attempts AS attempts ON attempts.attempt_id = processes.attempt_id
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.run_id = ? AND processes.stopped_at IS NULL
+         ORDER BY processes.started_at ASC`
+      )
+      .all(runId)
+      .map((row) => rowSchema.parse({ ...row, pid: Number(row.pid) }));
+  }
+
+  public listExperimentInvariantEvaluations(
+    campaignId: string
+  ): ExperimentInvariantEvaluationRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT evaluations.evaluation_id AS evaluationId,
+                evaluations.attempt_id AS attemptId, evaluations.invariant_id AS invariantId,
+                evaluations.outcome, evaluations.payload_json AS payload
+         FROM experiment_invariant_evaluations AS evaluations
+         JOIN experiment_case_attempts AS attempts ON attempts.attempt_id = evaluations.attempt_id
+         JOIN experiment_cases AS cases ON cases.experiment_id = attempts.experiment_id
+         WHERE cases.campaign_id = ?
+         ORDER BY attempts.started_at ASC, evaluations.invariant_id COLLATE BINARY`
+      )
+      .all(campaignId) as {
+      evaluationId: string;
+      attemptId: string;
+      invariantId: string;
+      outcome: ExperimentInvariantEvaluationRecord['outcome'];
+      payload: string;
+    }[];
+    return rows.map((row) => ({ ...row, payload: parseStoredJsonObject(row.payload) }));
+  }
+
+  public saveExperimentFailureGroup(group: ExperimentFailureGroupRecord): void {
+    assertPersistable(group.payload);
+    this.db
+      .prepare(
+        `INSERT INTO experiment_failure_groups
+          (campaign_id, fingerprint, failure_kind, invariant_id, first_observed_at,
+           most_recently_observed_at, attempt_count, violation_count, reproduction_rate,
+           classification, evidence_quality, source_revision, payload_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(campaign_id, fingerprint) DO UPDATE SET
+           failure_kind = excluded.failure_kind,
+           invariant_id = excluded.invariant_id,
+           first_observed_at = excluded.first_observed_at,
+           most_recently_observed_at = excluded.most_recently_observed_at,
+           attempt_count = excluded.attempt_count,
+           violation_count = excluded.violation_count,
+           reproduction_rate = excluded.reproduction_rate,
+           classification = excluded.classification,
+           evidence_quality = excluded.evidence_quality,
+           source_revision = excluded.source_revision,
+           payload_json = excluded.payload_json`
+      )
+      .run(
+        group.campaignId,
+        group.fingerprint,
+        group.failureKind,
+        group.invariantId,
+        group.firstObservedAt,
+        group.mostRecentlyObservedAt,
+        group.attemptCount,
+        group.violationCount,
+        group.reproductionRate,
+        group.classification,
+        group.evidenceQuality,
+        group.sourceRevision,
+        JSON.stringify(group.payload)
+      );
+  }
+
+  public listExperimentFailureGroups(campaignId: string): ExperimentFailureGroupRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT fingerprint, campaign_id AS campaignId, failure_kind AS failureKind,
+                invariant_id AS invariantId, first_observed_at AS firstObservedAt,
+                most_recently_observed_at AS mostRecentlyObservedAt,
+                attempt_count AS attemptCount, violation_count AS violationCount,
+                reproduction_rate AS reproductionRate, classification,
+                evidence_quality AS evidenceQuality, source_revision AS sourceRevision,
+                payload_json AS payload
+         FROM experiment_failure_groups WHERE campaign_id = ?
+         ORDER BY failure_kind COLLATE BINARY, invariant_id COLLATE BINARY, fingerprint COLLATE BINARY`
+      )
+      .all(campaignId) as (Omit<ExperimentFailureGroupRecord, 'payload'> & { payload: string })[];
+    return rows.map((row) => ({
+      ...row,
+      attemptCount: Number(row.attemptCount),
+      violationCount: Number(row.violationCount),
+      reproductionRate: Number(row.reproductionRate),
+      payload: parseStoredJsonObject(row.payload),
+    }));
   }
 
   // --- 14. RepairCandidate ---

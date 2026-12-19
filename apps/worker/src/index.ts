@@ -11,7 +11,12 @@ import {
 } from '@afterlife/integrations';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import type { QualityStatus } from '@afterlife/domain';
-import { executeAfterlifeWorkflow, type AfterlifeWorkflowInput } from '@afterlife/orchestration';
+import { checkoutExperimentPlanSchema } from '@afterlife/experiments';
+import {
+  executeAfterlifeWorkflow,
+  executeCheckoutExperimentWorkflow,
+  type AfterlifeWorkflowInput,
+} from '@afterlife/orchestration';
 
 export interface WorkerOptions {
   readonly store: AfterlifeStore;
@@ -45,6 +50,9 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
   const project = options.store.getProject(run.projectId);
   if (project === null) {
     throw new Error('Project was not found for the requested run.');
+  }
+  if (run.metadata.workflowType === 'checkout-experiment' && run.executionMode !== 'fixture_test') {
+    throw new Error('Checkout experiment workflows must use fixture_test mode.');
   }
 
   const leaseDurationMs = options.leaseDurationMs ?? 30_000;
@@ -172,33 +180,56 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     }
     const repairAdapter = tirionAdapter;
 
-    const workflowInput: AfterlifeWorkflowInput = {
-      application: project.name,
-      sourceRevision: run.sourceRevision,
-      configurationHash: run.configurationHash,
-      executionMode: run.executionMode,
-      workspaceRoot,
-      qualityStatus,
-      vortexStatus,
-    };
     const artifactStore = new RunArtifactStore(options.store, options.artifactsRoot);
-    const workflowResult = await executeAfterlifeWorkflow({
-      store: options.store,
-      artifactStore,
-      toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
-      run,
-      input: workflowInput,
-      model: options.model ?? configuredModel(),
-      signal: cancellation.signal,
-      drainSignal: drain.signal,
-      ...(options.replayResponses === undefined
-        ? {}
-        : { replayResponses: options.replayResponses }),
-      ...(options.resume === undefined ? {} : { resume: options.resume }),
-      allowLiveTirionRepair: process.env.AFTERLIFE_ALLOW_TIRION_REPAIR === 'true',
-      ...(repairAdapter === undefined ? {} : { tirionAdapterFactory: () => repairAdapter }),
-      assertLease,
-    });
+    const workflowResult =
+      run.metadata.workflowType === 'checkout-experiment'
+        ? await (async () => {
+            if (run.executionMode !== 'fixture_test') {
+              throw new Error('Checkout experiment workflows must use fixture_test mode.');
+            }
+            const plan = checkoutExperimentPlanSchema.parse(run.metadata.experimentPlan);
+            return executeCheckoutExperimentWorkflow({
+              store: options.store,
+              artifactStore,
+              toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
+              run,
+              plan,
+              sourceRevision: run.sourceRevision,
+              configurationHash: run.configurationHash,
+              workspaceRoot: resolve(dirname(options.artifactsRoot), 'checkout-experiments'),
+              ownerId,
+              model: options.model ?? configuredModel(),
+              signal: cancellation.signal,
+              drainSignal: drain.signal,
+              ...(options.resume === undefined ? {} : { resume: options.resume }),
+              assertLease,
+            });
+          })()
+        : await executeAfterlifeWorkflow({
+            store: options.store,
+            artifactStore,
+            toolJournalPath: resolve(options.artifactsRoot, 'omega-tool-journal.sqlite'),
+            run,
+            input: {
+              application: project.name,
+              sourceRevision: run.sourceRevision,
+              configurationHash: run.configurationHash,
+              executionMode: run.executionMode,
+              workspaceRoot,
+              qualityStatus,
+              vortexStatus,
+            } satisfies AfterlifeWorkflowInput,
+            model: options.model ?? configuredModel(),
+            signal: cancellation.signal,
+            drainSignal: drain.signal,
+            ...(options.replayResponses === undefined
+              ? {}
+              : { replayResponses: options.replayResponses }),
+            ...(options.resume === undefined ? {} : { resume: options.resume }),
+            allowLiveTirionRepair: process.env.AFTERLIFE_ALLOW_TIRION_REPAIR === 'true',
+            ...(repairAdapter === undefined ? {} : { tirionAdapterFactory: () => repairAdapter }),
+            assertLease,
+          });
 
     const currentRun = options.store.getRun(run.id);
     if (currentRun === null) {
@@ -206,8 +237,10 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     }
     if (currentRun.status !== 'cancelled') {
       options.store.assertWorkerLease(run.id, ownerId, lease.fencingToken);
+      const campaignStatus = options.store.getExperimentCampaignForRun(run.id)?.status;
       const nextStatus =
-        workflowResult.status === 'succeeded'
+        workflowResult.status === 'succeeded' &&
+        (campaignStatus === undefined || campaignStatus === null || campaignStatus === 'completed')
           ? 'completed'
           : workflowResult.status === 'waiting'
             ? 'blocked'

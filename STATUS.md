@@ -17,3 +17,21 @@ Phase 01 implementation and local verification completed on 2026-12-19. A single
 The Tirion-generated foundation and result files remain preserved. The remaining Phase 01 implementation was completed manually after the recorded free-tier quota exhaustion on 2026-12-19; the file-level split is documented in `docs/BUILD_LOG.md`.
 
 `doctor --json` detected Tirion at `/home/ubuntu/.local/bin/tirion` and registered `google:gemini-3.5-flash-lite`. Its `credentialConfigured` field was false because no API key was passed to the doctor command; the live attempt received the requested key through the process environment.
+
+## Phase 02 — Checkout experiments
+
+The registered checkout fixture, deterministic plan and evaluator, owned-process runner, Omega
+workflow integration, persistence, replay, CLI commands, and documentation were implemented
+manually. Phase 02 verification passed on 2026-12-19: `npm ci --ignore-scripts`, typecheck, lint,
+Prettier check, build, 75/75 unit tests, 2/2 integration tests, and 2/2 recovery tests.
+
+The final CLI `fixture_test` campaigns both completed all 15 experiments and 30 attempts:
+
+| Variant           | Violated experiments | Invariant violations | Application failure groups | Infrastructure failure groups |
+| :---------------- | -------------------: | -------------------: | -------------------------: | ----------------------------: |
+| `reference`       |                    0 |                    0 |                          0 |                             0 |
+| `seeded_teaching` |                   10 |                   56 |                         28 |                             0 |
+
+Campaign exports and recorded evidence are in `/home/ubuntu/phase2-evidence/`. See
+`docs/experiment-engine.md`, `docs/behavioral-contracts.md`, `docs/coverage.md`, and
+`docs/replay.md`.

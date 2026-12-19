@@ -5,6 +5,7 @@ import {
   DEFAULT_AFTERLIFE_MODEL,
   createAfterlifeAgents,
   createExecutionProvider,
+  modelForExecutionMode,
   omegaModelId,
 } from './index.js';
 
@@ -41,6 +42,13 @@ describe('AFTERLIFE agents', () => {
 
     expect(fixture.id).toBe('afterlife:fixture');
     expect(response.content).toContain('captured payment');
+    expect(modelForExecutionMode('fixture_test', DEFAULT_AFTERLIFE_MODEL)).toBe(
+      'afterlife:fixture'
+    );
+    expect(modelForExecutionMode('recorded_replay', DEFAULT_AFTERLIFE_MODEL)).toBe(
+      'afterlife:recorded_replay'
+    );
+    expect(modelForExecutionMode('live', DEFAULT_AFTERLIFE_MODEL)).toBe(DEFAULT_AFTERLIFE_MODEL);
   });
 
   it('replays only the supplied recorded responses in order', async () => {

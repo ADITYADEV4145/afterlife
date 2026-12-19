@@ -3,6 +3,8 @@
   "references": [
     { "path": "packages/domain" },
     { "path": "packages/storage" },
+    { "path": "fixtures/checkout" },
+    { "path": "packages/experiments" },
     { "path": "packages/integrations" },
     { "path": "packages/agents" },
     { "path": "packages/orchestration" },

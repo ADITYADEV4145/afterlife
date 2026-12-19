@@ -18,6 +18,7 @@
   "dependencies": {
     "@afterlife/domain": "*",
     "@afterlife/storage": "*",
+    "@afterlife/experiments": "*",
     "@afterlife/integrations": "*",
     "@afterlife/agents": "*",
     "@afterlife/orchestration": "*",

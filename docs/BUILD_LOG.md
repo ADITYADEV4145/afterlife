@@ -46,3 +46,18 @@ Tirion-authored or Tirion-scaffolded project files retained in this checkout:
 - All existing `docs/build-log/tirion/*.json` result records. They were retained as evidence and were not used as source files.
 
 The following Phase 01 implementations and tests were written manually after quota exhaustion: `packages/integrations/src/` runtime adapters and tests; `packages/storage/src/artifacts.ts`, `packages/storage/src/artifacts.test.ts`, `packages/storage/src/event-export.ts`, and `packages/storage/src/event-export.test.ts`; `packages/agents/src/` agent definitions and tests; `packages/orchestration/src/` durable workflow and tests; `apps/worker/src/` and the `apps/worker/tsconfig.json` reference correction; `apps/cli/src/`; `tests/integration/fixture-worker.test.ts`; `tests/recovery/`; `fixtures/sample-app/{README.md,state.json}`; and the related documentation updates, including `README.md`, `STATUS.md`, `docs/acceptance.md`, `docs/decisions.md`, and this section. The Tirion adapter contains the permitted in-window `classifyTirionExit` and `doctorReportsMissingProvider` logic; `tests/unit/tirion-result.test.ts` is the corresponding permitted test port. Tirion did not author these remaining runtime modules.
+
+## Phase 02
+
+The Phase 02 crash-consistency experiment engine was written manually at the user's direction.
+Tirion was not used for Phase 02 authorship, and the existing Tirion runtime repair adapter remains
+intact. Phase 02 manual work includes the registered checkout fixture, experiment contracts and
+runner, SQLite experiment journal, invariant evaluation, coverage and failure reporting, Omega
+workflow/worker/CLI wiring, replay, tests, and documentation.
+
+Final local verification passed on 2026-12-19: typecheck, lint, Prettier check, build, 75/75 unit
+tests, 2/2 integration tests, and 2/2 recovery tests. Final CLI fixture campaigns each completed 15
+experiments and 30 attempts. `reference` recorded 0 violated experiments, 0 invariant violations,
+and 0 failure groups; `seeded_teaching` recorded 10 violated experiments, 56 invariant violations,
+and 28 application failure groups. Both campaigns recorded 0 infrastructure failure groups.
+Campaign exports and representative recorded evidence are saved under `/home/ubuntu/phase2-evidence/`.

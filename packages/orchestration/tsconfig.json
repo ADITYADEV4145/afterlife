@@ -9,6 +9,7 @@
   "references": [
     { "path": "../domain" },
     { "path": "../storage" },
+    { "path": "../experiments" },
     { "path": "../integrations" },
     { "path": "../agents" }
   ]

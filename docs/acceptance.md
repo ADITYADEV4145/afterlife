@@ -26,3 +26,35 @@ Local checks were completed on 2026-12-19. The live four-agent attempt stopped a
   - [x] Non-repeated completed operations guaranteed during recovery
 - [ ] **Live Four-Agent Run**
   - [ ] Attempt completed through all four agents (blocked at CHAOS by `RESOURCE_EXHAUSTED`; no retry)
+
+## Phase 02 — Systematic crash-consistency experiments
+
+Phase 02 local verification passed on 2026-12-19: typecheck, lint, Prettier check, build, 75/75
+unit tests, 2/2 integration tests, and 2/2 recovery tests. The final CLI fixture campaigns completed
+15 experiments and 30 attempts per variant:
+
+| Variant           | Violated experiments | Invariant violations | Application failure groups | Infrastructure failure groups |
+| :---------------- | -------------------: | -------------------: | -------------------------: | ----------------------------: |
+| `reference`       |                    0 |                    0 |                          0 |                             0 |
+| `seeded_teaching` |                   10 |                   56 |                         28 |                             0 |
+
+- [x] **Registered fixture and behavioral contract**
+  - [x] Reference and educational seeded variants use separate local application and payment-ledger databases
+  - [x] Versioned strict contract declares operations, outcomes, retry rules, recovery deadline, evidence, and all boundaries
+- [x] **Bounded deterministic planning**
+  - [x] Controls, reachable boundary interruptions, sequential duplicate, and synchronized concurrent double-submit are planned canonically
+  - [x] Experiment and attempt IDs are distinct; budgets and pinned seeds are validated
+- [x] **Owned-process execution and recovery**
+  - [x] Typed boundary handshakes persist observations and explicitly continue or terminate the owned fixture process
+  - [x] Recovery restarts the same fixture state; orphan processes are reconciled on worker resume
+  - [x] Worker SIGKILL recovery preserves completed experiment IDs and evidence digests
+- [x] **Deterministic invariants and evidence**
+  - [x] Seven invariant families are evaluated from validated snapshots; in-progress recovery is not confirmed early
+  - [x] Snapshot bundles, semantic failure groups, coverage formulas, and integrity-checked replay are persisted
+- [x] **Omega, CLI, and documentation**
+  - [x] ATLAS/CHAOS can prioritize only validated registered cases; deterministic code performs fixture actions
+  - [x] Plan, experiment, matrix, failures, replay, and evidence commands are available
+  - [x] Experiment, behavioral-contract, coverage, and replay documentation is present
+- [x] **Measured campaigns**
+  - [x] Reference campaign completed with zero violations
+  - [x] Seeded-teaching campaign completed with measured violations and failure groups

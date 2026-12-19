@@ -112,10 +112,132 @@ describe('AfterlifeStore & Migration Core', () => {
     expect(ledgerRows).toEqual([
       { version: 1, name: 'initial_schema' },
       { version: 2, name: 'durable_leases_artifact_versions_and_operation_attempts' },
+      { version: 3, name: 'systematic_checkout_experiment_journal' },
     ]);
     store2.close();
 
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('durably journals experiment plans, claims, events, process ownership, evaluations and recovery', () => {
+    const runId = seedRun();
+    const campaignId = randomUUID();
+    const experimentId = 'a'.repeat(64);
+    const now = validTimestamp;
+    store.saveExperimentCampaign({
+      id: campaignId,
+      runId,
+      fixtureId: 'checkout',
+      variant: 'reference',
+      contractVersion: '1.0.0',
+      fixtureRevision: validSha,
+      planDigest: 'b'.repeat(64),
+      planJson: { fixtureId: 'checkout', caseCount: 1 },
+      status: 'planned',
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.saveExperimentCase({
+      experimentId,
+      campaignId,
+      runId,
+      caseDigest: 'c'.repeat(64),
+      caseClass: 'control',
+      boundaryId: null,
+      status: 'planned',
+      planJson: { scenario: 'normal_success' },
+      activeAttemptId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const firstAttemptId = randomUUID();
+    const firstAttempt = store.beginExperimentCaseAttempt({
+      experimentId,
+      attemptId: firstAttemptId,
+      ownerId: 'worker-one',
+      startedAt: now,
+    });
+    expect(firstAttempt).toMatchObject({ attemptId: firstAttemptId, status: 'claimed' });
+    const ownerToken = randomUUID();
+    store.registerExperimentOwnedProcess({
+      attemptId: firstAttemptId,
+      pid: process.pid,
+      ownerToken,
+      executablePath: process.execPath,
+      startedAt: now,
+    });
+    store.appendExperimentCaseEvent({
+      eventId: randomUUID(),
+      attemptId: firstAttemptId,
+      occurredAt: now,
+      eventType: 'fixture_boundary_observed',
+      payload: { boundaryId: 'before_payment_commit' },
+    });
+    expect(store.listExperimentCaseEvents(firstAttemptId)).toHaveLength(1);
+    expect(store.listActiveExperimentOwnedProcesses(runId)).toMatchObject([
+      { attemptId: firstAttemptId, ownerToken, pid: process.pid },
+    ]);
+    store.markExperimentOwnedProcessStopped(firstAttemptId, process.pid, now);
+    store.interruptExperimentCaseAttempt({
+      attemptId: firstAttemptId,
+      ownerId: 'worker-one',
+      interruptedAt: now,
+      resultJson: { reason: 'worker_restarted' },
+    });
+    expect(store.getExperimentCase(experimentId)).toMatchObject({
+      status: 'planned',
+      activeAttemptId: null,
+    });
+
+    const secondAttemptId = randomUUID();
+    const secondAttempt = store.beginExperimentCaseAttempt({
+      experimentId,
+      attemptId: secondAttemptId,
+      ownerId: 'worker-two',
+      startedAt: now,
+    });
+    expect(secondAttempt).toMatchObject({ attemptNumber: 2, status: 'claimed' });
+    const evaluation = {
+      invariantId: 'I1' as const,
+      contractVersion: '1.0.0',
+      experimentId,
+      attemptId: secondAttemptId,
+      expected: { paymentCount: 1 },
+      observed: { paymentCount: 1 },
+      outcome: 'passed' as const,
+      explanation: 'One logical payment was recorded.',
+      evidenceReferences: ['artifact:synthetic'],
+    };
+    store.completeExperimentCaseAttempt({
+      attemptId: secondAttemptId,
+      experimentId,
+      ownerId: 'worker-two',
+      status: 'completed',
+      outcome: 'passed',
+      finishedAt: now,
+      resultJson: { outcome: 'passed' },
+      artifactId: null,
+      artifactDigest: null,
+      evaluations: [
+        {
+          evaluationId: randomUUID(),
+          attemptId: secondAttemptId,
+          invariantId: 'I1',
+          outcome: 'passed',
+          payload: evaluation,
+        },
+      ],
+      finalCaseStatus: 'completed',
+    });
+    expect(store.getExperimentCase(experimentId)).toMatchObject({ status: 'completed' });
+    expect(store.listExperimentCaseAttempts(experimentId)).toMatchObject([
+      { attemptId: firstAttemptId, status: 'interrupted' },
+      { attemptId: secondAttemptId, status: 'completed', outcome: 'passed' },
+    ]);
+    expect(store.listExperimentInvariantEvaluations(campaignId)).toMatchObject([
+      { attemptId: secondAttemptId, invariantId: 'I1', outcome: 'passed' },
+    ]);
   });
 
   it('supports typed round-trips for projects, runs, checkpoints, and other records with Zod validation', () => {
