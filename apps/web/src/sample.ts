@@ -63,6 +63,7 @@ const run: Run = {
       task: 'Interrupt after authorization',
       completed: 1,
       action: 'Recorded a missing order',
+      observedAt: '2026-12-19T02:00:06Z',
       handoff: null,
       waitingReason: null,
       evidence,

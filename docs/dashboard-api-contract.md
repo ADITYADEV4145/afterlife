@@ -94,3 +94,5 @@ Dispatch uses the selected run’s persisted Morning Report. There is no send, p
 Optional experiment fields are `agentRunId`, `reproductionFrequency: { reproduced, attempted }` (nonnegative counts, with reproduced no greater than attempted), and `snapshotDifferences` (recorded descriptions). If omitted, the dashboard does not infer them.
 
 The execution trace recognizes `application_interrupted`, `application_recovered`, and `incident_resolved` in persisted sequence order. Resolution is shown only when its event cites evidence. Process recovery and incident resolution are separate observations.
+
+Agent summaries may include an ISO 8601 `observedAt` timestamp. When omitted, the topology shows that observation time was not recorded; it does not substitute the run start or an unrelated event timestamp.

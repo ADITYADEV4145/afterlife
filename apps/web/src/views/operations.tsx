@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Status, Panel, Empty, Metric } from '../ui';
+import { Status, Panel, Empty, Metric, Icon } from '../ui';
 import type {
   Project,
   Run,
@@ -389,10 +389,7 @@ export function Experiments({
           <p>Outcomes by boundary and invariant. Missing evaluations are not passes.</p>
         </div>
       </header>
-      <div
-        className="toolbar"
-        style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}
-      >
+      <div className="experiment-filters">
         <input
           type="text"
           placeholder="Filter class..."
@@ -481,8 +478,8 @@ export function Experiments({
           }
         />
       ) : (
-        <div className="evidence-table" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+        <div className="table-scroll" role="region" aria-label="Experiment results" tabIndex={0}>
+          <table className="experiment-matrix">
             <thead>
               <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
                 <th style={{ padding: '8px' }}>ID</th>
@@ -563,6 +560,10 @@ export function Experiments({
               {selectedCell.revision}
             </p>
             <p>
+              <strong>Class:</strong> {selectedCell.class} · <strong>Boundary:</strong>{' '}
+              {selectedCell.boundary}
+            </p>
+            <p>
               <strong>Snapshot differences:</strong>{' '}
               {selectedCell.snapshotDifferences?.join('; ') || 'Not recorded'}
             </p>
@@ -605,6 +606,20 @@ export function Experiments({
   );
 }
 
+const severityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+
+function Severity({ value }: { value: string }) {
+  const rank = severityRank[value.toLowerCase()] ?? 0;
+  return (
+    <span
+      className="severity-chip"
+      data-tone={rank >= 3 ? 'danger' : rank === 2 ? 'warning' : rank === 1 ? 'info' : 'neutral'}
+    >
+      {value}
+    </span>
+  );
+}
+
 export function Incidents({
   incidents,
   link,
@@ -628,14 +643,21 @@ export function Incidents({
           .toLowerCase()
           .includes(query.trim().toLowerCase())
     )
-    .sort((a, b) => (descending ? -1 : 1) * a[sort].localeCompare(b[sort]));
+    .sort((a, b) => {
+      const rank =
+        (severityRank[a.severity.toLowerCase()] ?? 0) -
+        (severityRank[b.severity.toLowerCase()] ?? 0);
+      return (
+        (descending ? -1 : 1) * ((sort === 'severity' ? rank : 0) || a[sort].localeCompare(b[sort]))
+      );
+    });
   const selected = selectedId ? incidents.find((item) => item.id === selectedId) : visible[0];
   function orderBy(field: 'title' | 'severity') {
-    setDescending(sort === field && !descending);
+    setDescending(sort === field ? !descending : field === 'severity');
     setSort(field);
   }
   return (
-    <div className="stack">
+    <div className="stack incident-explorer">
       <header className="page-head">
         <div>
           <div className="eyebrow">Investigation / persisted evidence</div>
@@ -650,11 +672,12 @@ export function Incidents({
         />
       ) : (
         <div className="stack">
-          <div className="row">
+          <div className="incident-filters">
             <label className="filter-field">
               Find incident
               <input
                 type="search"
+                placeholder="Search title, invariant, fingerprint"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -669,7 +692,7 @@ export function Incidents({
               </select>
             </label>
           </div>
-          <div className="table-scroll">
+          <div className="table-scroll incident-table">
             <table aria-label="Recorded incidents">
               <thead>
                 <tr>
@@ -683,6 +706,9 @@ export function Incidents({
                     >
                       <button onClick={() => orderBy(field)}>
                         {field === 'title' ? 'Incident' : 'Severity'}
+                        <span aria-hidden="true">
+                          {sort === field ? (descending ? '↓' : '↑') : '↕'}
+                        </span>
                       </button>
                     </th>
                   ))}
@@ -690,7 +716,7 @@ export function Incidents({
               </thead>
               <tbody>
                 {visible.map((item) => (
-                  <tr key={item.id}>
+                  <tr key={item.id} data-selected={item.id === selected?.id}>
                     <td>
                       <a
                         href={link('incidents', item.id)}
@@ -699,7 +725,9 @@ export function Incidents({
                         {item.title}
                       </a>
                     </td>
-                    <td>{item.severity}</td>
+                    <td>
+                      <Severity value={item.severity} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -709,28 +737,55 @@ export function Incidents({
           {selectedId && !selected && (
             <p role="status">The requested incident was not recorded for this run.</p>
           )}
-          {(selected ? [selected] : []).map((inc) => (
-            <Panel key={inc.id} title={`${inc.title} [Severity: ${inc.severity}]`}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {selected && (
+            <article className="incident-detail" aria-labelledby="incident-title">
+              <header className="incident-detail-header">
                 <div>
-                  <strong>Reason:</strong> {inc.severityReason}
+                  <p className="eyebrow">Incident record</p>
+                  <h2 id="incident-title">{selected.title}</h2>
+                </div>
+                <Severity value={selected.severity} />
+              </header>
+              <p className="incident-lede">{selected.severityReason}</p>
+              <div className="incident-findings">
+                <section>
+                  <h3>Affected invariant</h3>
+                  <p>{selected.invariant}</p>
+                </section>
+                <section>
+                  <h3>Reproduction</h3>
+                  <p>{selected.reproduction}</p>
+                </section>
+              </div>
+              <dl className="incident-meta">
+                <div>
+                  <dt>Fingerprint</dt>
+                  <dd>
+                    <code>{selected.fingerprint}</code>
+                  </dd>
                 </div>
                 <div>
-                  <strong>Fingerprint:</strong> <code>{inc.fingerprint}</code>
+                  <dt>Original revision</dt>
+                  <dd>
+                    <code>{selected.originalRevision}</code>
+                  </dd>
                 </div>
                 <div>
-                  <strong>Invariant:</strong> {inc.invariant}
+                  <dt>Candidate revision</dt>
+                  <dd>
+                    <code>{selected.candidateRevision ?? 'Not recorded'}</code>
+                  </dd>
                 </div>
+              </dl>
+              <footer className="incident-detail-footer">
                 <div>
-                  <strong>Reproduction:</strong> {inc.reproduction}
-                </div>
-                <div>
-                  <strong>Evidence:</strong>{' '}
-                  {inc.evidence.length
-                    ? inc.evidence.map((id) => {
+                  <h3>Evidence artifacts</h3>
+                  {selected.evidence.length ? (
+                    <ul>
+                      {selected.evidence.map((id) => {
                         const url = artifact(id);
                         return (
-                          <div key={id}>
+                          <li key={id}>
                             {url ? (
                               <a href={url} download>
                                 {id}
@@ -738,34 +793,21 @@ export function Incidents({
                             ) : (
                               <code>{id} (unavailable)</code>
                             )}
-                          </div>
+                          </li>
                         );
-                      })
-                    : 'None recorded'}
+                      })}
+                    </ul>
+                  ) : (
+                    <p>None recorded</p>
+                  )}
                 </div>
-                <div>
-                  <strong>Original revision:</strong> <code>{inc.originalRevision}</code> ·{' '}
-                  <strong>Candidate:</strong>{' '}
-                  <code>{inc.candidateRevision ?? 'Not evaluated'}</code>
-                </div>
-                <div style={{ marginTop: '8px' }}>
-                  <a
-                    href={link('replay', inc.id)}
-                    style={{
-                      padding: '6px 12px',
-                      background: 'var(--accent, #3b82f6)',
-                      color: '#fff',
-                      borderRadius: '4px',
-                      textDecoration: 'none',
-                      display: 'inline-block',
-                    }}
-                  >
-                    Open recorded replay
-                  </a>
-                </div>
-              </div>
-            </Panel>
-          ))}
+                <a className="button incident-replay" href={link('replay', selected.id)}>
+                  <Icon name="play" size={14} />
+                  Open recorded replay
+                </a>
+              </footer>
+            </article>
+          )}
         </div>
       )}
     </div>

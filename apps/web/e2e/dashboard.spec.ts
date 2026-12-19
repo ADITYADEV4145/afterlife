@@ -86,13 +86,17 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
 }) => {
   await page.goto('/');
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  const skipLink = page.getByRole('link', { name: 'Skip to content' });
+  await expect(skipLink).toBeAttached();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  await expect(skipLink).toBeFocused();
   await expect(page.getByRole('heading', { name: /Operations Overview/ })).toBeVisible();
   await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();
   await page.getByRole('link', { name: 'Agent Topology' }).click();
   await expect(page.getByRole('heading', { name: 'Persisted agent observations' })).toBeVisible();
+  await expect(page.getByText('Last observed: 02:00:06 UTC')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'React Flow' })).toBeVisible();
   await page.getByRole('link', { name: 'Experiments' }).click();
   await page.getByRole('button', { name: /: violated$/ }).click();
   await expect(page.getByText('Snapshot differences:')).toBeVisible();
@@ -106,7 +110,16 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await expect(page.getByText('No incidents match these filters.')).toBeVisible();
   await search.clear();
   await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();
+  await page.getByRole('button', { name: 'Severity', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'Severity' })).toHaveAttribute(
+    'aria-sort',
+    'descending'
+  );
+  await page.getByRole('combobox', { name: 'Severity', exact: true }).selectOption('high');
+  await expect(page.getByRole('article').getByText('high', { exact: true })).toBeVisible();
   await expect(page.getByText('EXECUTION TRACE / RECOVERY OBSERVED')).toBeVisible();
+  await expect(page.getByText('Process interrupted')).toBeVisible();
+  await expect(page.getByText('Process recovered')).toBeVisible();
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Control plane readiness' })).toBeVisible();
   await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
@@ -124,6 +137,16 @@ for (const [size, width, height] of [
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width
       );
+      expect(await page.locator('main').evaluate((main) => main.scrollWidth)).toBeLessThanOrEqual(
+        await page.locator('main').evaluate((main) => main.clientWidth)
+      );
+      if (size === 'mobile') {
+        const navTargets = await page
+          .getByRole('navigation')
+          .getByRole('link')
+          .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
+        expect(Math.min(...navTargets)).toBeGreaterThanOrEqual(38);
+      }
       if (process.env.SCREENSHOT_DIR)
         await page.screenshot({
           path: join(process.env.SCREENSHOT_DIR, name + '-' + size + '.png'),
@@ -169,6 +192,7 @@ for (const [size, width, height] of [
     ] as const) {
       await page.goto('/?sample=1&view=' + view);
       await expect(page.getByRole('heading', { name: new RegExp(heading) }).first()).toBeVisible();
+      if (view === 'topology') await expect(page.locator('.agent-node')).toHaveCount(4);
       await screenshot(view + '-sample');
     }
     expect(errors).toEqual([]);

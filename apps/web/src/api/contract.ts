@@ -92,6 +92,7 @@ export const runSchema = z.object({
         handoff: z.string().nullable(),
         waitingReason: z.string().nullable(),
         evidence: identifier.nullable(),
+        observedAt: timestamp.optional(),
       })
     )
     .max(4),
