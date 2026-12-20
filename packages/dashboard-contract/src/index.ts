@@ -236,6 +236,18 @@ export const replaySchema = z.object({
 });
 export type Replay = z.infer<typeof replaySchema>;
 
+export const repairLifecycleStateSchema = z.enum([
+  'PROPOSED',
+  'GENERATING',
+  'ANALYZING',
+  'REPLAYING',
+  'REJECTED',
+  'VERIFIED',
+  'INCONCLUSIVE',
+  'BLOCKED',
+  'NEEDS_HUMAN_REVIEW',
+]);
+
 export const candidateSchema = z.object({
   id: z.string(),
   incidentId: z.string(),
@@ -259,8 +271,62 @@ export const candidateSchema = z.object({
   reviewBundle: z.string().optional(),
   patch: z.string().optional(),
   vortex: z.string().optional(),
+  lifecycleState: repairLifecycleStateSchema.optional(),
 });
 export type Candidate = z.infer<typeof candidateSchema>;
+
+export const repairHistorySchema = z.object({
+  runId: z.string(),
+  workflows: z.array(
+    z.object({
+      taskId: z.string(),
+      runId: z.string(),
+      origin: z.enum(['live', 'fixture_test', 'recorded_replay', 'unknown']),
+      candidates: z.array(
+        z.object({
+          candidateId: z.string(),
+          origin: z.enum(['live', 'fixture_test', 'recorded_replay', 'unknown']),
+          startedAt: timestamp.nullable(),
+          lifecycleTransitions: z.array(
+            z.object({
+              from: repairLifecycleStateSchema.nullable(),
+              to: repairLifecycleStateSchema,
+              occurredAt: timestamp,
+              reasonCodes: z.array(z.string()),
+            })
+          ),
+          checks: z.array(z.object({ name: z.string(), status: z.string() })),
+          blockingReasons: z.array(z.string()),
+          phoenixCitationReview: z
+            .object({
+              droppedSourceReferences: z.array(z.object({ index: count, code: z.string() })),
+              droppedFacts: z.array(z.object({ index: count, code: z.string() })),
+            })
+            .nullable(),
+          tirionOperations: z.array(
+            z.object({
+              operationName: z.string(),
+              status: z.string(),
+              classification: z.string().nullable(),
+              durationMs: count.nullable(),
+            })
+          ),
+          evidenceReturnedToTirion: z.union([
+            z.array(
+              z.object({
+                operationName: z.string(),
+                name: z.string().max(64),
+                digestSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+              })
+            ),
+            z.literal('none'),
+          ]),
+        })
+      ),
+    })
+  ),
+});
+export type RepairHistory = z.infer<typeof repairHistorySchema>;
 
 export const candidateQualitySchema = z.object({
   candidateId: z.string(),

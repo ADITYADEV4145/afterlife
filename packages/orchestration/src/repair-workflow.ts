@@ -41,6 +41,10 @@ import {
   repairEvidencePackageSchema,
   repairTaskSchema,
   repairDigest,
+  repairArtifactsAreAvailable,
+  repairCandidateOriginIsIdentified,
+  recordRepairCandidateLifecycleState,
+  repairLifecycleStateForDecision,
   PhoenixEvidenceError,
   readLokiManifest,
   runDurableStep,
@@ -1210,10 +1214,29 @@ function deterministicDecision(
   candidate: RepairCandidateResult,
   task: RepairTask,
   evidenceIntegrity: boolean,
-  argusReviewOutcome: 'passed' | 'failed' | 'inconclusive'
+  argusReviewOutcome: 'passed' | 'failed' | 'inconclusive',
+  options: ExecuteRepairWorkflowOptions
 ) {
   const replay = candidate.replay;
   return decideRepairOutcome({
+    originIdentified: repairCandidateOriginIsIdentified({
+      executionMode: options.run.executionMode,
+      task,
+      runId: options.run.id,
+      candidateId: candidate.candidate?.candidateId ?? null,
+      fixtureLabel: candidate.fixtureLabel,
+      patchArtifact: candidate.patchArtifact,
+      store: options.store,
+      artifactStore: options.artifactStore,
+    }),
+    requiredArtifactsAvailable:
+      candidate.patchArtifact !== null &&
+      repairArtifactsAreAvailable({
+        record: candidate,
+        runId: options.run.id,
+        store: options.store,
+        artifactStore: options.artifactStore,
+      }),
     sourceRevisionMatches:
       candidate.candidate?.baselineCommit === task.sourceRevision &&
       candidate.candidate.sourceRevision === task.sourceRevision,
@@ -1287,11 +1310,30 @@ function makeFinalizeTool(options: ExecuteRepairWorkflowOptions, task: RepairTas
           : validateArgusReview(argusOutput, goodCandidate, task, evidenceIntegrity);
       const candidates = candidateEngine.candidates.map((candidate) => {
         if (candidate.candidate?.candidateKind !== 'good') return candidate;
+        const verdict = deterministicDecision(
+          candidate,
+          task,
+          evidenceIntegrity,
+          reviewOutcome,
+          options
+        );
         return {
           ...candidate,
-          verdict: deterministicDecision(candidate, task, evidenceIntegrity, reviewOutcome),
+          verdict,
+          lifecycleState: repairLifecycleStateForDecision(verdict.verdict),
         };
       });
+      for (const candidate of candidates) {
+        const candidateId = candidate.candidate?.candidateId;
+        if (candidateId === undefined) continue;
+        recordRepairCandidateLifecycleState(
+          options.store,
+          task.taskId,
+          candidateId,
+          repairLifecycleStateForDecision(candidate.verdict.verdict),
+          candidate.verdict.blockingReasons
+        );
+      }
       const decisions = candidates.map((candidate) => ({
         candidateId: candidate.candidate?.candidateId ?? null,
         kind: candidate.candidate?.candidateKind ?? null,

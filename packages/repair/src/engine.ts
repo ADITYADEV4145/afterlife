@@ -35,7 +35,13 @@ import {
   type RepairTask,
 } from './contracts.js';
 import { PhoenixEvidenceError } from './errors.js';
-import { decideRepairOutcome, type RepairDecisionResult } from './policy.js';
+import {
+  decideRepairOutcome,
+  isRepairLifecycleState,
+  repairLifecycleStateForDecision,
+  type RepairDecisionResult,
+  type RepairLifecycleState,
+} from './policy.js';
 import {
   applyLokiFixturePatch,
   applyDeliberatelyBadFixtureCandidate,
@@ -54,12 +60,15 @@ import { verificationFixtureDigestDifferences } from './loki.js';
 import {
   buildCandidateAndRunBaselineRegression,
   prepareCandidateWorkspaceDependencies,
+  repairArtifactsAreAvailable,
+  repairCandidateOriginIsIdentified,
   rebuildCandidateAndRunRegression,
   runExistingCandidateTests,
   type CandidateCommandEvidence,
   type ExistingTestEvidence,
   type RegressionEvidence,
 } from './verification.js';
+import { recordRepairCandidateLifecycleState } from './lifecycle.js';
 
 export const TIRION_STOP_INSTRUCTIONS =
   'Do not run commands or tests; AFTERLIFE runs verification independently. Edit only the allowed files. When your edits are complete, reply DONE and stop.';
@@ -77,7 +86,19 @@ export const TIRION_CANDIDATE_PROMPT_PREFIX =
 export function buildTirionCandidatePrompt(
   phoenixAnalysis: RepairCandidateEngineOptions['phoenixAnalysis']
 ): string {
-  return `${TIRION_CANDIDATE_PROMPT_PREFIX}${JSON.stringify(phoenixAnalysis ?? {})} ${TIRION_STOP_INSTRUCTIONS}`;
+  return buildTirionCandidatePromptSections(phoenixAnalysis)
+    .map((section) => section.text)
+    .join('');
+}
+
+export function buildTirionCandidatePromptSections(
+  phoenixAnalysis: RepairCandidateEngineOptions['phoenixAnalysis']
+): readonly { readonly name: string; readonly text: string }[] {
+  return [
+    { name: 'candidate_repair_instructions', text: TIRION_CANDIDATE_PROMPT_PREFIX },
+    { name: 'phoenix_analysis', text: JSON.stringify(phoenixAnalysis ?? {}) },
+    { name: 'stop_instructions', text: ` ${TIRION_STOP_INSTRUCTIONS}` },
+  ];
 }
 
 export interface RepairCandidateEngineOptions {
@@ -151,6 +172,7 @@ export interface RepairCandidateResult {
   readonly verdict: RepairDecisionResult;
   readonly patchArtifact: RepairArtifactReference | null;
   readonly ambiguousExternalOperations: number;
+  readonly lifecycleState?: RepairLifecycleState;
 }
 
 export interface RepairCandidateEngineResult {
@@ -413,8 +435,13 @@ async function runTirionOperation(input: {
   readonly operationName: string;
   readonly candidate: CandidateWorkspaceMetadata;
   readonly prompt: string;
+  readonly promptSections: readonly { readonly name: string; readonly text: string }[];
 }): Promise<{ readonly status: 'completed' | 'failed' | 'ambiguous' | 'unavailable' }> {
   const maxModelRequests = input.options.tirionMaxModelRequests ?? 8;
+  const promptSections = input.promptSections.map((section) => ({
+    name: section.name,
+    digestSha256: createHash('sha256').update(section.text).digest('hex'),
+  }));
   const latest = input.options.store.getLatestExternalOperation(input.options.run.id, input.key);
   if (latest?.status === 'completed') return { status: 'completed' };
   if (
@@ -460,6 +487,7 @@ async function runTirionOperation(input: {
       payload: {
         candidateId: input.candidate.candidateId,
         tirionMaxModelRequests: maxModelRequests,
+        evidenceReturnedToTirion: promptSections,
       },
     })
   );
@@ -467,6 +495,7 @@ async function runTirionOperation(input: {
   if (operation.disposition === 'already_completed') return { status: 'completed' };
   if (operation.disposition === 'skipped') return { status: 'unavailable' };
   input.options.assertLease?.();
+  const startedAt = Date.now();
   const result = await input.options.tirionAdapter.run({
     workspace: input.candidate.workspacePath,
     prompt: input.prompt,
@@ -478,10 +507,16 @@ async function runTirionOperation(input: {
     ...(input.options.signal === undefined ? {} : { signal: input.options.signal }),
   });
   input.options.assertLease?.();
+  const tirionResult = {
+    classification: result.classification,
+    durationMs: Math.max(0, Date.now() - startedAt),
+    modelRequests: result.modelRequests,
+  };
   if (result.classification === 'success') {
     input.options.store.transitionExternalOperation(operation.operation.id, 'completed', {
       evidenceReferences:
         result.sessionId === undefined ? [] : [`tirion-session:${result.sessionId}`],
+      payload: { ...operation.operation.payload, tirionResult },
     });
     return { status: 'completed' };
   }
@@ -490,6 +525,7 @@ async function runTirionOperation(input: {
       classification: result.classification,
       exitCode: result.exitCode,
     },
+    payload: { ...operation.operation.payload, tirionResult },
   });
   return { status: 'failed' };
 }
@@ -508,13 +544,17 @@ function evidenceOutcome(
   vortex: TirionVortexStatus | null,
   sourceRevisionMatches: boolean,
   evidenceIntegrity: boolean,
-  ambiguousExternalOperations = 0
+  ambiguousExternalOperations: number,
+  originIdentified: boolean,
+  requiredArtifactsAvailable: boolean
 ): RepairDecisionResult {
   const originalExperiments = replay?.originalFailureCases ?? { passed: 0, total: 0 };
   const controls = replay?.controls ?? { passed: 0, total: 0 };
   const boundaryCases = replay?.boundaryCases ?? { passed: 0, total: 0 };
   const scopeOutcome = audit === null ? 'inconclusive' : audit.accepted ? 'passed' : 'failed';
   return decideRepairOutcome({
+    originIdentified,
+    requiredArtifactsAvailable,
     sourceRevisionMatches,
     scopeOutcome,
     baselineRegression:
@@ -900,7 +940,19 @@ async function prepareCandidate(
         createdAt: input.task.createdAt,
       })
     );
+    recordRepairCandidateLifecycleState(
+      input.store,
+      input.task.taskId,
+      candidate.candidateId,
+      'PROPOSED'
+    );
     if (input.run.executionMode === 'fixture_test') {
+      recordRepairCandidateLifecycleState(
+        input.store,
+        input.task.taskId,
+        candidate.candidateId,
+        'GENERATING'
+      );
       await writeFixtureRegressionTest({ candidate, repoRoot: input.repoRoot });
       return {
         candidate,
@@ -922,12 +974,21 @@ async function prepareCandidate(
         regressionTestDigest: null,
       };
     }
+    recordRepairCandidateLifecycleState(
+      input.store,
+      input.task.taskId,
+      candidate.candidateId,
+      'GENERATING'
+    );
     const operation = await runTirionOperation({
       options: input,
       key: `repair:${input.task.taskId}:${candidate.candidateId}:regression`,
       operationName: 'repair_regression_test_generation',
       candidate,
       prompt: TIRION_REGRESSION_TEST_PROMPT,
+      promptSections: [
+        { name: 'regression_test_instructions', text: TIRION_REGRESSION_TEST_PROMPT },
+      ],
     });
     const testPath = resolve(
       candidate.workspacePath,
@@ -1126,6 +1187,7 @@ async function generateCandidate(
       operationName: 'repair_candidate_generation',
       candidate,
       prompt: buildTirionCandidatePrompt(input.phoenixAnalysis),
+      promptSections: buildTirionCandidatePromptSections(input.phoenixAnalysis),
     });
     return {
       status: operation.status === 'completed' ? ('applied' as const) : ('blocked' as const),
@@ -1493,6 +1555,51 @@ function sourceRevisionMatches(candidate: CandidateWorkspaceMetadata, task: Repa
   );
 }
 
+function candidateVerificationGates(
+  input: RepairCandidateEngineOptions,
+  candidate: CandidateWorkspaceMetadata,
+  patchArtifact: RepairArtifactReference | null,
+  verificationRecord: unknown
+): { readonly originIdentified: boolean; readonly requiredArtifactsAvailable: boolean } {
+  return {
+    originIdentified: repairCandidateOriginIsIdentified({
+      executionMode: input.run.executionMode,
+      task: input.task,
+      runId: input.run.id,
+      candidateId: candidate.candidateId,
+      fixtureLabel: candidate.fixtureLabel,
+      patchArtifact,
+      store: input.store,
+      artifactStore: input.artifactStore,
+    }),
+    requiredArtifactsAvailable:
+      patchArtifact !== null &&
+      repairArtifactsAreAvailable({
+        record: verificationRecord,
+        runId: input.run.id,
+        store: input.store,
+        artifactStore: input.artifactStore,
+      }),
+  };
+}
+
+function recordCandidateDecisionState(
+  input: RepairCandidateEngineOptions,
+  taskId: string,
+  candidateId: string,
+  kind: FixtureCandidateKind,
+  verdict: RepairDecisionResult
+): void {
+  if (kind === 'good') return;
+  recordRepairCandidateLifecycleState(
+    input.store,
+    taskId,
+    candidateId,
+    repairLifecycleStateForDecision(verdict.verdict),
+    verdict.blockingReasons
+  );
+}
+
 function candidateResultSchema(value: unknown): RepairCandidateResult {
   const entry = asRecord(value);
   const candidate =
@@ -1516,6 +1623,9 @@ function candidateResultSchema(value: unknown): RepairCandidateResult {
     verdict: entry.verdict as RepairDecisionResult,
     patchArtifact: (entry.patchArtifact as RepairArtifactReference | null) ?? null,
     ambiguousExternalOperations: Number(entry.ambiguousExternalOperations ?? 0),
+    ...(isRepairLifecycleState(entry.lifecycleState)
+      ? { lifecycleState: entry.lifecycleState }
+      : {}),
   };
 }
 
@@ -1564,6 +1674,8 @@ export async function executeRepairCandidates(
         sonar: null,
         vortex: null,
         verdict: decideRepairOutcome({
+          originIdentified: false,
+          requiredArtifactsAvailable: false,
           sourceRevisionMatches: false,
           scopeOutcome: 'inconclusive',
           baselineRegression: 'not_run',
@@ -1584,9 +1696,23 @@ export async function executeRepairCandidates(
     }
     const candidate = prepared.result.candidate;
     assertCandidateWorkspaceIdentity(candidate, input.repoRoot);
+    recordRepairCandidateLifecycleState(
+      input.store,
+      task.taskId,
+      candidate.candidateId,
+      'PROPOSED'
+    );
     if (kind === 'good' || kind.startsWith('loki_')) {
       const baselineStep = await checkBaseline(input, candidate, kind);
       if (baselineStep.result !== null) baseline = baselineStep.result.regression;
+    }
+    if (task.executionMode !== 'recorded_replay') {
+      recordRepairCandidateLifecycleState(
+        input.store,
+        task.taskId,
+        candidate.candidateId,
+        'GENERATING'
+      );
     }
     const generation = await generateCandidate(input, candidate, kind, baseline);
     const auditStep = await auditCandidate(
@@ -1597,6 +1723,23 @@ export async function executeRepairCandidates(
     );
     const audit = auditStep.result?.audit ?? null;
     if (audit === null) {
+      const verdict = decideRepairOutcome({
+        originIdentified: false,
+        requiredArtifactsAvailable: true,
+        sourceRevisionMatches: false,
+        scopeOutcome: 'inconclusive',
+        baselineRegression: 'not_run',
+        candidateRegression: 'not_run',
+        existingTests: 'not_run',
+        originalExperiments: { passed: 0, total: 0 },
+        controls: { passed: 0, total: 0 },
+        boundaryCases: { passed: 0, total: 0 },
+        evidenceIntegrity: 'failed',
+        sonarStatus: 'unknown',
+        vortexStatus: 'unknown',
+        ambiguousExternalOperations: 1,
+      });
+      recordCandidateDecisionState(input, task.taskId, candidate.candidateId, kind, verdict);
       results.push({
         candidate,
         fixtureLabel: candidate.fixtureLabel,
@@ -1611,20 +1754,7 @@ export async function executeRepairCandidates(
         replay: null,
         sonar: null,
         vortex: null,
-        verdict: decideRepairOutcome({
-          sourceRevisionMatches: false,
-          scopeOutcome: 'inconclusive',
-          baselineRegression: 'not_run',
-          candidateRegression: 'not_run',
-          existingTests: 'not_run',
-          originalExperiments: { passed: 0, total: 0 },
-          controls: { passed: 0, total: 0 },
-          boundaryCases: { passed: 0, total: 0 },
-          evidenceIntegrity: 'failed',
-          sonarStatus: 'unknown',
-          vortexStatus: 'unknown',
-          ambiguousExternalOperations: 1,
-        }),
+        verdict,
         patchArtifact: null,
         ambiguousExternalOperations: 1,
       });
@@ -1650,6 +1780,11 @@ export async function executeRepairCandidates(
         repairEvidenceIsIntact(input.evidencePackage) &&
         createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256 &&
         verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
+      const verificationGates = candidateVerificationGates(input, candidate, patchArtifact, {
+        patchArtifact,
+        audit,
+        evidenceIntegrity,
+      });
       const verdict = evidenceOutcome(
         baselineEvidence,
         { outcome: 'not_run', command: emptyCommandEvidence() },
@@ -1659,8 +1794,12 @@ export async function executeRepairCandidates(
         null,
         null,
         sourceRevisionMatches(candidate, task),
-        evidenceIntegrity
+        evidenceIntegrity,
+        0,
+        verificationGates.originIdentified,
+        verificationGates.requiredArtifactsAvailable
       );
+      recordCandidateDecisionState(input, task.taskId, candidate.candidateId, kind, verdict);
       results.push({
         candidate,
         fixtureLabel: candidate.fixtureLabel,
@@ -1686,6 +1825,26 @@ export async function executeRepairCandidates(
         repairEvidenceIsIntact(input.evidencePackage) &&
         createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256 &&
         verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
+      const verificationGates = candidateVerificationGates(input, candidate, patchArtifact, {
+        patchArtifact,
+        audit,
+        evidenceIntegrity,
+      });
+      const verdict = evidenceOutcome(
+        baseline,
+        { outcome: 'not_run', command: emptyCommandEvidence() },
+        null,
+        null,
+        audit,
+        null,
+        null,
+        sourceRevisionMatches(candidate, task),
+        evidenceIntegrity,
+        (generationAmbiguous ? 1 : 0) + (prepared.result.externalAmbiguous ? 1 : 0),
+        verificationGates.originIdentified,
+        verificationGates.requiredArtifactsAvailable
+      );
+      recordCandidateDecisionState(input, task.taskId, candidate.candidateId, kind, verdict);
       results.push({
         candidate,
         fixtureLabel: candidate.fixtureLabel,
@@ -1698,18 +1857,7 @@ export async function executeRepairCandidates(
         sonar: null,
         vortex: null,
         evidenceIntegrity,
-        verdict: evidenceOutcome(
-          baseline,
-          { outcome: 'not_run', command: emptyCommandEvidence() },
-          null,
-          null,
-          audit,
-          null,
-          null,
-          sourceRevisionMatches(candidate, task),
-          evidenceIntegrity,
-          (generationAmbiguous ? 1 : 0) + (prepared.result.externalAmbiguous ? 1 : 0)
-        ),
+        verdict,
         patchArtifact,
         ambiguousExternalOperations:
           (generationAmbiguous ? 1 : 0) + (prepared.result.externalAmbiguous ? 1 : 0),
@@ -1723,14 +1871,51 @@ export async function executeRepairCandidates(
       audit,
       prepared.result.regressionTestDigest
     );
+    recordRepairCandidateLifecycleState(
+      input.store,
+      task.taskId,
+      candidate.candidateId,
+      'REPLAYING'
+    );
     const replay = await runReplayStep(input, candidate, kind, verified.regression);
-    const quality = await runQualityStep(input, candidate, kind);
+    recordRepairCandidateLifecycleState(
+      input.store,
+      task.taskId,
+      candidate.candidateId,
+      'ANALYZING'
+    );
     const diffDigestIntact =
       createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256;
     const evidenceIntegrity =
       repairEvidenceIsIntact(input.evidencePackage) &&
       diffDigestIntact &&
       verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
+    const verificationRecord = {
+      patchArtifact,
+      audit: verified.finalScopeAudit,
+      baseline,
+      verified,
+      replay,
+      evidenceIntegrity,
+    };
+    const verificationGates = candidateVerificationGates(
+      input,
+      candidate,
+      patchArtifact,
+      verificationRecord
+    );
+    const quality =
+      verificationGates.originIdentified && verificationGates.requiredArtifactsAvailable
+        ? await runQualityStep(input, candidate, kind)
+        : {
+            sonar: {
+              status: 'unknown' as const,
+              projectKey: '',
+              expectedRevision: candidate.baselineCommit,
+            },
+            vortex: { status: 'unavailable' as const },
+            ambiguousExternalOperations: 0,
+          };
     const verdict = evidenceOutcome(
       baseline,
       verified.regression,
@@ -1743,8 +1928,11 @@ export async function executeRepairCandidates(
       evidenceIntegrity,
       quality.ambiguousExternalOperations +
         (generation.result?.externalAmbiguous === true ? 1 : 0) +
-        (prepared.result.externalAmbiguous ? 1 : 0)
+        (prepared.result.externalAmbiguous ? 1 : 0),
+      verificationGates.originIdentified,
+      verificationGates.requiredArtifactsAvailable
     );
+    recordCandidateDecisionState(input, task.taskId, candidate.candidateId, kind, verdict);
     results.push({
       candidate,
       fixtureLabel: candidate.fixtureLabel,
@@ -1771,7 +1959,22 @@ export async function executeRepairCandidates(
     executionMode: input.run.executionMode,
     artifactLabel: input.run.executionMode === 'fixture_test' ? 'fixture' : null,
     taskId: task.taskId,
-    candidates: results.map(candidateResultSchema),
+    candidates: results.map((result) => {
+      const candidate = candidateResultSchema(result);
+      const candidateId = candidate.candidate?.candidateId;
+      if (candidateId === undefined) return candidate;
+      const latestState = input.store
+        .listRepairWorkflowEvents(task.taskId)
+        .filter(
+          (event) =>
+            event.eventType === 'repair.candidate.state_changed' &&
+            event.payload.candidateId === candidateId
+        )
+        .at(-1)?.payload.to;
+      return isRepairLifecycleState(latestState)
+        ? { ...candidate, lifecycleState: latestState }
+        : candidate;
+    }),
     modelCallsUsed:
       input.run.executionMode === 'live'
         ? input.store

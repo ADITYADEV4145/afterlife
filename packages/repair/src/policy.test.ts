@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { decideRepairOutcome, type RepairVerificationInput } from './policy.js';
+import {
+  decideRepairOutcome,
+  repairLifecycleStateForDecision,
+  type RepairDecision,
+  type RepairVerificationInput,
+} from './policy.js';
 
 const completeEvidence: RepairVerificationInput = {
+  originIdentified: true,
+  requiredArtifactsAvailable: true,
   sourceRevisionMatches: true,
   scopeOutcome: 'passed',
   baselineRegression: 'expected_failure',
@@ -18,6 +25,41 @@ const completeEvidence: RepairVerificationInput = {
 };
 
 describe('deterministic repair verdict policy', () => {
+  it.each([
+    ['verified_ready_for_review', 'VERIFIED'],
+    ['review_required', 'NEEDS_HUMAN_REVIEW'],
+    ['rejected_behavior', 'REJECTED'],
+    ['rejected_quality', 'REJECTED'],
+    ['rejected_scope', 'REJECTED'],
+    ['inconclusive', 'INCONCLUSIVE'],
+    ['blocked_external_verification', 'BLOCKED'],
+    ['requires_human_decision', 'NEEDS_HUMAN_REVIEW'],
+  ] as const satisfies readonly (readonly [RepairDecision, string])[])(
+    'maps terminal decision %s to lifecycle state %s',
+    (decision, lifecycleState) => {
+      expect(repairLifecycleStateForDecision(decision)).toBe(lifecycleState);
+    }
+  );
+
+  it('keeps missing origin and artifacts inconclusive before quality checks', () => {
+    expect(
+      decideRepairOutcome({ ...completeEvidence, originIdentified: false, sonarStatus: 'passed' })
+    ).toMatchObject({
+      verdict: 'inconclusive',
+      blockingReasons: ['candidate_origin_unidentified'],
+    });
+    expect(
+      decideRepairOutcome({
+        ...completeEvidence,
+        requiredArtifactsAvailable: false,
+        sonarStatus: 'passed',
+      })
+    ).toMatchObject({
+      verdict: 'inconclusive',
+      blockingReasons: ['verification_artifacts_missing'],
+    });
+  });
+
   it('allows a fully verified candidate only after every mandatory evidence source passes', () => {
     expect(decideRepairOutcome(completeEvidence)).toMatchObject({
       verdict: 'verified_ready_for_review',
@@ -99,6 +141,33 @@ describe('deterministic repair verdict policy', () => {
     ).toMatchObject({
       verdict: 'blocked_external_verification',
       candidateStatus: 'ready_for_review',
+      fullyVerified: false,
+    });
+  });
+
+  it('keeps a fixture good candidate blocked when Sonar is unavailable', () => {
+    expect(
+      decideRepairOutcome({
+        ...completeEvidence,
+        sonarStatus: 'unavailable',
+      })
+    ).toMatchObject({
+      verdict: 'blocked_external_verification',
+      candidateStatus: 'ready_for_review',
+      fullyVerified: false,
+    });
+  });
+
+  it('keeps a bad candidate rejected even when Sonar is unavailable', () => {
+    expect(
+      decideRepairOutcome({
+        ...completeEvidence,
+        candidateRegression: 'failed',
+        sonarStatus: 'unavailable',
+      })
+    ).toMatchObject({
+      verdict: 'rejected_behavior',
+      candidateStatus: 'rejected',
       fullyVerified: false,
     });
   });

@@ -15,6 +15,7 @@ import { resolveExecutable, TirionAdapter, VortexAdapter } from '@afterlife/inte
 import { runAfterlifeWorker } from '@afterlife/worker';
 import { ProviderRegistry } from '@future-agi/omega-core';
 import {
+  buildRepairHistory,
   buildRepairEvidencePackage,
   createNotRunLokiMatrix,
   lokiDetectionMatrixSchema,
@@ -562,6 +563,71 @@ async function handleRepairCommand(
   json: boolean
 ): Promise<void> {
   const action = args[0];
+  if (action === 'history') {
+    const identifier = args[1];
+    if (identifier === undefined) {
+      throw new Error('Usage: afterlife repair history <run-or-task-id> [--json].');
+    }
+    const history = buildRepairHistory(store, identifier);
+    if (history === null) throw new Error('Repair history was not found.');
+    const outputPath = optionValue(args, '--output');
+    if (json) {
+      writeOutput(history, true, outputPath);
+    } else {
+      const output = history.workflows.flatMap((workflow) =>
+        workflow.candidates.map((candidate) => {
+          const latestState = candidate.lifecycleTransitions.at(-1)?.to ?? 'PROPOSED';
+          const transitions = candidate.lifecycleTransitions
+            .map(
+              (transition) =>
+                `${transition.from ?? '∅'} → ${transition.to} (${transition.occurredAt})`
+            )
+            .join('\n  ');
+          const checks = candidate.checks
+            .map((check) => `${check.name}: ${check.status}`)
+            .join(', ');
+          const tirion = candidate.tirionOperations
+            .map(
+              (operation) =>
+                `${operation.operationName}: ${operation.status} (${operation.classification ?? 'unclassified'}, ${operation.durationMs ?? 'unknown'} ms)`
+            )
+            .join(', ');
+          return [
+            `${candidate.candidateId} · ${candidate.origin} · ${latestState}`,
+            `  Lifecycle: ${transitions || 'No transitions recorded'}`,
+            `  Checks: ${checks || 'none'}`,
+            `  Blocking reasons: ${candidate.blockingReasons.join(', ') || 'none'}`,
+            `  PHOENIX citation review: source references ${
+              candidate.phoenixCitationReview?.droppedSourceReferences
+                .map(({ index, code }) => `${index}:${code}`)
+                .join(', ') || 'none'
+            }; facts ${
+              candidate.phoenixCitationReview?.droppedFacts
+                .map(({ index, code }) => `${index}:${code}`)
+                .join(', ') || 'none'
+            }`,
+            `  Tirion: ${tirion || 'none'}`,
+            `  Evidence returned: ${
+              candidate.evidenceReturnedToTirion === 'none'
+                ? 'none'
+                : candidate.evidenceReturnedToTirion
+                    .map(
+                      (section) =>
+                        `${section.operationName}/${section.name} sha256:${section.digestSha256}`
+                    )
+                    .join(', ')
+            }`,
+          ].join('\n');
+        })
+      );
+      writeOutput(
+        output.join('\n\n') || 'No repair candidate attempts recorded.',
+        false,
+        outputPath
+      );
+    }
+    return;
+  }
   if (action === 'start') {
     const sourceRunId = args[1];
     const modeValue = optionValue(args, '--mode');
@@ -723,7 +789,9 @@ async function handleRepairCommand(
     }
     return;
   }
-  throw new Error('Usage: afterlife repair <start|inspect|export> [source-run-id|task-id|run-id].');
+  throw new Error(
+    'Usage: afterlife repair <start|inspect|export|history> [source-run-id|task-id|run-id].'
+  );
 }
 
 async function handleLokiCommand(

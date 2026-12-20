@@ -170,6 +170,8 @@ describe('repair task and evidence contracts', () => {
     expect(candidatePathViolations('fixtures/checkout/src/process.ts', repairTask)).toEqual([]);
     expect(
       decideRepairOutcome({
+        originIdentified: true,
+        requiredArtifactsAvailable: true,
         sourceRevisionMatches: true,
         scopeOutcome: protectedFixtureViolations.length === 0 ? 'passed' : 'failed',
         baselineRegression: 'not_run',

@@ -2387,7 +2387,7 @@ export class AfterlifeStore {
     operationId: string,
     status: ExternalOperation['status'],
     updates: Partial<
-      Pick<ExternalOperation, 'skipReason' | 'failureDetails' | 'evidenceReferences'>
+      Pick<ExternalOperation, 'skipReason' | 'failureDetails' | 'evidenceReferences' | 'payload'>
     > = {},
     now = new Date().toISOString()
   ): ExternalOperation {
