@@ -35,16 +35,40 @@ function makeEvidence(
 
 function paymentKeyRange() {
   const lines = sourceText.split('\n');
-  const startIndex = lines.findIndex((line) =>
-    line.includes('const paymentKey = reference ? request.intentId : request.requestId;')
-  );
-  const endIndex = lines.findIndex((line) =>
-    line.includes('const confirmationKey = reference ? request.intentId : request.requestId;')
-  );
+  const startIndex = lines.findIndex((line) => line.includes('const paymentKey ='));
+  const endIndex = lines.findIndex((line) => line.includes('const confirmationKey ='));
   if (startIndex < 0 || endIndex < startIndex) {
     throw new Error('The seeded payment idempotency lines are unavailable.');
   }
   return { startLine: startIndex + 1, endLine: endIndex + 1 };
+}
+
+function checkoutCitationRange() {
+  const lines = sourceText.split('\n');
+  const referenceIndex = lines.findIndex((line) =>
+    line.includes('const reference = request.variant ===')
+  );
+  const paymentKeyIndex = lines.findIndex((line) => line.includes('const paymentKey ='));
+  const endIndex = lines.findIndex((line) => line.includes('const confirmationKey ='));
+  const startIndex = referenceIndex >= 0 ? referenceIndex : paymentKeyIndex;
+  if (startIndex < 0 || endIndex < startIndex) {
+    throw new Error('The seeded checkout payment-key lines are unavailable.');
+  }
+  return { startLine: startIndex + 1, endLine: endIndex + 1 };
+}
+
+function checkoutContinuationRange() {
+  const lines = sourceText.split('\n');
+  const firstRange = checkoutCitationRange();
+  const completionIndex = lines.findIndex(
+    (line, index) =>
+      index >= firstRange.endLine &&
+      line.includes("recordOperationEvent(app, request, 'confirmation_enqueued');")
+  );
+  if (completionIndex < 0) {
+    throw new Error('The seeded checkout confirmation lines are unavailable.');
+  }
+  return { startLine: firstRange.endLine + 1, endLine: completionIndex + 2 };
 }
 
 function makeAnalysis(
@@ -52,18 +76,19 @@ function makeAnalysis(
     readonly evidenceReferences?: readonly string[];
     readonly sourceReferences?: PhoenixAnalysis['sourceReferences'];
     readonly claim?: string;
+    readonly facts?: PhoenixAnalysis['facts'];
   } = {}
 ): PhoenixAnalysis {
   const range = paymentKeyRange();
   const sourceReference = {
     path: sourcePath,
     ...range,
-    symbol: 'request.requestId',
+    symbol: 'paymentKey',
   };
   return {
     observedFailure: 'One logical intent produced duplicate successful payments.',
     evidenceBackedExplanation: 'The persisted evidence shows distinct request IDs for one intent.',
-    facts: [
+    facts: input.facts ?? [
       {
         claim: input.claim ?? 'The duplicate requests use separate request IDs.',
         evidenceReferences: [
@@ -157,27 +182,42 @@ describe('PHOENIX evidence citations', () => {
         `artifact:${artifactDigests[1]}`,
       ],
       referenceRules:
-        'Cite code as source:<path>:<start>-<end> using numberedSource line numbers; each sourceReferences symbol must be a token within those cited lines or the name of the function enclosing them.',
+        'Facts may cite any in-file line range as source:<path>:<start>-<end>; each sourceReferences symbol must be a token in its cited lines or the name of the function enclosing them.',
     });
   });
 
-  it('rejects a bare source path as a fact reference', () => {
-    expectPhoenixErrorCode(
-      () =>
-        validatePhoenixEvidence(makeAnalysis({ evidenceReferences: [sourcePath] }), makeEvidence()),
-      'phoenix_evidence_reference_invalid'
-    );
+  it('drops a bare source path fact while keeping a valid fact', () => {
+    const facts: PhoenixAnalysis['facts'] = [
+      { claim: 'Valid task evidence.', evidenceReferences: ['task.invariantResults'] },
+      { claim: 'Invalid bare path.', evidenceReferences: [sourcePath] },
+    ];
+    const result = validatePhoenixEvidence(makeAnalysis({ facts }), makeEvidence());
+
+    expect(result.analysis.facts).toEqual([facts[0]]);
+    expect(result.citationReview.droppedFacts).toEqual([
+      { index: 1, code: 'phoenix_evidence_reference_invalid' },
+    ]);
   });
 
-  it('rejects an artifact UUID as a fact reference', () => {
-    expectPhoenixErrorCode(
-      () =>
-        validatePhoenixEvidence(
-          makeAnalysis({ evidenceReferences: [`artifact:${randomUUID()}`] }),
-          makeEvidence()
-        ),
-      'phoenix_evidence_reference_invalid'
-    );
+  it('drops an artifact UUID fact while keeping the other facts and its index', () => {
+    const range = paymentKeyRange();
+    const facts: PhoenixAnalysis['facts'] = [
+      {
+        claim: 'The payment key is visible in the source.',
+        evidenceReferences: [`source:${sourcePath}:${range.startLine}-${range.endLine}`],
+      },
+      {
+        claim: 'The UUID is not an allowed artifact digest.',
+        evidenceReferences: [`artifact:${randomUUID()}`],
+      },
+      { claim: 'The invariant result is recorded.', evidenceReferences: ['task.invariantResults'] },
+    ];
+    const result = validatePhoenixEvidence(makeAnalysis({ facts }), makeEvidence());
+
+    expect(result.analysis.facts).toEqual([facts[0], facts[2]]);
+    expect(result.citationReview.droppedFacts).toEqual([
+      { index: 1, code: 'phoenix_evidence_reference_invalid' },
+    ]);
   });
 
   it('accepts the enclosing function symbol for a source range', () => {
@@ -185,7 +225,7 @@ describe('PHOENIX evidence citations', () => {
     const analysis = makeAnalysis({
       sourceReferences: [{ path: sourcePath, ...range, symbol: 'runCheckout' }],
     });
-    expect(validatePhoenixEvidence(analysis, makeEvidence())).toEqual(analysis);
+    expect(validatePhoenixEvidence(analysis, makeEvidence()).analysis).toEqual(analysis);
   });
 
   it('accepts a literal token in the cited source range', () => {
@@ -193,18 +233,119 @@ describe('PHOENIX evidence citations', () => {
     const analysis = makeAnalysis({
       sourceReferences: [{ path: sourcePath, ...range, symbol: 'paymentKey' }],
     });
-    expect(validatePhoenixEvidence(analysis, makeEvidence())).toEqual(analysis);
+    expect(validatePhoenixEvidence(analysis, makeEvidence()).analysis).toEqual(analysis);
   });
 
-  it('rejects a function symbol that does not enclose the cited source range', () => {
-    const range = paymentKeyRange();
+  it('accepts the live citation shape with adjacent source ranges and a task reference', () => {
+    const firstRange = checkoutCitationRange();
+    const secondRange = checkoutContinuationRange();
     const analysis = makeAnalysis({
-      sourceReferences: [{ path: sourcePath, ...range, symbol: 'ensureConfirmation' }],
+      facts: [
+        {
+          claim: 'The checkout selects a payment idempotency key.',
+          evidenceReferences: [
+            `source:${sourcePath}:${firstRange.startLine}-${firstRange.endLine}`,
+          ],
+        },
+        {
+          claim: 'The checkout then persists payment, order, inventory, and confirmation state.',
+          evidenceReferences: [
+            `source:${sourcePath}:${secondRange.startLine}-${secondRange.endLine}`,
+          ],
+        },
+        {
+          claim: 'The invariant result documents the observed violation.',
+          evidenceReferences: ['task.invariantResults'],
+        },
+      ],
+      sourceReferences: [{ path: sourcePath, ...firstRange, symbol: 'runCheckout' }],
+    });
+    const result = validatePhoenixEvidence(analysis, makeEvidence());
+
+    expect(result.analysis).toEqual(analysis);
+    expect(result.citationReview).toEqual({
+      droppedSourceReferences: [],
+      droppedFacts: [],
+    });
+  });
+
+  it('persists the citation review with the filtered analysis', async () => {
+    const { store, taskId } = makeStore();
+    const analysis = makeAnalysis({
+      facts: [
+        { claim: 'Invalid artifact reference.', evidenceReferences: [`artifact:${randomUUID()}`] },
+        { claim: 'Valid task reference.', evidenceReferences: ['task.invariantResults'] },
+      ],
+    });
+    const validation = validatePhoenixEvidence(analysis, makeEvidence());
+
+    try {
+      await runDurableStep({
+        store,
+        taskId,
+        stepKey: 'phoenix.analysis',
+        validate: (value: unknown) =>
+          value as {
+            analysis: PhoenixAnalysis;
+            citationReview: typeof validation.citationReview;
+          },
+        execute: async () => validation,
+      });
+      expect(store.getRepairWorkflowStep(taskId, 'phoenix.analysis')).toMatchObject({
+        status: 'completed',
+        result: {
+          analysis: validation.analysis,
+          citationReview: validation.citationReview,
+        },
+      });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('throws when all facts have invalid evidence references', () => {
+    const analysis = makeAnalysis({
+      facts: [
+        { claim: 'Bare path.', evidenceReferences: [sourcePath] },
+        { claim: 'Unknown artifact.', evidenceReferences: [`artifact:${randomUUID()}`] },
+      ],
     });
     expectPhoenixErrorCode(
       () => validatePhoenixEvidence(analysis, makeEvidence()),
-      'phoenix_symbol_not_in_range'
+      'phoenix_evidence_reference_invalid'
     );
+  });
+
+  it('drops a fact whose source range extends beyond the file', () => {
+    const lineCount = sourceText.split('\n').length;
+    const facts: PhoenixAnalysis['facts'] = [
+      {
+        claim: 'This range extends past the source file.',
+        evidenceReferences: [`source:${sourcePath}:1-${lineCount + 1}`],
+      },
+      { claim: 'The task evidence is valid.', evidenceReferences: ['task.minimalReproduction'] },
+    ];
+    const result = validatePhoenixEvidence(makeAnalysis({ facts }), makeEvidence());
+
+    expect(result.analysis.facts).toEqual([facts[1]]);
+    expect(result.citationReview.droppedFacts).toEqual([
+      { index: 0, code: 'phoenix_evidence_reference_invalid' },
+    ]);
+  });
+
+  it('drops an invalid sourceReference while retaining a valid sourceReference', () => {
+    const range = paymentKeyRange();
+    const invalid = { path: sourcePath, ...range, symbol: 'ensureConfirmation' };
+    const valid = { path: sourcePath, ...range, symbol: 'paymentKey' };
+    const analysis = makeAnalysis({
+      sourceReferences: [invalid, valid],
+    });
+    const result = validatePhoenixEvidence(analysis, makeEvidence());
+
+    expect(result.analysis.sourceReferences).toEqual([valid]);
+    expect(result.citationReview.droppedSourceReferences).toEqual([
+      { index: 0, code: 'phoenix_symbol_not_in_range' },
+    ]);
   });
 
   it('rejects a function symbol when the cited range is inside a different function', () => {
@@ -234,17 +375,24 @@ describe('PHOENIX evidence citations', () => {
     );
   });
 
-  it('rejects a source outside the deterministic evidence package', () => {
+  it('drops a sourceReference outside the evidence package while retaining a valid one', () => {
     const range = paymentKeyRange();
     const missingPath = 'fixtures/checkout/src/missing.ts';
+    const missingReference = {
+      path: missingPath,
+      ...range,
+      symbol: 'request.requestId',
+    };
+    const validReference = { path: sourcePath, ...range, symbol: 'paymentKey' };
     const analysis = makeAnalysis({
-      evidenceReferences: [`source:${missingPath}:${range.startLine}-${range.endLine}`],
-      sourceReferences: [{ path: missingPath, ...range, symbol: 'request.requestId' }],
+      sourceReferences: [missingReference, validReference],
     });
-    expectPhoenixErrorCode(
-      () => validatePhoenixEvidence(analysis, makeEvidence()),
-      'phoenix_source_outside_package'
-    );
+    const result = validatePhoenixEvidence(analysis, makeEvidence());
+
+    expect(result.analysis.sourceReferences).toEqual([validReference]);
+    expect(result.citationReview.droppedSourceReferences).toEqual([
+      { index: 0, code: 'phoenix_source_outside_package' },
+    ]);
   });
 
   it('accepts a corrected source citation using the seeded payment-key line range', () => {
@@ -252,8 +400,13 @@ describe('PHOENIX evidence citations', () => {
     const analysis = makeAnalysis({
       evidenceReferences: [`source:${sourcePath}:${range.startLine}-${range.endLine}`],
     });
+    const result = validatePhoenixEvidence(analysis, makeEvidence());
 
-    expect(validatePhoenixEvidence(analysis, makeEvidence())).toEqual(analysis);
+    expect(result.analysis).toEqual(analysis);
+    expect(result.citationReview).toEqual({
+      droppedSourceReferences: [],
+      droppedFacts: [],
+    });
   });
 
   it('persists the Phoenix error code without persisting model text', async () => {
@@ -271,9 +424,13 @@ describe('PHOENIX evidence citations', () => {
           taskId,
           stepKey: 'phoenix.analysis',
           validate: (value: unknown) => value as { analysis: PhoenixAnalysis },
-          execute: async () => ({
-            analysis: validatePhoenixEvidence(analysis, makeEvidence()),
-          }),
+          execute: async () => {
+            const validation = validatePhoenixEvidence(analysis, makeEvidence());
+            return {
+              analysis: validation.analysis,
+              citationReview: validation.citationReview,
+            };
+          },
         })
       ).rejects.toThrow('Repair step failed: phoenix.analysis');
       const failedStep = store.getRepairWorkflowStep(taskId, 'phoenix.analysis');
