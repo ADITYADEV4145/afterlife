@@ -1,0 +1,505 @@
+import type { Run as StoredRun, RunEvent as StoredEvent } from '@afterlife/domain';
+import type {
+  AfterlifeStore,
+  ExperimentFailureGroupRecord,
+  RunArtifactStore,
+} from '@afterlife/storage';
+import { checkoutSnapshotSchema } from '@afterlife/experiments';
+import {
+  runAgentIdSchema,
+  sonarStatusSchema,
+  type Candidate,
+  type Experiment,
+  type Incident,
+  type Replay,
+  type Report,
+  type Run,
+  type RunEvent,
+} from '@afterlife/dashboard-contract';
+
+export const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const string = (value: unknown) => (typeof value === 'string' ? value : undefined);
+const strings = (value: unknown) =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+const rows = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
+const agentId = (id: string) => {
+  const parsed = runAgentIdSchema.safeParse(id.replace(/_repair$/, '').toUpperCase());
+  return parsed.data;
+};
+const label = (value: string) =>
+  value.replace(/[_.]/g, ' ').replace(/^./, (first) => first.toUpperCase());
+const sonarStatus = (value: unknown) => sonarStatusSchema.safeParse(value).data ?? 'unknown';
+const artifactId = (value: unknown) => string(value)?.replace(/^artifact:/, '');
+const reference = (value: unknown) => string(record(value).artifactId);
+
+export class DashboardData {
+  constructor(
+    readonly store: AfterlifeStore,
+    readonly artifacts: RunArtifactStore
+  ) {}
+
+  project(id: string) {
+    const project = this.store.getProject(id);
+    if (!project) return null;
+    return {
+      id,
+      name: project.name,
+      description: project.description ?? '',
+      components: [],
+      edges: [],
+    };
+  }
+
+  campaign(run: StoredRun) {
+    return this.store.getExperimentCampaignForRun(run.id);
+  }
+
+  groups(run: StoredRun) {
+    const campaign = this.campaign(run);
+    return campaign ? this.store.listExperimentFailureGroups(campaign.id) : [];
+  }
+
+  evidence(runId: string, value: unknown) {
+    return strings(value).flatMap((ref) => {
+      const id = artifactId(ref);
+      return id && this.store.getArtifact(id)?.runId === runId ? [id] : [];
+    });
+  }
+
+  events(run: StoredRun): RunEvent[] {
+    return this.store.listRunEvents(run.id).map((event) => this.event(event));
+  }
+
+  event(event: StoredEvent): RunEvent {
+    const agent = agentId(event.agentId ?? '');
+    const evidence = this.evidence(event.runId, event.evidenceReferences)[0];
+    return {
+      id: event.id,
+      runId: event.runId,
+      sequence: event.sequenceNumber,
+      timestamp: event.createdAt,
+      kind: event.eventType,
+      title: label(event.eventType),
+      ...(agent && { agent }),
+      ...(event.operationId && { operationId: event.operationId }),
+      ...(evidence && { evidence }),
+    };
+  }
+
+  run(run: StoredRun): Run {
+    const checkpoint = this.store.getLatestCheckpoint(run.id);
+    const invocations = this.store.listAgentInvocations(run.id);
+    const handoffs = this.store.listAgentHandoffs(run.id);
+    const events = this.store.listRunEvents(run.id);
+    const agents = runAgentIdSchema.options.flatMap((id) => {
+      const history = invocations.filter((entry) => agentId(entry.agentId) === id);
+      const last = history.at(-1);
+      const steps = events.filter(
+        (event) =>
+          agentId(event.agentId ?? '') === id &&
+          ['workflow.step.started', 'workflow.step.finished'].includes(event.eventType)
+      );
+      const lastStep = steps.at(-1);
+      if (!last && !lastStep) return [];
+      return [
+        {
+          id,
+          status:
+            last?.status ??
+            string(lastStep?.payload.stepStatus) ??
+            (lastStep?.eventType === 'workflow.step.started' ? 'started' : 'Not reported'),
+          task: lastStep?.agentId ?? null,
+          completed: last
+            ? history.filter((entry) => entry.status === 'completed').length
+            : steps.filter((entry) => entry.payload.stepStatus === 'succeeded').length,
+          failed: last
+            ? history.filter((entry) => entry.status === 'failed' || entry.status === 'timed_out')
+                .length
+            : steps.filter((entry) => entry.payload.stepStatus === 'failed').length,
+          action: null,
+          waitingReason: null,
+          handoff:
+            handoffs.filter((entry) => agentId(entry.fromAgentId) === id).at(-1)?.reason ?? null,
+          observedAt: last?.createdAt ?? lastStep?.createdAt ?? run.createdAt,
+          evidence:
+            this.evidence(run.id, last?.evidenceReferences ?? lastStep?.evidenceReferences)[0] ??
+            null,
+        },
+      ];
+    });
+    const campaign = this.campaign(run);
+    const cases = campaign ? this.store.listExperimentCases(campaign.id) : [];
+    const groups = this.groups(run).filter((group) => group.failureKind === 'application');
+    const candidates = this.candidates(run);
+    const end = events.filter((event) => event.eventType === 'workflow.finished').at(-1)?.createdAt;
+    const latestIntegration = (kind: string) =>
+      events.filter((entry) => entry.eventType === kind).at(-1)?.payload.status;
+    const boundaries = new Set(
+      cases.flatMap((entry) => (entry.boundaryId ? [entry.boundaryId] : []))
+    );
+    return {
+      id: run.id,
+      projectId: run.projectId,
+      mode: run.executionMode,
+      status: run.status,
+      startedAt: run.createdAt,
+      elapsedMs: end ? Math.max(0, Date.parse(end) - Date.parse(run.createdAt)) : null,
+      revision: run.sourceRevision,
+      checkpoint: checkpoint?.id ?? null,
+      currentAgent:
+        run.status === 'running' && checkpoint ? (agentId(checkpoint.nodeId) ?? null) : null,
+      agents,
+      metrics: {
+        experimentsCompleted: campaign
+          ? cases.filter((entry) => entry.status === 'completed').length
+          : null,
+        experimentsDeclared: campaign ? cases.length : null,
+        confirmedFailures: campaign ? groups.length : null,
+        verifiedRepairs: candidates.length
+          ? candidates.filter((entry) => entry.verdict === 'verified').length
+          : null,
+        unresolvedDecisions: candidates.length
+          ? candidates.filter(
+              (entry) => entry.verdict === 'inconclusive' || entry.verdict === 'pending'
+            ).length
+          : null,
+        boundariesDeclared: campaign ? boundaries.size : null,
+        boundariesReached:
+          campaign?.status === 'completed'
+            ? new Set(
+                cases.flatMap((entry) =>
+                  this.store
+                    .listExperimentCaseAttempts(entry.experimentId)
+                    .flatMap((attempt) =>
+                      this.store
+                        .listExperimentCaseEvents(attempt.attemptId)
+                        .flatMap((event) =>
+                          event.eventType === 'fixture_boundary_observed' &&
+                          typeof event.payload.boundaryId === 'string' &&
+                          boundaries.has(event.payload.boundaryId)
+                            ? [event.payload.boundaryId]
+                            : []
+                        )
+                    )
+                )
+              ).size
+            : null,
+      },
+      integrations: {
+        omega: checkpoint ? 'Checkpoint recorded' : 'Not reported',
+        tirion:
+          this.store
+            .listExternalOperations(run.id)
+            .filter((entry) => entry.serviceName === 'tirion')
+            .at(-1)?.status ?? 'Not reported',
+        vortex:
+          candidates.find((entry) => entry.vortex)?.vortex ??
+          string(latestIntegration('integration.vortex.status')) ??
+          'Not reported',
+        sonar:
+          candidates.find((entry) => entry.sonar !== 'unknown')?.sonar ??
+          sonarStatus(latestIntegration('integration.sonarqube.status')),
+      },
+    };
+  }
+
+  incidents(run: StoredRun): Incident[] {
+    return this.groups(run).map((group) => this.incident(run, group));
+  }
+
+  incident(run: StoredRun, group: ExperimentFailureGroupRecord): Incident {
+    const config = record(group.payload.reproductionConfiguration);
+    const invariant =
+      group.invariantId ?? string(group.payload.errorCode) ?? 'Infrastructure failure';
+    return {
+      id: group.fingerprint,
+      fingerprint: group.fingerprint,
+      title: label(invariant),
+      severity: 'Unclassified',
+      severityReason: `${label(group.classification)} · ${group.violationCount} of ${group.attemptCount} recorded attempts · ${group.evidenceQuality} evidence`,
+      invariant,
+      reproduction:
+        [
+          string(config.scenario),
+          string(config.boundaryId),
+          typeof config.seed === 'number' ? `Seed ${config.seed}` : undefined,
+        ]
+          .filter(Boolean)
+          .join(' · ') || 'Not reported',
+      originalRevision: group.sourceRevision,
+      candidateRevision: null,
+      evidence: this.evidence(run.id, group.payload.evidenceReferences),
+    };
+  }
+
+  experiments(run: StoredRun): Experiment[] {
+    const campaign = this.campaign(run);
+    if (!campaign) return [];
+    const evaluations = this.store.listExperimentInvariantEvaluations(campaign.id);
+    const groups = this.groups(run);
+    const rank = { violated: 3, inconclusive: 2, passed: 1, not_applicable: 0 };
+    return this.store.listExperimentCases(campaign.id).map((entry) => {
+      const attempts = this.store.listExperimentCaseAttempts(entry.experimentId);
+      const byId = new Map(attempts.map((attempt) => [attempt.attemptId, attempt]));
+      const byInvariant = new Map<string, Experiment['evaluations'][number]>();
+      for (const observation of evaluations) {
+        const attempt = byId.get(observation.attemptId);
+        if (!attempt) continue;
+        const prior = byInvariant.get(observation.invariantId);
+        if (prior && rank[observation.outcome] <= rank[prior.outcome as keyof typeof rank])
+          continue;
+        byInvariant.set(observation.invariantId, {
+          invariant: observation.invariantId,
+          outcome: observation.outcome,
+          ...(attempt.artifactId && { evidence: attempt.artifactId }),
+        });
+      }
+      const incident = groups.find(
+        (group) => record(group.payload.reproductionConfiguration).caseDigest === entry.caseDigest
+      );
+      const evaluated = attempts.filter((attempt) => attempt.outcome !== null);
+      return {
+        id: entry.experimentId,
+        class: label(entry.caseClass),
+        boundary: entry.boundaryId ?? 'No interruption boundary',
+        revision: campaign.fixtureRevision,
+        seed: String(entry.planJson.seed ?? 'Not reported'),
+        configuration: `${campaign.fixtureId} · ${campaign.variant} · ${campaign.contractVersion}`,
+        expected: 'Evaluate the declared checkout invariants',
+        observed: label(entry.status),
+        attempts: attempts.map((attempt) => ({
+          id: attempt.attemptId,
+          status: attempt.status,
+          observed: attempt.outcome ?? 'Not reported',
+        })),
+        evaluations: [...byInvariant.values()],
+        ...(incident && { incidentId: incident.fingerprint }),
+        ...(evaluated.length > 0 && {
+          reproductionFrequency: {
+            reproduced: evaluated.filter((attempt) => attempt.outcome === 'violated').length,
+            attempted: evaluated.length,
+          },
+        }),
+      };
+    });
+  }
+
+  replay(run: StoredRun, group: ExperimentFailureGroupRecord): Replay | null {
+    const attemptId = string(record(group.payload.firstObservation).attemptId);
+    const attempt = attemptId ? this.store.getExperimentCaseAttempt(attemptId) : null;
+    const experiment = attempt ? this.store.getExperimentCase(attempt.experimentId) : null;
+    if (!attempt || experiment?.runId !== run.id) return null;
+    const frames = this.store
+      .listExperimentCaseEvents(attempt.attemptId)
+      .slice(0, 5000)
+      .map((event) => {
+        const id = string(event.payload.artifactId);
+        const evidence = id && this.store.getArtifact(id)?.runId === run.id ? id : undefined;
+        const name = string(event.payload.label);
+        const boundary = string(event.payload.boundaryId);
+        const base = {
+          id: event.eventId,
+          runId: run.id,
+          sequence: event.sequenceNumber,
+          timestamp: event.occurredAt,
+          kind:
+            event.eventType === 'fixture_process_interrupted'
+              ? 'application_interrupted'
+              : event.eventType,
+          title: name ? `Snapshot · ${label(name)}` : label(event.eventType),
+          ...(boundary && { boundary }),
+          ...(evidence && { evidence }),
+        };
+        if (event.eventType !== 'snapshot_captured' || !evidence) return base;
+        try {
+          const snapshot = checkoutSnapshotSchema.parse(
+            record(JSON.parse(this.artifacts.read(run.id, evidence).toString('utf8'))).snapshot
+          );
+          if (!snapshot.complete || snapshot.attemptId !== attempt.attemptId) return base;
+          return {
+            ...base,
+            state: {
+              orderCount: snapshot.orders.length,
+              confirmationCount: snapshot.confirmations.length,
+              inventory: Object.fromEntries(
+                snapshot.inventory.map((entry) => [entry.sku, entry.availableUnits])
+              ),
+              paymentLedger:
+                snapshot.payments.length <= 1000
+                  ? snapshot.payments.map((payment) => ({
+                      id: payment.paymentOperationId,
+                      status: payment.status,
+                      amountMinor: payment.amountMinor,
+                    }))
+                  : null,
+            },
+          };
+        } catch {
+          return base;
+        }
+      });
+    if (!frames.length) return null;
+    return {
+      incidentId: group.fingerprint,
+      configuration: `Checkout · ${experiment.caseClass} · ${experiment.boundaryId ?? 'No interruption boundary'}`,
+      reason: 'Persisted original attempt. No aligned candidate-state recording is available.',
+      original: {
+        revision: group.sourceRevision,
+        outcome: attempt.outcome ?? attempt.status,
+        frames,
+      },
+      candidate: null,
+    };
+  }
+
+  candidates(run: StoredRun): Candidate[] {
+    const repair = this.store.listRepairWorkflows(run.id);
+    return repair.flatMap((workflow) => {
+      const result = record(workflow.payload.finalResult);
+      const sourceRunId = string(result.sourceExperimentRunId);
+      const bundle = reference(record(result.artifacts).reviewBundle);
+      return rows(result.candidates).flatMap((entry): Candidate[] => {
+        const id = string(entry.candidateId);
+        if (!id) return [];
+        const decision = record(entry.verdict);
+        const verdict =
+          decision.fullyVerified === true
+            ? 'verified'
+            : decision.candidateStatus === 'rejected'
+              ? 'rejected'
+              : 'inconclusive';
+        const status = (key: string) => string(record(entry[key]).outcome) ?? 'not_run';
+        const patch = reference(entry.patchArtifact);
+        const sonar = sonarStatus(record(entry.sonar).status);
+        const vortex = string(record(entry.vortex).status);
+        return [
+          {
+            id,
+            incidentId: workflow.failureFingerprint,
+            ...(sourceRunId && { incidentRunId: sourceRunId }),
+            revision:
+              string(record(entry.sonar).expectedRevision) ?? 'Candidate revision not reported',
+            title: string(entry.kind)
+              ? `${label(string(entry.kind) ?? '')} candidate`
+              : `Candidate ${id}`,
+            investigation: 'Recorded repair workflow evidence',
+            verdict,
+            reason:
+              [string(decision.verdict), ...strings(decision.blockingReasons)]
+                .filter(Boolean)
+                .join(' · ') || 'Not reported',
+            sonar,
+            ...(vortex && { vortex }),
+            ...(patch && { patch, diff: patch }),
+            ...(bundle && { evidence: bundle, reviewBundle: bundle }),
+            verification: [
+              {
+                label: 'Patch scope',
+                mandatory: true,
+                status:
+                  record(entry.scopeAudit).accepted === true
+                    ? 'passed'
+                    : entry.scopeAudit
+                      ? 'failed'
+                      : 'not_run',
+              },
+              {
+                label: 'Candidate regression',
+                mandatory: true,
+                status: status('candidateRegression'),
+              },
+              {
+                label: 'Existing tests',
+                mandatory: true,
+                status: string(record(entry.existingTests).status) ?? 'not_run',
+              },
+              {
+                label: 'ARGUS review',
+                mandatory: true,
+                status: string(result.argusReviewOutcome) ?? 'not_run',
+              },
+              { label: 'SonarQube', mandatory: true, status: sonar },
+            ],
+          },
+        ];
+      });
+    });
+  }
+
+  report(run: StoredRun): Report | null {
+    const campaign = this.campaign(run);
+    const workflows = this.store.listRepairWorkflows(run.id);
+    if (campaign?.status !== 'completed' && !workflows.some((entry) => entry.payload.finalResult))
+      return null;
+    const groups = this.groups(run).filter((entry) => entry.failureKind === 'application');
+    const candidates = this.candidates(run);
+    const verified = candidates.filter((entry) => entry.verdict === 'verified');
+    const rejected = candidates.filter((entry) => entry.verdict === 'rejected');
+    const outcome = (entries: Candidate[], title: string, empty: string) => ({
+      title: entries.length ? title : empty,
+      evidence: [...new Set(entries.flatMap((entry) => (entry.evidence ? [entry.evidence] : [])))],
+    });
+    const evidence = this.store
+      .listArtifacts(run.id)
+      .filter(
+        (entry) =>
+          entry.name.startsWith('repair-review-bundle-') ||
+          entry.name === 'checkout-experiment-campaign-report'
+      )
+      .map((entry) => entry.id);
+    return {
+      version: 1,
+      runId: run.id,
+      generatedAt: campaign?.updatedAt ?? workflows.at(-1)?.updatedAt ?? run.createdAt,
+      headline: campaign ? 'Checkout campaign evidence' : 'Repair review evidence',
+      summary: campaign
+        ? `Recorded ${campaign.variant} checkout campaign with ${groups.length} application failure groups.`
+        : `${candidates.length} recorded repair candidates. No automatic merge.`,
+      stats: {
+        applicationInterruptions: campaign
+          ? this.store
+              .listExperimentCases(campaign.id)
+              .flatMap((entry) => this.store.listExperimentCaseAttempts(entry.experimentId))
+              .reduce(
+                (total, attempt) =>
+                  total +
+                  this.store
+                    .listExperimentCaseEvents(attempt.attemptId)
+                    .filter((event) => event.eventType === 'fixture_process_interrupted').length,
+                0
+              )
+          : null,
+        workerInterruptions: null,
+        uniqueDefects: campaign ? groups.length : null,
+        repeatedFailures: campaign
+          ? groups.reduce((sum, group) => sum + Math.max(0, group.violationCount - 1), 0)
+          : null,
+        candidates: workflows.length ? candidates.length : null,
+        acceptedForReview: workflows.length
+          ? rows(record(workflows.at(-1)?.payload.finalResult).candidates).filter(
+              (entry) => record(entry.verdict).candidateStatus === 'ready_for_review'
+            ).length
+          : null,
+      },
+      incident: groups[0] ? this.incident(run, groups[0]) : null,
+      verified: outcome(
+        verified,
+        'Fully verified candidates',
+        'No fully verified candidates recorded'
+      ),
+      rejected: outcome(rejected, 'Rejected candidates', 'No candidate rejection recorded'),
+      recoveryReceipts: [],
+      sonar: this.run(run).integrations.sonar,
+      decisions: candidates
+        .filter((entry) => entry.verdict === 'inconclusive')
+        .map((entry) => entry.reason),
+      evidence,
+      limitations: [
+        'Derived from persisted campaign and repair evidence. Worker recovery receipts and deliveries are not recorded by this API.',
+      ],
+    };
+  }
+}

@@ -6,3 +6,10 @@ runs/
 *.log
 *.tsbuildinfo
 .DS_Store
+*.local
+coverage/
+.vite/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

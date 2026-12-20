@@ -27,3 +27,34 @@ jobs:
 
       - name: Verify
         run: npm run verify
+
+      - name: Test dashboard workspace
+        run: npm run test -w @afterlife/web
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Test dashboard with mock API
+        run: npm run test:browser -w @afterlife/web
+        env:
+          BROWSER_CHANNEL: chromium
+
+      - name: Seed dashboard API
+        run: |
+          mkdir -p .afterlife
+          campaign_id="$(
+            node --import tsx apps/cli/src/bin.ts experiment checkout --variant seeded_teaching --workspace . --json |
+              node -e 'let json = ""; process.stdin.on("data", (chunk) => (json += chunk)).on("end", () => process.stdout.write(JSON.parse(json).runId))'
+          )"
+          test -n "$campaign_id"
+          node --import tsx apps/cli/src/bin.ts repair start "$campaign_id" --mode fixture_test --workspace . --json
+        env:
+          AFTERLIFE_DB_PATH: ${{ github.workspace }}/.afterlife/dashboard.sqlite
+          AFTERLIFE_ARTIFACTS_DIR: ${{ github.workspace }}/.afterlife/dashboard-artifacts
+
+      - name: Test dashboard with real API
+        run: npm run test:browser:real -w @afterlife/web
+        env:
+          AFTERLIFE_DB_PATH: ${{ github.workspace }}/.afterlife/dashboard.sqlite
+          AFTERLIFE_ARTIFACTS_DIR: ${{ github.workspace }}/.afterlife/dashboard-artifacts
+          BROWSER_CHANNEL: chromium

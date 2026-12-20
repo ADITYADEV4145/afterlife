@@ -8,6 +8,12 @@ export default defineConfig({
       'apps/**/*.test.ts',
       'fixtures/**/*.test.ts',
     ],
-    exclude: ['**/node_modules/**', '**/dist/**'],
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      ...(process.env.AFTERLIFE_REPAIR_CANDIDATE_VERIFICATION === '1'
+        ? ['apps/web/**', 'apps/api/**']
+        : []),
+    ],
   },
 });
