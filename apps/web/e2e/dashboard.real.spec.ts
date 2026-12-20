@@ -80,7 +80,7 @@ for (const viewport of [
       ['agents', 'Agents', campaign.id],
       ['topology', 'Agent Topology', campaign.id],
       ['experiments', 'Experiments Matrix', campaign.id],
-      ['report', 'Checkout campaign evidence', campaign.id],
+      ['report', 'Checkout campaign handover', campaign.id],
       ['blackout', 'Blackout Mode', campaign.id],
     ] as const;
     for (const [view, heading, run, id] of views) {
