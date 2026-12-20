@@ -34,6 +34,7 @@ import {
   type RepairEvidencePackage,
   type RepairTask,
 } from './contracts.js';
+import { PhoenixEvidenceError } from './errors.js';
 import { decideRepairOutcome, type RepairDecisionResult } from './policy.js';
 import {
   applyDeliberatelyBadFixtureCandidate,
@@ -195,9 +196,9 @@ export async function runDurableStep<T extends object>(input: {
   let result: T;
   try {
     result = input.validate(await input.execute());
-  } catch {
+  } catch (error) {
     input.store.markRepairWorkflowStep(input.taskId, input.stepKey, 'failed', {
-      reason: 'repair_step_execution_failed',
+      reason: error instanceof PhoenixEvidenceError ? error.code : 'repair_step_execution_failed',
     });
     appendStepEvent(input.store, input.taskId, input.stepKey, 'repair.step.failed', {});
     throw new Error(`Repair step failed: ${input.stepKey}`);
