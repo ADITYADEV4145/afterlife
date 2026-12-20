@@ -26,6 +26,7 @@ import {
   recoveryReceiptSchema,
   morningReportSchema,
   notificationDeliverySchema,
+  compareCodeUnits,
   transitionRunStatus,
   transitionExternalOperationStatus,
   type NotificationDelivery,
@@ -267,6 +268,144 @@ export interface RepairWorkflowEventRecord {
   readonly occurredAt: string;
   readonly eventType: string;
   readonly payload: Record<string, unknown>;
+}
+
+export const supervisedCampaignStatusSchema = z.enum([
+  'running',
+  'stopping',
+  'completed',
+  'cancelled',
+  'failed',
+]);
+export type SupervisedCampaignStatus = z.infer<typeof supervisedCampaignStatusSchema>;
+
+export const supervisedCampaignRoleSchema = z.enum([
+  'agent_review',
+  'experiment_campaign',
+  'repair',
+]);
+export type SupervisedCampaignRole = z.infer<typeof supervisedCampaignRoleSchema>;
+
+export const campaignWorkerPhaseSchema = z.enum(['start', 'resume']);
+export type CampaignWorkerPhase = z.infer<typeof campaignWorkerPhaseSchema>;
+
+export const campaignInterruptionOutcomeSchema = z.enum([
+  'pending',
+  'recovered',
+  'failed',
+  'timed_out',
+  'abandoned',
+]);
+export type CampaignInterruptionOutcome = z.infer<typeof campaignInterruptionOutcomeSchema>;
+
+export const campaignCommandNameSchema = z.enum(['kill_all_agents', 'stop']);
+export type CampaignCommandName = z.infer<typeof campaignCommandNameSchema>;
+
+export const campaignCommandStatusSchema = z.enum(['pending', 'applied', 'rejected']);
+export type CampaignCommandStatus = z.infer<typeof campaignCommandStatusSchema>;
+
+export const supervisedCampaignRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+  status: supervisedCampaignStatusSchema,
+  executionMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
+  configJson: z.record(z.string(), z.unknown()),
+  configDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  supervisorOwnerId: z.string().min(1),
+  supervisorFencingToken: z.number().int().positive(),
+  startedAt: z.string().datetime(),
+  endedAt: z.string().datetime().nullable(),
+  endReason: z.string().min(1).nullable(),
+});
+export type SupervisedCampaignRecord = z.infer<typeof supervisedCampaignRecordSchema>;
+
+export const campaignWorkerRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  campaignId: z.string().min(1),
+  runId: z.string().min(1),
+  role: supervisedCampaignRoleSchema,
+  phase: campaignWorkerPhaseSchema,
+  pid: z.number().int().positive(),
+  processStartTicks: z.string().regex(/^\d+$/),
+  startedAt: z.string().datetime(),
+  endedAt: z.string().datetime().nullable(),
+  exitCode: z.number().int().nullable(),
+  exitSignal: z.string().min(1).nullable(),
+  terminatedBySupervisor: z.boolean(),
+});
+export type CampaignWorkerRecord = z.infer<typeof campaignWorkerRecordSchema>;
+
+export const campaignInterruptionRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  campaignId: z.string().min(1),
+  workerId: z.string().min(1),
+  runId: z.string().min(1),
+  interruptedOperation: z.string().min(1),
+  lastConfirmedCheckpointSeq: z.number().int().nonnegative().nullable(),
+  completedBefore: z.array(z.string().min(1)),
+  terminatedAt: z.string().datetime(),
+  restartAt: z.string().datetime().nullable(),
+  recoveryConfirmedAt: z.string().datetime().nullable(),
+  recoveryMs: z.number().int().nonnegative().nullable(),
+  repeatedCompleted: z.array(z.string().min(1)).nullable(),
+  resumedUnfinished: z.array(z.string().min(1)).nullable(),
+  lostWork: z.array(z.string().min(1)).nullable(),
+  outcome: campaignInterruptionOutcomeSchema,
+  recoveryReceiptId: z.string().min(1).nullable(),
+  evidence: z.record(z.string(), z.unknown()),
+});
+export type CampaignInterruptionRecord = z.infer<typeof campaignInterruptionRecordSchema>;
+
+export const campaignCommandRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  campaignId: z.string().min(1),
+  command: campaignCommandNameSchema,
+  requestedAt: z.string().datetime(),
+  requestedBy: z.string().min(1),
+  status: campaignCommandStatusSchema,
+  appliedAt: z.string().datetime().nullable(),
+  resultJson: z.record(z.string(), z.unknown()).nullable(),
+});
+export type CampaignCommandRecord = z.infer<typeof campaignCommandRecordSchema>;
+
+export interface CampaignEvidenceBundle {
+  readonly campaign: SupervisedCampaignRecord;
+  readonly workers: CampaignWorkerRecord[];
+  readonly interruptions: CampaignInterruptionRecord[];
+  readonly commands: CampaignCommandRecord[];
+  readonly recoveryReceipts: RecoveryReceipt[];
+}
+
+interface CampaignInterruptionRow {
+  readonly id: string;
+  readonly campaignId: string;
+  readonly workerId: string;
+  readonly runId: string;
+  readonly interruptedOperation: string;
+  readonly lastConfirmedCheckpointSeq: number | null;
+  readonly completedBeforeJson: string;
+  readonly terminatedAt: string;
+  readonly restartAt: string | null;
+  readonly recoveryConfirmedAt: string | null;
+  readonly recoveryMs: number | null;
+  readonly repeatedCompletedJson: string | null;
+  readonly resumedUnfinishedJson: string | null;
+  readonly lostWorkJson: string | null;
+  readonly outcome: CampaignInterruptionOutcome;
+  readonly recoveryReceiptId: string | null;
+  readonly evidenceJson: string;
+}
+
+interface CampaignCommandRow {
+  readonly id: string;
+  readonly campaignId: string;
+  readonly command: CampaignCommandName;
+  readonly requestedAt: string;
+  readonly requestedBy: string;
+  readonly status: CampaignCommandStatus;
+  readonly appliedAt: string | null;
+  readonly resultJson: string | null;
 }
 
 export interface CompleteExperimentCaseAttemptInput {
@@ -1026,6 +1165,108 @@ export class AfterlifeStore {
           );
           CREATE INDEX idx_recovery_receipts_run_resumed
             ON recovery_receipts(run_id, resumed_at, id);
+        `,
+      },
+      {
+        version: 7,
+        name: 'durable_supervised_campaigns',
+        sql: `
+          CREATE TABLE supervised_campaigns (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            created_at TEXT NOT NULL CHECK(length(created_at) > 0),
+            updated_at TEXT NOT NULL CHECK(length(updated_at) > 0),
+            status TEXT NOT NULL CHECK(status IN (
+              'running', 'stopping', 'completed', 'cancelled', 'failed'
+            )),
+            execution_mode TEXT NOT NULL CHECK(execution_mode IN (
+              'live', 'fixture_test', 'recorded_replay'
+            )),
+            config_json TEXT NOT NULL CHECK(length(config_json) > 1),
+            config_digest TEXT NOT NULL CHECK(length(config_digest) = 64),
+            supervisor_owner_id TEXT NOT NULL CHECK(length(supervisor_owner_id) > 0),
+            supervisor_fencing_token INTEGER NOT NULL CHECK(supervisor_fencing_token > 0),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            ended_at TEXT CHECK(ended_at IS NULL OR length(ended_at) > 0),
+            end_reason TEXT CHECK(end_reason IS NULL OR length(end_reason) > 0)
+          );
+          CREATE INDEX idx_supervised_campaigns_status_started
+            ON supervised_campaigns(status, started_at, id);
+
+          CREATE TABLE campaign_workers (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            campaign_id TEXT NOT NULL CHECK(length(campaign_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            role TEXT NOT NULL CHECK(role IN (
+              'agent_review', 'experiment_campaign', 'repair'
+            )),
+            phase TEXT NOT NULL CHECK(phase IN ('start', 'resume')),
+            pid INTEGER NOT NULL CHECK(pid > 0),
+            process_start_ticks TEXT NOT NULL CHECK(length(process_start_ticks) > 0),
+            started_at TEXT NOT NULL CHECK(length(started_at) > 0),
+            ended_at TEXT CHECK(ended_at IS NULL OR length(ended_at) > 0),
+            exit_code INTEGER,
+            exit_signal TEXT CHECK(exit_signal IS NULL OR length(exit_signal) > 0),
+            terminated_by_supervisor INTEGER NOT NULL CHECK(terminated_by_supervisor IN (0, 1)),
+            FOREIGN KEY (campaign_id) REFERENCES supervised_campaigns(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_campaign_workers_campaign_started
+            ON campaign_workers(campaign_id, started_at, id);
+          CREATE INDEX idx_campaign_workers_run ON campaign_workers(run_id, started_at, id);
+
+          CREATE TABLE campaign_interruptions (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            campaign_id TEXT NOT NULL CHECK(length(campaign_id) > 0),
+            worker_id TEXT NOT NULL CHECK(length(worker_id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            interrupted_operation TEXT NOT NULL CHECK(length(interrupted_operation) > 0),
+            last_confirmed_checkpoint_seq INTEGER CHECK(
+              last_confirmed_checkpoint_seq IS NULL OR last_confirmed_checkpoint_seq >= 0
+            ),
+            completed_before_json TEXT NOT NULL CHECK(length(completed_before_json) > 1),
+            terminated_at TEXT NOT NULL CHECK(length(terminated_at) > 0),
+            restart_at TEXT CHECK(restart_at IS NULL OR length(restart_at) > 0),
+            recovery_confirmed_at TEXT CHECK(
+              recovery_confirmed_at IS NULL OR length(recovery_confirmed_at) > 0
+            ),
+            recovery_ms INTEGER CHECK(recovery_ms IS NULL OR recovery_ms >= 0),
+            repeated_completed_json TEXT CHECK(
+              repeated_completed_json IS NULL OR length(repeated_completed_json) > 1
+            ),
+            resumed_unfinished_json TEXT CHECK(
+              resumed_unfinished_json IS NULL OR length(resumed_unfinished_json) > 1
+            ),
+            lost_work_json TEXT CHECK(lost_work_json IS NULL OR length(lost_work_json) > 1),
+            outcome TEXT NOT NULL CHECK(outcome IN (
+              'pending', 'recovered', 'failed', 'timed_out', 'abandoned'
+            )),
+            recovery_receipt_id TEXT CHECK(
+              recovery_receipt_id IS NULL OR length(recovery_receipt_id) > 0
+            ),
+            evidence_json TEXT NOT NULL CHECK(length(evidence_json) > 1),
+            FOREIGN KEY (campaign_id) REFERENCES supervised_campaigns(id) ON DELETE CASCADE,
+            FOREIGN KEY (worker_id) REFERENCES campaign_workers(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
+            FOREIGN KEY (recovery_receipt_id) REFERENCES recovery_receipts(id) ON DELETE SET NULL
+          );
+          CREATE INDEX idx_campaign_interruptions_campaign_time
+            ON campaign_interruptions(campaign_id, terminated_at, id);
+          CREATE INDEX idx_campaign_interruptions_run_time
+            ON campaign_interruptions(run_id, terminated_at, id);
+
+          CREATE TABLE campaign_commands (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            campaign_id TEXT NOT NULL CHECK(length(campaign_id) > 0),
+            command TEXT NOT NULL CHECK(command IN ('kill_all_agents', 'stop')),
+            requested_at TEXT NOT NULL CHECK(length(requested_at) > 0),
+            requested_by TEXT NOT NULL CHECK(length(requested_by) > 0),
+            status TEXT NOT NULL CHECK(status IN ('pending', 'applied', 'rejected')),
+            applied_at TEXT CHECK(applied_at IS NULL OR length(applied_at) > 0),
+            result_json TEXT CHECK(result_json IS NULL OR length(result_json) > 1),
+            FOREIGN KEY (campaign_id) REFERENCES supervised_campaigns(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_campaign_commands_pending
+            ON campaign_commands(campaign_id, status, requested_at, id);
         `,
       },
     ];
@@ -2713,6 +2954,710 @@ export class AfterlifeStore {
     return row === undefined
       ? null
       : (this.listRecoveryReceipts(row.run_id).find((receipt) => receipt.id === id) ?? null);
+  }
+
+  public createSupervisedCampaign(input: SupervisedCampaignRecord): SupervisedCampaignRecord {
+    const campaign = supervisedCampaignRecordSchema.parse(input);
+    assertPersistable(campaign);
+    return this.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO supervised_campaigns (
+            id, created_at, updated_at, status, execution_mode, config_json, config_digest,
+            supervisor_owner_id, supervisor_fencing_token, started_at, ended_at, end_reason
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          campaign.id,
+          campaign.createdAt,
+          campaign.updatedAt,
+          campaign.status,
+          campaign.executionMode,
+          JSON.stringify(campaign.configJson),
+          campaign.configDigest,
+          campaign.supervisorOwnerId,
+          campaign.supervisorFencingToken,
+          campaign.startedAt,
+          campaign.endedAt,
+          campaign.endReason
+        );
+      return campaign;
+    });
+  }
+
+  public getSupervisedCampaign(id: string): SupervisedCampaignRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, created_at AS createdAt, updated_at AS updatedAt, status,
+                execution_mode AS executionMode, config_json AS configJson,
+                config_digest AS configDigest, supervisor_owner_id AS supervisorOwnerId,
+                supervisor_fencing_token AS supervisorFencingToken, started_at AS startedAt,
+                ended_at AS endedAt, end_reason AS endReason
+         FROM supervised_campaigns WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          createdAt: string;
+          updatedAt: string;
+          status: SupervisedCampaignStatus;
+          executionMode: 'live' | 'fixture_test' | 'recorded_replay';
+          configJson: string;
+          configDigest: string;
+          supervisorOwnerId: string;
+          supervisorFencingToken: number;
+          startedAt: string;
+          endedAt: string | null;
+          endReason: string | null;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : supervisedCampaignRecordSchema.parse({
+          ...row,
+          configJson: parseStoredJsonObject(row.configJson),
+          supervisorFencingToken: Number(row.supervisorFencingToken),
+        });
+  }
+
+  public listSupervisedCampaigns(): SupervisedCampaignRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, created_at AS createdAt, updated_at AS updatedAt, status,
+                execution_mode AS executionMode, config_json AS configJson,
+                config_digest AS configDigest, supervisor_owner_id AS supervisorOwnerId,
+                supervisor_fencing_token AS supervisorFencingToken, started_at AS startedAt,
+                ended_at AS endedAt, end_reason AS endReason
+         FROM supervised_campaigns ORDER BY started_at, id`
+      )
+      .all() as {
+      id: string;
+      createdAt: string;
+      updatedAt: string;
+      status: SupervisedCampaignStatus;
+      executionMode: 'live' | 'fixture_test' | 'recorded_replay';
+      configJson: string;
+      configDigest: string;
+      supervisorOwnerId: string;
+      supervisorFencingToken: number;
+      startedAt: string;
+      endedAt: string | null;
+      endReason: string | null;
+    }[];
+    return rows.map((row) =>
+      supervisedCampaignRecordSchema.parse({
+        ...row,
+        configJson: parseStoredJsonObject(row.configJson),
+        supervisorFencingToken: Number(row.supervisorFencingToken),
+      })
+    );
+  }
+
+  public takeOverSupervisedCampaign(
+    campaignId: string,
+    ownerId: string,
+    now = new Date().toISOString()
+  ): SupervisedCampaignRecord {
+    if (!ownerId.trim() || !Number.isFinite(Date.parse(now))) {
+      throw new Error('Supervisor owner and timestamp must be valid.');
+    }
+    return this.transaction(() => {
+      const current = this.getSupervisedCampaign(campaignId);
+      if (current === null) throw new Error('Supervised campaign was not found.');
+      if (current.status !== 'running' && current.status !== 'stopping') {
+        throw new Error('A terminal supervised campaign cannot be resumed.');
+      }
+      const updated = supervisedCampaignRecordSchema.parse({
+        ...current,
+        supervisorOwnerId: ownerId,
+        supervisorFencingToken: current.supervisorFencingToken + 1,
+        updatedAt: now,
+      });
+      const result = this.db
+        .prepare(
+          `UPDATE supervised_campaigns
+           SET supervisor_owner_id = ?, supervisor_fencing_token = ?, updated_at = ?
+           WHERE id = ? AND supervisor_fencing_token = ?`
+        )
+        .run(
+          updated.supervisorOwnerId,
+          updated.supervisorFencingToken,
+          updated.updatedAt,
+          campaignId,
+          current.supervisorFencingToken
+        );
+      if (Number(result.changes) !== 1) {
+        throw new Error('Supervised campaign ownership changed during resume.');
+      }
+      return updated;
+    });
+  }
+
+  public assertSupervisedCampaignOwnership(
+    campaignId: string,
+    ownerId: string,
+    fencingToken: number
+  ): void {
+    this.assertSupervisedCampaignFence(campaignId, ownerId, fencingToken);
+  }
+
+  public transitionSupervisedCampaign(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly status: SupervisedCampaignStatus;
+    readonly endReason?: string | null;
+    readonly now?: string;
+  }): SupervisedCampaignRecord {
+    const now = input.now ?? new Date().toISOString();
+    if (!Number.isFinite(Date.parse(now))) throw new Error('Campaign timestamp is invalid.');
+    return this.transaction(() => {
+      const current = this.assertSupervisedCampaignFence(
+        input.campaignId,
+        input.ownerId,
+        input.fencingToken
+      );
+      const canTransition =
+        (current.status === 'running' &&
+          ['stopping', 'completed', 'cancelled', 'failed'].includes(input.status)) ||
+        (current.status === 'stopping' &&
+          ['completed', 'cancelled', 'failed'].includes(input.status));
+      if (!canTransition) throw new Error('Supervised campaign status transition is invalid.');
+      const terminal = ['completed', 'cancelled', 'failed'].includes(input.status);
+      const updated = supervisedCampaignRecordSchema.parse({
+        ...current,
+        status: input.status,
+        updatedAt: now,
+        endedAt: terminal ? now : null,
+        endReason: input.endReason ?? current.endReason,
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE supervised_campaigns
+           SET status = ?, updated_at = ?, ended_at = ?, end_reason = ?
+           WHERE id = ? AND supervisor_owner_id = ? AND supervisor_fencing_token = ?`
+        )
+        .run(
+          updated.status,
+          updated.updatedAt,
+          updated.endedAt,
+          updated.endReason,
+          input.campaignId,
+          input.ownerId,
+          input.fencingToken
+        );
+      if (Number(result.changes) !== 1) {
+        throw new Error('Supervised campaign status transition was fenced.');
+      }
+      return updated;
+    });
+  }
+
+  public registerCampaignWorker(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly worker: CampaignWorkerRecord;
+  }): CampaignWorkerRecord {
+    const worker = campaignWorkerRecordSchema.parse(input.worker);
+    if (worker.campaignId !== input.campaignId) {
+      throw new Error('Campaign worker belongs to a different campaign.');
+    }
+    assertPersistable(worker);
+    return this.transaction(() => {
+      const campaign = this.assertSupervisedCampaignFence(
+        input.campaignId,
+        input.ownerId,
+        input.fencingToken
+      );
+      const run = this.getRun(worker.runId);
+      if (run === null || run.executionMode !== campaign.executionMode) {
+        throw new Error('Campaign worker run is missing or has a different execution mode.');
+      }
+      this.db
+        .prepare(
+          `INSERT INTO campaign_workers (
+            id, campaign_id, run_id, role, phase, pid, process_start_ticks, started_at,
+            ended_at, exit_code, exit_signal, terminated_by_supervisor
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          worker.id,
+          worker.campaignId,
+          worker.runId,
+          worker.role,
+          worker.phase,
+          worker.pid,
+          worker.processStartTicks,
+          worker.startedAt,
+          worker.endedAt,
+          worker.exitCode,
+          worker.exitSignal,
+          worker.terminatedBySupervisor ? 1 : 0
+        );
+      return worker;
+    });
+  }
+
+  public finishCampaignWorker(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly workerId: string;
+    readonly endedAt: string;
+    readonly exitCode: number | null;
+    readonly exitSignal: string | null;
+    readonly terminatedBySupervisor: boolean;
+  }): CampaignWorkerRecord {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const worker = this.findCampaignWorker(input.workerId);
+      if (worker === null || worker.campaignId !== input.campaignId) {
+        throw new Error('Campaign worker was not found.');
+      }
+      if (worker.endedAt !== null) throw new Error('Campaign worker is already finished.');
+      const updated = campaignWorkerRecordSchema.parse({
+        ...worker,
+        endedAt: input.endedAt,
+        exitCode: input.exitCode,
+        exitSignal: input.exitSignal,
+        terminatedBySupervisor: input.terminatedBySupervisor,
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE campaign_workers
+           SET ended_at = ?, exit_code = ?, exit_signal = ?, terminated_by_supervisor = ?
+           WHERE id = ? AND campaign_id = ? AND ended_at IS NULL`
+        )
+        .run(
+          updated.endedAt,
+          updated.exitCode,
+          updated.exitSignal,
+          updated.terminatedBySupervisor ? 1 : 0,
+          updated.id,
+          updated.campaignId
+        );
+      if (Number(result.changes) !== 1) {
+        throw new Error('Campaign worker finish was fenced.');
+      }
+      return updated;
+    });
+  }
+
+  public createCampaignInterruption(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly interruption: CampaignInterruptionRecord;
+  }): CampaignInterruptionRecord {
+    const interruption = campaignInterruptionRecordSchema.parse(input.interruption);
+    if (
+      interruption.campaignId !== input.campaignId ||
+      interruption.outcome !== 'pending' ||
+      interruption.restartAt !== null
+    ) {
+      throw new Error('New campaign interruptions must be pending and belong to this campaign.');
+    }
+    assertPersistable(interruption);
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const worker = this.findCampaignWorker(interruption.workerId);
+      if (
+        worker === null ||
+        worker.campaignId !== input.campaignId ||
+        worker.runId !== interruption.runId
+      ) {
+        throw new Error('Campaign interruption does not match its worker.');
+      }
+      this.db
+        .prepare(
+          `INSERT INTO campaign_interruptions (
+            id, campaign_id, worker_id, run_id, interrupted_operation,
+            last_confirmed_checkpoint_seq, completed_before_json, terminated_at, restart_at,
+            recovery_confirmed_at, recovery_ms, repeated_completed_json,
+            resumed_unfinished_json, lost_work_json, outcome, recovery_receipt_id, evidence_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          interruption.id,
+          interruption.campaignId,
+          interruption.workerId,
+          interruption.runId,
+          interruption.interruptedOperation,
+          interruption.lastConfirmedCheckpointSeq,
+          JSON.stringify(interruption.completedBefore),
+          interruption.terminatedAt,
+          interruption.restartAt,
+          interruption.recoveryConfirmedAt,
+          interruption.recoveryMs,
+          interruption.repeatedCompleted === null
+            ? null
+            : JSON.stringify(interruption.repeatedCompleted),
+          interruption.resumedUnfinished === null
+            ? null
+            : JSON.stringify(interruption.resumedUnfinished),
+          interruption.lostWork === null ? null : JSON.stringify(interruption.lostWork),
+          interruption.outcome,
+          interruption.recoveryReceiptId,
+          JSON.stringify(interruption.evidence)
+        );
+      return interruption;
+    });
+  }
+
+  public completeCampaignInterruption(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly interruptionId: string;
+    readonly restartAt: string | null;
+    readonly recoveryConfirmedAt: string | null;
+    readonly recoveryMs: number | null;
+    readonly repeatedCompleted: string[] | null;
+    readonly resumedUnfinished: string[] | null;
+    readonly lostWork: string[] | null;
+    readonly outcome: Exclude<CampaignInterruptionOutcome, 'pending'>;
+    readonly recoveryReceiptId: string | null;
+    readonly evidence: Record<string, unknown>;
+  }): CampaignInterruptionRecord {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const current = this.findCampaignInterruption(input.interruptionId);
+      if (current === null || current.campaignId !== input.campaignId) {
+        throw new Error('Campaign interruption was not found.');
+      }
+      if (current.outcome !== 'pending') {
+        throw new Error('Campaign interruption is already complete.');
+      }
+      const updated = campaignInterruptionRecordSchema.parse({
+        ...current,
+        restartAt: input.restartAt,
+        recoveryConfirmedAt: input.recoveryConfirmedAt,
+        recoveryMs: input.recoveryMs,
+        repeatedCompleted: input.repeatedCompleted,
+        resumedUnfinished: input.resumedUnfinished,
+        lostWork: input.lostWork,
+        outcome: input.outcome,
+        recoveryReceiptId: input.recoveryReceiptId,
+        evidence: input.evidence,
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE campaign_interruptions
+           SET restart_at = ?, recovery_confirmed_at = ?, recovery_ms = ?,
+               repeated_completed_json = ?, resumed_unfinished_json = ?, lost_work_json = ?,
+               outcome = ?, recovery_receipt_id = ?, evidence_json = ?
+           WHERE id = ? AND campaign_id = ? AND outcome = 'pending'`
+        )
+        .run(
+          updated.restartAt,
+          updated.recoveryConfirmedAt,
+          updated.recoveryMs,
+          updated.repeatedCompleted === null ? null : JSON.stringify(updated.repeatedCompleted),
+          updated.resumedUnfinished === null ? null : JSON.stringify(updated.resumedUnfinished),
+          updated.lostWork === null ? null : JSON.stringify(updated.lostWork),
+          updated.outcome,
+          updated.recoveryReceiptId,
+          JSON.stringify(updated.evidence),
+          updated.id,
+          updated.campaignId
+        );
+      if (Number(result.changes) !== 1) {
+        throw new Error('Campaign interruption completion was fenced.');
+      }
+      return updated;
+    });
+  }
+
+  public enqueueCampaignCommand(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly command: CampaignCommandName;
+    readonly requestedBy: string;
+    readonly requestedAt?: string;
+    readonly id?: string;
+  }): CampaignCommandRecord {
+    const command = campaignCommandRecordSchema.parse({
+      id: input.id ?? randomUUID(),
+      campaignId: input.campaignId,
+      command: input.command,
+      requestedAt: input.requestedAt ?? new Date().toISOString(),
+      requestedBy: input.requestedBy,
+      status: 'pending',
+      appliedAt: null,
+      resultJson: null,
+    });
+    assertPersistable(command);
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      this.db
+        .prepare(
+          `INSERT INTO campaign_commands (
+            id, campaign_id, command, requested_at, requested_by, status, applied_at, result_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          command.id,
+          command.campaignId,
+          command.command,
+          command.requestedAt,
+          command.requestedBy,
+          command.status,
+          command.appliedAt,
+          command.resultJson === null ? null : JSON.stringify(command.resultJson)
+        );
+      return command;
+    });
+  }
+
+  public claimCampaignCommand(
+    campaignId: string,
+    ownerId: string,
+    fencingToken: number
+  ): CampaignCommandRecord | null {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(campaignId, ownerId, fencingToken);
+      return (
+        this.listCampaignCommands(campaignId).find((command) => command.status === 'pending') ??
+        null
+      );
+    });
+  }
+
+  public applyCampaignCommand(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly commandId: string;
+    readonly status: Exclude<CampaignCommandStatus, 'pending'>;
+    readonly resultJson: Record<string, unknown>;
+    readonly appliedAt?: string;
+  }): CampaignCommandRecord {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const current = this.findCampaignCommand(input.commandId);
+      if (current === null || current.campaignId !== input.campaignId) {
+        throw new Error('Campaign command was not found.');
+      }
+      if (current.status !== 'pending') throw new Error('Campaign command was already applied.');
+      const updated = campaignCommandRecordSchema.parse({
+        ...current,
+        status: input.status,
+        appliedAt: input.appliedAt ?? new Date().toISOString(),
+        resultJson: input.resultJson,
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE campaign_commands
+           SET status = ?, applied_at = ?, result_json = ?
+           WHERE id = ? AND campaign_id = ? AND status = 'pending'`
+        )
+        .run(
+          updated.status,
+          updated.appliedAt,
+          JSON.stringify(updated.resultJson),
+          updated.id,
+          updated.campaignId
+        );
+      if (Number(result.changes) !== 1) throw new Error('Campaign command application was fenced.');
+      return updated;
+    });
+  }
+
+  public listCampaignEvidence(campaignId: string): CampaignEvidenceBundle | null {
+    const campaign = this.getSupervisedCampaign(campaignId);
+    if (campaign === null) return null;
+    const workers = this.listCampaignWorkers(campaignId);
+    const interruptions = this.listCampaignInterruptions(campaignId);
+    const commands = this.listCampaignCommands(campaignId);
+    const runIds = new Set(workers.map((worker) => worker.runId));
+    const recoveryReceipts = [...runIds]
+      .flatMap((runId) => this.listRecoveryReceipts(runId))
+      .sort((left, right) => compareCodeUnits(left.resumedAt, right.resumedAt));
+    return { campaign, workers, interruptions, commands, recoveryReceipts };
+  }
+
+  private assertSupervisedCampaignFence(
+    campaignId: string,
+    ownerId: string,
+    fencingToken: number
+  ): SupervisedCampaignRecord {
+    const campaign = this.getSupervisedCampaign(campaignId);
+    if (
+      campaign === null ||
+      campaign.supervisorOwnerId !== ownerId ||
+      campaign.supervisorFencingToken !== fencingToken
+    ) {
+      throw new Error('Supervised campaign ownership is fenced.');
+    }
+    return campaign;
+  }
+
+  private findCampaignWorker(id: string): CampaignWorkerRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, run_id AS runId, role, phase, pid,
+                process_start_ticks AS processStartTicks, started_at AS startedAt,
+                ended_at AS endedAt, exit_code AS exitCode, exit_signal AS exitSignal,
+                terminated_by_supervisor AS terminatedBySupervisor
+         FROM campaign_workers WHERE id = ?`
+      )
+      .get(id) as
+      | {
+          id: string;
+          campaignId: string;
+          runId: string;
+          role: SupervisedCampaignRole;
+          phase: CampaignWorkerPhase;
+          pid: number;
+          processStartTicks: string;
+          startedAt: string;
+          endedAt: string | null;
+          exitCode: number | null;
+          exitSignal: string | null;
+          terminatedBySupervisor: number;
+        }
+      | undefined;
+    return row === undefined
+      ? null
+      : campaignWorkerRecordSchema.parse({
+          ...row,
+          pid: Number(row.pid),
+          exitCode: row.exitCode === null ? null : Number(row.exitCode),
+          terminatedBySupervisor: row.terminatedBySupervisor === 1,
+        });
+  }
+
+  private listCampaignWorkers(campaignId: string): CampaignWorkerRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, run_id AS runId, role, phase, pid,
+                process_start_ticks AS processStartTicks, started_at AS startedAt,
+                ended_at AS endedAt, exit_code AS exitCode, exit_signal AS exitSignal,
+                terminated_by_supervisor AS terminatedBySupervisor
+         FROM campaign_workers WHERE campaign_id = ? ORDER BY started_at, id`
+      )
+      .all(campaignId) as {
+      id: string;
+      campaignId: string;
+      runId: string;
+      role: SupervisedCampaignRole;
+      phase: CampaignWorkerPhase;
+      pid: number;
+      processStartTicks: string;
+      startedAt: string;
+      endedAt: string | null;
+      exitCode: number | null;
+      exitSignal: string | null;
+      terminatedBySupervisor: number;
+    }[];
+    return rows.map((row) =>
+      campaignWorkerRecordSchema.parse({
+        ...row,
+        pid: Number(row.pid),
+        exitCode: row.exitCode === null ? null : Number(row.exitCode),
+        terminatedBySupervisor: row.terminatedBySupervisor === 1,
+      })
+    );
+  }
+
+  private findCampaignInterruption(id: string): CampaignInterruptionRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, worker_id AS workerId, run_id AS runId,
+                interrupted_operation AS interruptedOperation,
+                last_confirmed_checkpoint_seq AS lastConfirmedCheckpointSeq,
+                completed_before_json AS completedBeforeJson, terminated_at AS terminatedAt,
+                restart_at AS restartAt, recovery_confirmed_at AS recoveryConfirmedAt,
+                recovery_ms AS recoveryMs, repeated_completed_json AS repeatedCompletedJson,
+                resumed_unfinished_json AS resumedUnfinishedJson, lost_work_json AS lostWorkJson,
+                outcome, recovery_receipt_id AS recoveryReceiptId, evidence_json AS evidenceJson
+         FROM campaign_interruptions WHERE id = ?`
+      )
+      .get(id) as CampaignInterruptionRow | undefined;
+    return row === undefined ? null : this.parseCampaignInterruptionRow(row);
+  }
+
+  private listCampaignInterruptions(campaignId: string): CampaignInterruptionRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, worker_id AS workerId, run_id AS runId,
+                interrupted_operation AS interruptedOperation,
+                last_confirmed_checkpoint_seq AS lastConfirmedCheckpointSeq,
+                completed_before_json AS completedBeforeJson, terminated_at AS terminatedAt,
+                restart_at AS restartAt, recovery_confirmed_at AS recoveryConfirmedAt,
+                recovery_ms AS recoveryMs, repeated_completed_json AS repeatedCompletedJson,
+                resumed_unfinished_json AS resumedUnfinishedJson, lost_work_json AS lostWorkJson,
+                outcome, recovery_receipt_id AS recoveryReceiptId, evidence_json AS evidenceJson
+         FROM campaign_interruptions WHERE campaign_id = ? ORDER BY terminated_at, id`
+      )
+      .all(campaignId) as unknown as CampaignInterruptionRow[];
+    return rows.map((row) => this.parseCampaignInterruptionRow(row));
+  }
+
+  private parseCampaignInterruptionRow(row: CampaignInterruptionRow): CampaignInterruptionRecord {
+    return campaignInterruptionRecordSchema.parse({
+      id: row.id,
+      campaignId: row.campaignId,
+      workerId: row.workerId,
+      runId: row.runId,
+      interruptedOperation: row.interruptedOperation,
+      lastConfirmedCheckpointSeq:
+        row.lastConfirmedCheckpointSeq === null ? null : Number(row.lastConfirmedCheckpointSeq),
+      completedBefore: JSON.parse(row.completedBeforeJson) as unknown,
+      terminatedAt: row.terminatedAt,
+      restartAt: row.restartAt,
+      recoveryConfirmedAt: row.recoveryConfirmedAt,
+      recoveryMs: row.recoveryMs === null ? null : Number(row.recoveryMs),
+      repeatedCompleted:
+        row.repeatedCompletedJson === null
+          ? null
+          : (JSON.parse(row.repeatedCompletedJson) as unknown),
+      resumedUnfinished:
+        row.resumedUnfinishedJson === null
+          ? null
+          : (JSON.parse(row.resumedUnfinishedJson) as unknown),
+      lostWork: row.lostWorkJson === null ? null : (JSON.parse(row.lostWorkJson) as unknown),
+      outcome: row.outcome,
+      recoveryReceiptId: row.recoveryReceiptId,
+      evidence: parseStoredJsonObject(row.evidenceJson),
+    });
+  }
+
+  private findCampaignCommand(id: string): CampaignCommandRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, command, requested_at AS requestedAt,
+                requested_by AS requestedBy, status, applied_at AS appliedAt,
+                result_json AS resultJson
+         FROM campaign_commands WHERE id = ?`
+      )
+      .get(id) as CampaignCommandRow | undefined;
+    return row === undefined ? null : this.parseCampaignCommandRow(row);
+  }
+
+  private listCampaignCommands(campaignId: string): CampaignCommandRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, campaign_id AS campaignId, command, requested_at AS requestedAt,
+                requested_by AS requestedBy, status, applied_at AS appliedAt,
+                result_json AS resultJson
+         FROM campaign_commands WHERE campaign_id = ? ORDER BY requested_at, id`
+      )
+      .all(campaignId) as unknown as CampaignCommandRow[];
+    return rows.map((row) => this.parseCampaignCommandRow(row));
+  }
+
+  private parseCampaignCommandRow(row: CampaignCommandRow): CampaignCommandRecord {
+    return campaignCommandRecordSchema.parse({
+      ...row,
+      resultJson: row.resultJson === null ? null : parseStoredJsonObject(row.resultJson),
+    });
   }
 
   public createRepairWorkflow(record: RepairWorkflowRecord): RepairWorkflowRecord {

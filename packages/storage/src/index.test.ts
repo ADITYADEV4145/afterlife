@@ -116,10 +116,198 @@ describe('AfterlifeStore & Migration Core', () => {
       { version: 4, name: 'durable_autonomous_repair_workflows' },
       { version: 5, name: 'durable_report_notification_deliveries' },
       { version: 6, name: 'durable_worker_recovery_receipts' },
+      { version: 7, name: 'durable_supervised_campaigns' },
     ]);
     store2.close();
 
     rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('applies campaign migration v7 to a v6 database and remains idempotent', () => {
+    const tmpDir = join(tmpdir(), 'afterlife-campaign-migration-' + randomUUID());
+    const dbPath = join(tmpDir, 'campaign.db');
+    const current = new AfterlifeStore(dbPath);
+    current.transaction(() => {
+      // @ts-expect-error accessing private db for migration upgrade setup
+      current.db.exec(`
+        DROP TABLE campaign_interruptions;
+        DROP TABLE campaign_commands;
+        DROP TABLE campaign_workers;
+        DROP TABLE supervised_campaigns;
+        DELETE FROM migration_ledger WHERE version = 7;
+      `);
+    });
+    current.close();
+
+    const upgraded = new AfterlifeStore(dbPath);
+    // @ts-expect-error accessing private db for migration test
+    const upgradedLedger = upgraded.db
+      .prepare('SELECT version, name FROM migration_ledger ORDER BY version ASC')
+      .all() as { version: number; name: string }[];
+    expect(upgradedLedger.at(-1)).toEqual({
+      version: 7,
+      name: 'durable_supervised_campaigns',
+    });
+    // @ts-expect-error accessing private db for migration test
+    expect(upgraded.db.prepare('PRAGMA table_info(supervised_campaigns)').all()).not.toHaveLength(
+      0
+    );
+    upgraded.close();
+
+    const reopened = new AfterlifeStore(dbPath);
+    // @ts-expect-error accessing private db for migration idempotency test
+    const reopenedDb = reopened.db;
+    expect(
+      reopenedDb.prepare('SELECT version FROM migration_ledger WHERE version = 7').all()
+    ).toHaveLength(1);
+    reopened.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('persists fenced campaign workers, interruptions, and commands', () => {
+    const runId = seedRun();
+    const campaignId = randomUUID();
+    const now = new Date().toISOString();
+    const campaign = store.createSupervisedCampaign({
+      id: campaignId,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      executionMode: 'fixture_test',
+      configJson: { durationMs: 60_000, roles: ['experiment_campaign'] },
+      configDigest: validSha,
+      supervisorOwnerId: 'supervisor-one',
+      supervisorFencingToken: 1,
+      startedAt: now,
+      endedAt: null,
+      endReason: null,
+    });
+    expect(store.getSupervisedCampaign(campaignId)).toEqual(campaign);
+    expect(store.listSupervisedCampaigns()).toContainEqual(campaign);
+
+    const worker = {
+      id: randomUUID(),
+      campaignId,
+      runId,
+      role: 'experiment_campaign' as const,
+      phase: 'start' as const,
+      pid: 12345,
+      processStartTicks: '123456789',
+      startedAt: now,
+      endedAt: null,
+      exitCode: null,
+      exitSignal: null,
+      terminatedBySupervisor: false,
+    };
+    store.registerCampaignWorker({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      worker,
+    });
+
+    const interruptionId = randomUUID();
+    store.createCampaignInterruption({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      interruption: {
+        id: interruptionId,
+        campaignId,
+        workerId: worker.id,
+        runId,
+        interruptedOperation: 'checkout-stage',
+        lastConfirmedCheckpointSeq: 1,
+        completedBefore: ['case-one'],
+        terminatedAt: now,
+        restartAt: null,
+        recoveryConfirmedAt: null,
+        recoveryMs: null,
+        repeatedCompleted: null,
+        resumedUnfinished: null,
+        lostWork: null,
+        outcome: 'pending',
+        recoveryReceiptId: null,
+        evidence: { interruptionProbability: 1 },
+      },
+    });
+    const command = store.enqueueCampaignCommand({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      command: 'kill_all_agents',
+      requestedBy: 'storage-test',
+      requestedAt: now,
+    });
+    expect(store.claimCampaignCommand(campaignId, 'supervisor-one', 1)).toEqual(command);
+    store.applyCampaignCommand({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      commandId: command.id,
+      status: 'applied',
+      appliedAt: now,
+      resultJson: { terminatedWorkers: 1 },
+    });
+    store.finishCampaignWorker({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      workerId: worker.id,
+      endedAt: now,
+      exitCode: null,
+      exitSignal: 'SIGKILL',
+      terminatedBySupervisor: true,
+    });
+    store.completeCampaignInterruption({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      interruptionId,
+      restartAt: now,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'timed_out',
+      recoveryReceiptId: null,
+      evidence: { reason: 'test' },
+    });
+
+    const resumed = store.takeOverSupervisedCampaign(campaignId, 'supervisor-two', now);
+    expect(resumed.supervisorFencingToken).toBe(2);
+    expect(() =>
+      store.transitionSupervisedCampaign({
+        campaignId,
+        ownerId: 'supervisor-one',
+        fencingToken: 1,
+        status: 'stopping',
+      })
+    ).toThrow('fenced');
+    store.transitionSupervisedCampaign({
+      campaignId,
+      ownerId: 'supervisor-two',
+      fencingToken: 2,
+      status: 'stopping',
+      now,
+    });
+    store.transitionSupervisedCampaign({
+      campaignId,
+      ownerId: 'supervisor-two',
+      fencingToken: 2,
+      status: 'completed',
+      endReason: 'test_complete',
+      now,
+    });
+
+    expect(store.listCampaignEvidence(campaignId)).toMatchObject({
+      campaign: { status: 'completed', supervisorFencingToken: 2 },
+      workers: [{ terminatedBySupervisor: true, exitSignal: 'SIGKILL' }],
+      interruptions: [{ outcome: 'timed_out', completedBefore: ['case-one'] }],
+      commands: [{ status: 'applied', command: 'kill_all_agents' }],
+      recoveryReceipts: [],
+    });
   });
 
   it('persists repair workflow steps and refuses to repeat ambiguous started effects', () => {
