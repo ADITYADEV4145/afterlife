@@ -62,6 +62,7 @@ export interface CampaignRuntimeOptions {
   readonly artifactsRoot: string;
   readonly signal?: AbortSignal;
   readonly onCampaignCreated?: (campaignId: string) => void;
+  readonly processControl?: CampaignProcessControl;
 }
 
 export interface CampaignProcessControl {
@@ -1071,7 +1072,9 @@ export async function reconcileOnResume(
     };
   }
   const run = options.store.getRun(activeWorker.runId);
-  const currentTicks = readProcessStartTicks(activeWorker.pid);
+  const currentTicks = (options.processControl ?? systemProcessControl).readStartTicks(
+    activeWorker.pid
+  );
   const alive = currentTicks !== null && currentTicks === activeWorker.processStartTicks;
   const pendingInterruption =
     bundle?.interruptions.find(
@@ -1459,7 +1462,9 @@ async function runCampaignLoop(
 
     let closeResult: ProcessCloseResult | null = null;
     if (active?.adopted) {
-      const currentTicks = readProcessStartTicks(active.worker.pid);
+      const currentTicks = (options.processControl ?? systemProcessControl).readStartTicks(
+        active.worker.pid
+      );
       if (currentTicks !== active.worker.processStartTicks) {
         closeResult = {
           exitCode: null,
@@ -1574,16 +1579,33 @@ async function runCampaignLoop(
       } else if (active.adopted) {
         const run = store.getRun(active.runId);
         if (active.interruption !== null) {
-          const lease = store.getWorkerLease(active.runId);
-          active = updateActive(active, {
-            worker: finishedWorker,
-            phase: 'awaiting_lease',
-            child: null,
-            adopted: false,
-            closeResult: null,
-            leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
-            previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
-          });
+          if (run !== null && isTerminalRun(run)) {
+            const attemptsBeforeCompletion = recoveryAttemptsForRun(
+              store,
+              owner.campaign.id,
+              active.runId
+            );
+            recoverCompletedWorker({
+              store,
+              owner,
+              interruption: active.interruption,
+              previousFencingToken: active.previousFencingToken,
+              restartAt: active.restartAt ?? active.startedAt,
+              maxAttemptsReached: attemptsBeforeCompletion >= config.maxRecoveryAttempts,
+            });
+            active = null;
+          } else {
+            const lease = store.getWorkerLease(active.runId);
+            active = updateActive(active, {
+              worker: finishedWorker,
+              phase: 'awaiting_lease',
+              child: null,
+              adopted: false,
+              closeResult: null,
+              leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+              previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
+            });
+          }
         } else if (run !== null && !isTerminalRun(run)) {
           const unexpectedTermination =
             closeResult.exitSignal !== null ||

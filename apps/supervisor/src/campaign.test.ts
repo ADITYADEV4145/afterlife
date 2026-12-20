@@ -11,6 +11,7 @@ import {
   modelRequestsUsed,
   reconcileOnResume,
   recordSupervisorLeaseRevocation,
+  resumeSupervisedCampaign,
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
 import { readProcessStartTicks } from './process.js';
@@ -552,6 +553,120 @@ describe('kill_all_agents command handling', () => {
     } finally {
       kill.mockRestore();
     }
+  });
+
+  it('recovers a completed adopted replacement without starting another resume', async () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const target = workers[0]!;
+    const now = new Date().toISOString();
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId,
+      workerId: target.id,
+      runId: target.runId,
+      interruptedOperation: 'kill_all_agents',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: now,
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence: {
+        reason: 'kill_all_agents',
+        previousFencingToken: 1,
+      },
+    };
+    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
+    for (const worker of workers) {
+      store!.finishCampaignWorker({
+        campaignId,
+        ownerId,
+        fencingToken,
+        workerId: worker.id,
+        endedAt: now,
+        exitCode: null,
+        exitSignal: 'SIGKILL',
+        terminatedBySupervisor: worker.id === target.id,
+      });
+    }
+    const replacement: CampaignWorkerRecord = {
+      ...target,
+      id: randomUUID(),
+      phase: 'resume',
+      pid: 987654,
+      processStartTicks: '987654321',
+      startedAt: now,
+      endedAt: null,
+      exitCode: null,
+      exitSignal: null,
+      terminatedBySupervisor: false,
+    };
+    store!.registerCampaignWorker({ campaignId, ownerId, fencingToken, worker: replacement });
+    const controller = new AbortController();
+    let startTickReads = 0;
+    controller.abort();
+    const lease = store!.getWorkerLease(target.runId)!;
+    store!.revokeWorkerLeaseForDeadOwner({
+      runId: target.runId,
+      expectedOwnerId: lease.ownerId,
+      expectedFencingToken: lease.fencingToken,
+      reason: 'test_completed_replacement',
+    });
+
+    await resumeSupervisedCampaign({
+      store: store!,
+      repoRoot: '/repo',
+      workspaceRoot: '/workspace',
+      dbPath: ':memory:',
+      artifactsRoot: '/artifacts',
+      campaignId,
+      signal: controller.signal,
+      processControl: {
+        readStartTicks: () => {
+          startTickReads += 1;
+          if (startTickReads === 1) return replacement.processStartTicks;
+
+          if (startTickReads === 2) {
+            const currentLease = store!.getWorkerLease(target.runId)!;
+            const completedAt = new Date().toISOString();
+            store!.createRecoveryReceipt({
+              id: randomUUID(),
+              runId: target.runId,
+              workflowKind: 'experiment_campaign',
+              previousOwnerId: currentLease.ownerId,
+              previousFencingToken: currentLease.fencingToken,
+              previousLeaseExpiresAt: currentLease.expiresAt,
+              newOwnerId: 'replacement-worker',
+              newFencingToken: currentLease.fencingToken + 1,
+              resumedFromCheckpointId: null,
+              completedStepsSkipped: [],
+              stepsExecutedAfterResume: [],
+              resumedAt: completedAt,
+              completedAt,
+              outcome: 'completed',
+            });
+            store!.updateRunStatus(target.runId, 'completed');
+          }
+          return null;
+        },
+        signal: () => true,
+      },
+    });
+
+    expect(startTickReads).toBe(2);
+    expect(
+      store!
+        .listCampaignEvidence(campaignId)
+        ?.interruptions.find((entry) => entry.id === interruption.id)
+    ).toMatchObject({ outcome: 'recovered' });
+    expect(
+      store!.listCampaignEvidence(campaignId)?.workers.filter((worker) => worker.phase === 'resume')
+    ).toHaveLength(1);
   });
 });
 
