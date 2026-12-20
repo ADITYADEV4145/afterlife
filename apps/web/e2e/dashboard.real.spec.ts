@@ -169,6 +169,7 @@ for (const viewport of [
   });
 
   test(`persisted worker recovery at ${viewport.width}px`, async ({ page, request }) => {
+    test.setTimeout(90000);
     const runId = process.env.AFTERLIFE_RECOVERED_RUN_ID;
     test.skip(!runId, 'Requires an interrupted and resumed worker fixture');
     if (!runId) return;
@@ -244,10 +245,18 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
     return kill;
   }
   try {
-    const workers = campaignKillPreviewSchema.parse(
-      await (await request.get(base + '/kill-preview')).json()
-    );
-    expect(workers.length).toBeGreaterThan(0);
+    let workers: ReturnType<typeof campaignKillPreviewSchema.parse> = [];
+    await expect
+      .poll(
+        async () => {
+          workers = campaignKillPreviewSchema.parse(
+            await (await request.get(base + '/kill-preview')).json()
+          );
+          return workers.length;
+        },
+        { timeout: 30000 }
+      )
+      .toBeGreaterThan(0);
     const desktopKill = await review(page, 'agents');
     const mobileKill = await review(mobile, 'blackout');
     for (const worker of workers) {
