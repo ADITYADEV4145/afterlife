@@ -3,6 +3,37 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sample } from '../src/sample';
 
+test('loads incident code on navigation and keeps the workspace available while it loads', async ({
+  page,
+}) => {
+  const incidentModule = '**/src/views/operations.tsx';
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname));
+  await page.goto('/?sample=1&view=overview');
+  await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
+  expect(requests).not.toContain('/src/views/operations.tsx');
+
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(incidentModule, async (route) => {
+    await ready;
+    await route.continue();
+  });
+  const incidents = page.getByRole('link', { name: 'Incidents', exact: true }).first();
+  try {
+    await incidents.click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Loading dashboard view' })
+    ).toBeVisible();
+    await expect(incidents).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Incidents', exact: true })).toBeVisible();
+});
+
 test('glass theme follows the system and keeps evidence colors readable', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/?sample=1&view=experiments');
@@ -203,7 +234,7 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
       fullPage: true,
     });
   }
-  await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
+  await page.getByRole('link', { name: 'Morning Reports', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
   ).toBeVisible();
@@ -226,24 +257,67 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
 
 test('blackout stages an observed interruption and later resume, with a static reduced-motion view', async ({
   page,
+  context,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const receipt = { ...sample.receipts[0], resumedAt: sample.run.startedAt };
+  const digest = 'abc123'.repeat(10) + 'abcd';
+  const unnamed = 'def456'.repeat(10) + 'defa';
+  const campaignId = 'test-supervised-campaign';
+  const experiment = { ...sample.experiments[0], id: digest, boundary: 'before_payment_commit' };
+  const receipt = {
+    ...sample.receipts[0],
+    resumedAt: sample.run.startedAt,
+    completedAt: sample.run.startedAt,
+    outcome: 'completed',
+    reexecutedSteps: [digest, unnamed],
+  };
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.route('**/api/v1/health', (route) =>
+    route.fulfill({ json: { status: 'ok', localDemoEnabled: true } })
+  );
+  await page.route('**/api/v1/campaigns', (route) =>
+    route.fulfill({
+      json: [
+        {
+          campaign: { id: campaignId, status: 'completed' },
+          config: {},
+          workers: [{ runId: sample.run.id }],
+          interruptions: [],
+          recoveryReceipts: [],
+          verification: { campaignId, ok: true, findings: [] },
+        },
+      ],
+    })
+  );
+  await page.route('**/experiments', (route) =>
+    route.fulfill({
+      json: { items: [experiment], nextCursor: null },
+    })
+  );
+  await page.route('**/supervisor', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), checkpoint: receipt.checkpoint },
+    });
+  });
   await page.route('**/receipts', (route) =>
     route.fulfill({ json: { items: [receipt], nextCursor: null } })
   );
   await page.route('**/events', (route) =>
     route.fulfill({
       json: {
-        items: ['worker.lease_acquired', 'worker.resume_started'].map((kind, index) => ({
-          id: `synthetic-worker-${index}`,
-          runId: sample.run.id,
-          timestamp: sample.run.startedAt,
-          sequence: 20 + index,
-          kind,
-          title: kind,
-          recoveryReceiptId: receipt.id,
-        })),
+        items: ['worker.lease_acquired', 'worker.resume_started', 'worker.recovery_receipt'].map(
+          (kind, index) => ({
+            id: `synthetic-worker-${index}`,
+            runId: sample.run.id,
+            timestamp: sample.run.startedAt,
+            sequence: 20 + index,
+            kind,
+            title: kind,
+            recoveryReceiptId: receipt.id,
+          })
+        ),
         nextCursor: null,
       },
     })
@@ -254,9 +328,94 @@ test('blackout stages an observed interruption and later resume, with a static r
   const resumed = stages.locator('[data-stage="resumed"]');
   await expect(resumed).toContainText('#21');
   await expect(stages).toHaveAttribute('data-stage-motion', 'enabled');
+  const completed = stages.locator('[data-stage="completed"]');
+  await expect(completed).toContainText('Recovery completed');
+  await expect(completed.locator('code')).toHaveText(`#22 · ${sample.run.startedAt}`);
+  await expect(completed).toHaveCSS('clip-path', 'none');
+  await expect(page.getByRole('combobox', { name: 'Local supervisor campaign' })).toHaveValue(
+    campaignId
+  );
+  await expect(page.locator('.blackout-layout .page-head')).toContainText('Campaign Status:');
+  await expect(page.locator('.blackout-layout .page-head .status')).toHaveText('completed');
+  await expect(page.getByText('Steps executed after resume: 2 recorded')).toBeVisible();
+  await expect(page.getByText(/^Completed external operations:/)).toBeVisible();
+  const card = page.getByRole('article').filter({ hasText: receipt.id });
+  const step = card.getByText(digest.slice(0, 12), { exact: true }).locator('../..');
+  const label = step.locator('.receipt-step-label');
+  await expect(label).toHaveText(`${experiment.class} · ${experiment.boundary}`);
+  await expect(label.locator('wbr')).toHaveCount(2);
+  await expect(step.getByText(digest.slice(0, 12), { exact: true })).toHaveAttribute(
+    'title',
+    digest
+  );
+  await expect(card.getByText(unnamed.slice(0, 12), { exact: true })).toHaveAttribute(
+    'title',
+    unnamed
+  );
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const actions = card.locator('.receipt-step-digest');
+    await expect(actions).toHaveCount(2);
+    expect(
+      await step.evaluate((row, isMobile) => {
+        const label = row.querySelector('.receipt-step-label')!.getBoundingClientRect();
+        const actions = row.querySelector('.receipt-step-digest')!.getBoundingClientRect();
+        if (isMobile) {
+          return label.width === row.getBoundingClientRect().width && label.bottom <= actions.top;
+        }
+        return (
+          label.right <= actions.left && label.top < actions.bottom && label.bottom > actions.top
+        );
+      }, width === 390)
+    ).toBe(true);
+    expect(
+      await actions.evaluateAll((groups) => {
+        const rightEdges = groups.map((group) => group.getBoundingClientRect().right);
+        return (
+          rightEdges.every((edge) => edge === rightEdges[0]) &&
+          groups.every((group) => {
+            const [digest, button] = Array.from(group.children, (child) =>
+              child.getBoundingClientRect()
+            );
+            return (
+              digest.right <= button.left &&
+              digest.top < button.bottom &&
+              digest.bottom > button.top
+            );
+          })
+        );
+      })
+    ).toBe(true);
+  }
+  await step.getByRole('button', { name: `Copy digest ${digest.slice(0, 12)}` }).click();
+  await expect(step.getByRole('status')).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(digest);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
   await expect(resumed).toBeVisible();
+});
+
+test('mobile Agent Survival keeps all columns reachable in its own scroll region', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?view=agents');
+  await expect(page.getByText('Scroll sideways for more columns →')).toBeVisible();
+  const region = page.getByRole('region', { name: 'Agent status table' });
+  await region.focus();
+  await expect(region).toBeFocused();
+  await region.press('ArrowRight');
+  await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(
+    await region.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+      const lastColumn = element.querySelector('th:last-child')!;
+      return lastColumn.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1;
+    })
+  ).toBe(true);
+  expect(
+    await page.locator('.content').evaluate((element) => element.scrollWidth <= element.clientWidth)
+  ).toBe(true);
 });
 
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
@@ -329,6 +488,77 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Control plane readiness' })).toBeVisible();
   await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
+});
+
+test('Observatory compares sample states and deep links to retained event evidence', async ({
+  page,
+}) => {
+  await page.goto('/?sample=1&view=replay');
+  const comparison = page.getByRole('region', { name: 'Parallel Universes' });
+  await expect(
+    comparison.getByRole('heading', { name: 'Parallel Universes · SAMPLE' })
+  ).toBeVisible();
+  await comparison.getByRole('button', { name: 'First divergence' }).click();
+  await expect(comparison.getByText('First observed divergence:')).toBeVisible();
+  await expect(comparison.getByText('Order present after recovery', { exact: true })).toBeVisible();
+  await page.goto('/?sample=1&view=events&event=sample-recovered');
+  const details = page.getByRole('complementary', { name: 'Event details' });
+  await expect(details.getByRole('heading', { name: 'Application restarted' })).toBeVisible();
+  await details.getByText('Redacted event JSON').click();
+  await expect(details.locator('pre')).toContainText('application_recovered');
+  await page.goto('/?sample=1&view=agents');
+  await expect(page.getByRole('button', { name: 'KILL ALL AGENTS' })).toHaveCount(0);
+});
+
+test('closing a legacy Black Box deep link clears the event on reload', async ({ page }) => {
+  await page.goto('/?sample=1&view=events&id=sample-recovered');
+  const details = page.getByRole('complementary', { name: 'Event details' });
+  await expect(details.getByRole('heading', { name: 'Application restarted' })).toBeVisible();
+  await details.getByRole('button', { name: 'Close event' }).click();
+  expect(new URL(page.url()).searchParams.has('id')).toBe(false);
+  await page.reload();
+  await expect(details).toHaveCount(0);
+});
+
+test('incident filters survive reload and can be restored locally', async ({ page }) => {
+  await page.goto('/?sample=1&view=incidents');
+  const filter = page.getByRole('searchbox', { name: 'Find incident' });
+  await filter.fill('authorization');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await page.reload();
+  await expect(filter).toHaveValue('authorization');
+  await filter.fill('');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('authorization');
+  await filter.fill('payment & severity=critical');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await page.goto('/?sample=1&view=incidents&q=other');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('payment & severity=critical');
+  const restored = new URL(page.url()).searchParams;
+  expect(restored.get('q')).toBe('payment & severity=critical');
+  expect(restored.has('severity')).toBe(false);
+  await filter.fill('');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await filter.fill('no matching incident');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('');
+  expect(new URL(page.url()).searchParams.has('q')).toBe(false);
+});
+
+test('tabbing past unchanged elapsed bounds does not pin the timeline', async ({ page }) => {
+  await page.goto('/?sample=1&view=events');
+  await page.getByText('Set elapsed range', { exact: true }).click();
+  const start = page.getByRole('spinbutton', { name: 'Start (seconds)' });
+  const end = page.getByRole('spinbutton', { name: 'End (seconds)' });
+  await start.click();
+  await start.press('Tab');
+  await expect(end).toBeFocused();
+  await end.press('Tab');
+  await expect(page.getByText(/Selected interval/)).toHaveCount(0);
+  await start.fill('2');
+  await start.press('Tab');
+  await expect(page.getByText(/Selected interval/)).toBeVisible();
 });
 
 test('incident rows support j/k focus and Enter without capturing the search field', async ({
@@ -490,7 +720,7 @@ for (const [size, width, height] of [
       ['settings', 'Settings'],
       ['campaigns', 'Campaigns'],
       ['agents', 'Agents'],
-      ['events', 'Event log'],
+      ['events', 'Black Box'],
       ['verification', 'Repairs'],
       ['integrations', 'Integrations'],
     ] as const) {

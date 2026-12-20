@@ -1,0 +1,141 @@
+:root {
+  --font-display: 'Bricolage Grotesque Variable', 'Manrope Variable', system-ui, sans-serif;
+  --agent-atlas: #2f7d8f;
+  --agent-chaos: #d0632a;
+  --agent-phoenix: #c2412f;
+  --agent-argus: #4d5fb3;
+  --agent-loki: #7a4fa3;
+  --agent-supervisor: #5f6f52;
+}
+
+html,
+body {
+  font-feature-settings: 'ss01', 'cv11';
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.content .page-head h1,
+.paper h1,
+.brand-wordmark {
+  font-family: var(--font-display);
+  font-variation-settings: 'wdth' 92;
+}
+
+.content .page-head h1 {
+  font-weight: 720;
+  letter-spacing: -0.035em;
+}
+
+.panel-head h2,
+.panel-title {
+  font-family: var(--font-display);
+  font-weight: 640;
+  letter-spacing: -0.012em;
+}
+
+.sidebar .brand .brand-wordmark {
+  font-weight: 760;
+  font-size: 15px;
+  letter-spacing: 0.08em;
+}
+
+.sidebar .brand > svg.brand-mark {
+  padding: 0;
+  border-radius: 9px;
+  background: none;
+  box-shadow:
+    0 6px 14px -6px rgb(143 47 58 / 55%),
+    inset 0 1px 0 rgb(255 255 255 / 35%);
+}
+
+.brand-mark-pulse {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand:hover .brand-mark-pulse {
+    animation: brand-pulse 900ms ease-out;
+  }
+}
+
+@keyframes brand-pulse {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.logo-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 28%),
+    0 4px 10px -6px rgb(40 24 16 / 55%);
+}
+
+.logo-monogram {
+  font-family: var(--font-display);
+  font-weight: 760;
+  line-height: 1;
+}
+
+.agent-mark[data-agent='atlas'] {
+  background: var(--agent-atlas);
+}
+.agent-mark[data-agent='chaos'] {
+  background: var(--agent-chaos);
+}
+.agent-mark[data-agent='phoenix'] {
+  background: var(--agent-phoenix);
+}
+.agent-mark[data-agent='argus'] {
+  background: var(--agent-argus);
+}
+.agent-mark[data-agent='loki'] {
+  background: var(--agent-loki);
+}
+.agent-mark[data-agent='supervisor'] {
+  background: var(--agent-supervisor);
+}
+
+.agent-name {
+  gap: 10px;
+}
+
+.agent-node-title .logo-tile svg {
+  color: #fff;
+}
+
+.night-summary > p {
+  font-family: var(--font-display);
+  font-weight: 560;
+  letter-spacing: -0.02em;
+}
+
+.night-summary > p strong {
+  font-weight: 760;
+}
+
+.agent-name > span {
+  color: var(--text-primary);
+  font-weight: 650;
+}

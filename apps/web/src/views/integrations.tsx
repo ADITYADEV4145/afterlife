@@ -1,5 +1,6 @@
 import type { Run } from '../api/contract';
-import { Icon, Status } from '../ui';
+import { ProviderLogo } from '../brand';
+import { Status } from '../ui';
 
 export function Integrations({
   run,
@@ -47,7 +48,7 @@ export function Integrations({
               <tr key={provider}>
                 <td>
                   <span className="agent-name">
-                    <Icon name="plug" />
+                    <ProviderLogo name={provider} />
                     {provider}
                   </span>
                 </td>

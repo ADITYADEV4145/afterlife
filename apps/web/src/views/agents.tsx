@@ -1,13 +1,14 @@
 import type { Run, RunAgentId, Supervisor } from '../api/contract';
-import { Icon, Status, type IconName } from '../ui';
+import { AgentMark } from '../brand';
+import { Status } from '../ui';
 
-const agents: [RunAgentId, string, IconName][] = [
-  ['ATLAS', 'Workflow analysis', 'logo'],
-  ['CHAOS', 'Interruption testing', 'activity'],
-  ['PHOENIX', 'Repair coordination', 'git'],
-  ['ARGUS', 'Independent verification', 'shield'],
-  ['LOKI', 'Verification quality', 'experiments'],
-  ['SUPERVISOR', 'Recovery observation', 'clock'],
+const agents: [RunAgentId, string][] = [
+  ['ATLAS', 'Workflow analysis'],
+  ['CHAOS', 'Interruption testing'],
+  ['PHOENIX', 'Repair coordination'],
+  ['ARGUS', 'Independent verification'],
+  ['LOKI', 'Verification quality'],
+  ['SUPERVISOR', 'Recovery observation'],
 ];
 
 export function Agents({
@@ -36,50 +37,61 @@ export function Agents({
         </a>
       </header>
       <div className="agent-workspace">
-        <div className="table-scroll campaign-list">
-          <table>
-            <thead>
-              <tr>
-                <th>Agent</th>
-                <th>Current operation</th>
-                <th>State</th>
-                <th>Heartbeat</th>
-                <th>Completed</th>
-                <th>Failed</th>
-                <th>Recoveries</th>
-              </tr>
-            </thead>
-            <tbody>
-              {agents.map(([id, role, icon]) => {
-                const record = run?.agents.find((entry) => entry.id === id);
-                const worker = id === 'SUPERVISOR' ? supervisor : null;
-                return (
-                  <tr key={id} data-selected={selectedId === id}>
-                    <td>
-                      <a className="agent-name" href={link('agents', id)}>
-                        <Icon name={icon} />
-                        <span>
-                          {id}
-                          <small>{role}</small>
-                        </span>
-                      </a>
-                    </td>
-                    <td>{record?.task ?? worker?.operation ?? 'Not reported'}</td>
-                    <td>
-                      <Status
-                        value={record?.status ?? worker?.status ?? 'unknown'}
-                        label={record?.status ?? worker?.status ?? 'Not reported'}
-                      />
-                    </td>
-                    <td>{record?.heartbeatAt ?? 'Not reported'}</td>
-                    <td>{record?.completed ?? 'Not reported'}</td>
-                    <td>{record?.failed ?? 'Not reported'}</td>
-                    <td>{record?.recoveries ?? 'Not reported'}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div>
+          <p className="agent-table-hint muted" id="agent-table-hint">
+            Scroll sideways for more columns →
+          </p>
+          <div
+            className="table-scroll campaign-list agent-table"
+            role="region"
+            aria-label="Agent status table"
+            aria-describedby="agent-table-hint"
+            tabIndex={0}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Current operation</th>
+                  <th>State</th>
+                  <th>Heartbeat</th>
+                  <th>Completed</th>
+                  <th>Failed</th>
+                  <th>Recoveries</th>
+                </tr>
+              </thead>
+              <tbody>
+                {agents.map(([id, role]) => {
+                  const record = run?.agents.find((entry) => entry.id === id);
+                  const worker = id === 'SUPERVISOR' ? supervisor : null;
+                  return (
+                    <tr key={id} data-selected={selectedId === id}>
+                      <td>
+                        <a className="agent-name" href={link('agents', id)}>
+                          <AgentMark id={id} />
+                          <span>
+                            {id}
+                            <small>{role}</small>
+                          </span>
+                        </a>
+                      </td>
+                      <td>{record?.task ?? worker?.operation ?? 'Not reported'}</td>
+                      <td>
+                        <Status
+                          value={record?.status ?? worker?.status ?? 'unknown'}
+                          label={record?.status ?? worker?.status ?? 'Not reported'}
+                        />
+                      </td>
+                      <td>{record?.heartbeatAt ?? 'Not reported'}</td>
+                      <td>{record?.completed ?? 'Not reported'}</td>
+                      <td>{record?.failed ?? 'Not reported'}</td>
+                      <td>{record?.recoveries ?? 'Not reported'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
         {selected && (
           <aside className="event-inspector panel">

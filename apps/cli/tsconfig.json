@@ -15,6 +15,7 @@
     { "path": "../../packages/integrations" },
     { "path": "../../packages/agents" },
     { "path": "../../packages/orchestration" },
+    { "path": "../supervisor" },
     { "path": "../worker" }
   ]
 }

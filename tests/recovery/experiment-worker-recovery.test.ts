@@ -128,6 +128,7 @@ describe('checkout experiment worker recovery', () => {
       variant: 'reference',
       fixtureRevision: checkoutFixtureRevision(),
       contract: CHECKOUT_CONTRACT,
+      budget: { maxRepetitions: 1 },
     });
     const interruptedCase = plan.cases.find((entry) => entry.boundaryId === 'after_payment_commit');
     if (interruptedCase === undefined || interruptedCase.boundaryId === null) {
@@ -274,6 +275,9 @@ describe('checkout experiment worker recovery', () => {
     const recoveredStore = new AfterlifeStore(dbPath);
     try {
       expect(recoveredStore.getRun(runId)).toMatchObject({ status: 'completed', attemptNumber: 2 });
+      expect(
+        recoveredStore.listExperimentCases(runId).every((entry) => entry.status === 'completed')
+      ).toBe(true);
       for (const completed of completedBefore) {
         const current = recoveredStore
           .listExperimentCaseAttempts(completed.experimentId)
@@ -284,11 +288,16 @@ describe('checkout experiment worker recovery', () => {
           }));
         expect(current).toEqual(completed.attempts);
       }
-      expect(
-        recoveredStore
-          .listExperimentCaseAttempts(interruptedCase.experimentId)
-          .map((attempt) => attempt.status)
-      ).toEqual(['interrupted', 'completed']);
+      const recoveredAttempts = recoveredStore.listExperimentCaseAttempts(
+        interruptedCase.experimentId
+      );
+      expect(recoveredAttempts.map((attempt) => attempt.status)).toEqual([
+        'interrupted',
+        'completed',
+      ]);
+      expect(recoveredAttempts[0]?.resultJson).toMatchObject({
+        reason: 'abandoned_worker_loss',
+      });
       expect(recoveredStore.listActiveExperimentOwnedProcesses(runId)).toHaveLength(0);
       const receipt = assertRecoveryReceipt(
         recoveredStore,
@@ -296,6 +305,7 @@ describe('checkout experiment worker recovery', () => {
         completedBefore.map((completed) => completed.experimentId)
       );
       expect(receipt.workflowKind).toBe('experiment_campaign');
+      expect(receipt.outcome).toBe('completed');
       expect(receipt.resumedFromCheckpointId).toBe(checkpointBeforeResume?.id);
       expect(receipt.stepsExecutedAfterResume).toContain(interruptedCase.experimentId);
     } finally {

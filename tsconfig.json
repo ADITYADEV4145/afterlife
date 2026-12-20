@@ -11,6 +11,7 @@
     { "path": "packages/agents" },
     { "path": "packages/orchestration" },
     { "path": "apps/worker" },
+    { "path": "apps/supervisor" },
     { "path": "apps/cli" }
   ]
 }

@@ -18,6 +18,11 @@ import type {
   Run,
 } from '@afterlife/domain';
 import { checkoutExperimentPlanSchema } from '@afterlife/experiments';
+import {
+  LOKI_CANDIDATE_IDS,
+  type FixtureCandidateKind,
+  type LokiCandidateId,
+} from '@afterlife/repair';
 import { classifyWorkerFailure, formatWorkerFailureDiagnostic } from './diagnostics.js';
 import {
   executeAfterlifeWorkflow,
@@ -60,7 +65,7 @@ function experimentCasesForRun(store: AfterlifeStore, runId: string) {
   return campaign === null ? [] : store.listExperimentCases(campaign.id);
 }
 
-function completedStepsAtResume(
+export function completedStepsAtResume(
   store: AfterlifeStore,
   run: Run,
   workflowKind: RecoveryWorkflowKind
@@ -434,12 +439,14 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
               if (record === undefined || workspaceRoot.length === 0) {
                 throw new Error('The persisted repair task or workspace root is unavailable.');
               }
-              const candidateKinds: ('good' | 'bad')[] = Array.isArray(
+              const candidateKindAllowed = (kind: unknown): kind is FixtureCandidateKind =>
+                kind === 'good' ||
+                kind === 'bad' ||
+                (typeof kind === 'string' && LOKI_CANDIDATE_IDS.includes(kind as LokiCandidateId));
+              const candidateKinds: FixtureCandidateKind[] = Array.isArray(
                 record.payload.candidateKinds
               )
-                ? record.payload.candidateKinds.filter(
-                    (kind): kind is 'good' | 'bad' => kind === 'good' || kind === 'bad'
-                  )
+                ? record.payload.candidateKinds.filter(candidateKindAllowed)
                 : ['good', 'bad'];
               return executeRepairWorkflow({
                 store: options.store,
