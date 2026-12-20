@@ -148,6 +148,7 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
           ownerId: campaign.supervisorOwnerId,
           fencingToken: campaign.supervisorFencingToken,
           command: input.data.command,
+          expectedWorkerIds: expectedIds,
           requestedBy: 'local-dashboard',
         });
         return json(response, campaignCommandResponseSchema.parse(command), 202);

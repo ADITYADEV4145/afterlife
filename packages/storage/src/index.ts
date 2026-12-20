@@ -363,6 +363,7 @@ export const campaignCommandRecordSchema = z.strictObject({
   id: z.string().min(1),
   campaignId: z.string().min(1),
   command: campaignCommandNameSchema,
+  expectedWorkerIds: z.array(z.string().min(1)).optional(),
   requestedAt: z.string().datetime(),
   requestedBy: z.string().min(1),
   status: campaignCommandStatusSchema,
@@ -403,6 +404,7 @@ interface CampaignCommandRow {
   readonly id: string;
   readonly campaignId: string;
   readonly command: CampaignCommandName;
+  readonly expectedWorkerIdsJson: string | null;
   readonly requestedAt: string;
   readonly requestedBy: string;
   readonly status: CampaignCommandStatus;
@@ -1274,6 +1276,15 @@ export class AfterlifeStore {
           );
           CREATE INDEX idx_campaign_commands_pending
             ON campaign_commands(campaign_id, status, requested_at, id);
+        `,
+      },
+      {
+        version: 8,
+        name: 'persist_campaign_command_expected_worker_ids',
+        sql: `
+          ALTER TABLE campaign_commands
+            ADD COLUMN expected_worker_ids_json TEXT
+            CHECK(expected_worker_ids_json IS NULL OR json_valid(expected_worker_ids_json));
         `,
       },
     ];
@@ -3547,6 +3558,7 @@ export class AfterlifeStore {
     readonly ownerId: string;
     readonly fencingToken: number;
     readonly command: CampaignCommandName;
+    readonly expectedWorkerIds?: readonly string[];
     readonly requestedBy: string;
     readonly requestedAt?: string;
     readonly id?: string;
@@ -3555,6 +3567,9 @@ export class AfterlifeStore {
       id: input.id ?? randomUUID(),
       campaignId: input.campaignId,
       command: input.command,
+      ...(input.expectedWorkerIds === undefined
+        ? {}
+        : { expectedWorkerIds: [...input.expectedWorkerIds] }),
       requestedAt: input.requestedAt ?? new Date().toISOString(),
       requestedBy: input.requestedBy,
       status: 'pending',
@@ -3567,13 +3582,17 @@ export class AfterlifeStore {
       this.db
         .prepare(
           `INSERT INTO campaign_commands (
-            id, campaign_id, command, requested_at, requested_by, status, applied_at, result_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            id, campaign_id, command, expected_worker_ids_json, requested_at, requested_by,
+            status, applied_at, result_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           command.id,
           command.campaignId,
           command.command,
+          command.expectedWorkerIds === undefined
+            ? null
+            : JSON.stringify(command.expectedWorkerIds),
           command.requestedAt,
           command.requestedBy,
           command.status,
@@ -3814,6 +3833,7 @@ export class AfterlifeStore {
     const row = this.db
       .prepare(
         `SELECT id, campaign_id AS campaignId, command, requested_at AS requestedAt,
+                expected_worker_ids_json AS expectedWorkerIdsJson,
                 requested_by AS requestedBy, status, applied_at AS appliedAt,
                 result_json AS resultJson
          FROM campaign_commands WHERE id = ?`
@@ -3826,6 +3846,7 @@ export class AfterlifeStore {
     const rows = this.db
       .prepare(
         `SELECT id, campaign_id AS campaignId, command, requested_at AS requestedAt,
+                expected_worker_ids_json AS expectedWorkerIdsJson,
                 requested_by AS requestedBy, status, applied_at AS appliedAt,
                 result_json AS resultJson
          FROM campaign_commands WHERE campaign_id = ? ORDER BY requested_at, id`
@@ -3835,8 +3856,12 @@ export class AfterlifeStore {
   }
 
   private parseCampaignCommandRow(row: CampaignCommandRow): CampaignCommandRecord {
+    const { expectedWorkerIdsJson, ...commandRow } = row;
     return campaignCommandRecordSchema.parse({
-      ...row,
+      ...commandRow,
+      ...(expectedWorkerIdsJson === null
+        ? {}
+        : { expectedWorkerIds: JSON.parse(expectedWorkerIdsJson) as unknown }),
       resultJson: row.resultJson === null ? null : parseStoredJsonObject(row.resultJson),
     });
   }

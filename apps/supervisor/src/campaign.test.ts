@@ -123,6 +123,7 @@ describe('kill_all_agents command handling', () => {
       fencingToken,
       command: 'kill_all_agents',
       requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
     });
     const signals: { pid: number; signal: NodeJS.Signals }[] = [];
     const result = applyKillAllAgentsCommand({
@@ -173,6 +174,61 @@ describe('kill_all_agents command handling', () => {
     ).toMatchObject({ status: 'applied', resultJson: { stopping: false } });
   });
 
+  it('rejects a command when the signalable worker set changes after confirmation', () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const expectedWorkerIds = workers.map((worker) => worker.id);
+    store!.enqueueCampaignCommand({
+      campaignId,
+      ownerId,
+      fencingToken,
+      command: 'kill_all_agents',
+      requestedBy: 'test',
+      expectedWorkerIds,
+    });
+    const command = store!
+      .listCampaignEvidence(campaignId)!
+      .commands.find((entry) => entry.command === 'kill_all_agents')!;
+    expect(command.expectedWorkerIds).toEqual(expectedWorkerIds);
+    store!.finishCampaignWorker({
+      campaignId,
+      ownerId,
+      fencingToken,
+      workerId: workers[0]!.id,
+      endedAt: new Date().toISOString(),
+      exitCode: 0,
+      exitSignal: null,
+      terminatedBySupervisor: false,
+    });
+    const signals: number[] = [];
+    const result = applyKillAllAgentsCommand({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      command,
+      processControl: {
+        readStartTicks: (pid) => String(pid),
+        signal(pid) {
+          signals.push(pid);
+          return true;
+        },
+      },
+    });
+
+    expect(result).toMatchObject({
+      status: 'rejected',
+      affectedWorkers: [],
+      recoveries: [],
+    });
+    expect(signals).toEqual([]);
+    expect(
+      store!.listCampaignEvidence(campaignId)?.commands.find((entry) => entry.id === command.id)
+    ).toMatchObject({
+      status: 'rejected',
+      resultJson: { reason: 'stale_confirmation' },
+    });
+  });
+
   it('uses the shared signalable worker filter and revokes a confirmed dead worker lease', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const signalableWorkers = listSignalableCampaignWorkers(store!, campaignId, (pid) =>
@@ -186,6 +242,7 @@ describe('kill_all_agents command handling', () => {
       fencingToken,
       command: 'kill_all_agents',
       requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
     });
     const result = applyKillAllAgentsCommand({
       store: store!,
@@ -217,13 +274,14 @@ describe('kill_all_agents command handling', () => {
   });
 
   it('keeps the lease expiry fallback when the fenced revocation fails', () => {
-    const { campaignId, ownerId, fencingToken } = setup();
+    const { campaignId, ownerId, fencingToken, workers } = setup();
     const command = store!.enqueueCampaignCommand({
       campaignId,
       ownerId,
       fencingToken,
       command: 'kill_all_agents',
       requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
     });
     const result = applyKillAllAgentsCommand({
       store: store!,
@@ -309,7 +367,7 @@ describe('kill_all_agents command handling', () => {
   });
 
   it('rejects another kill_all_agents command while recovery is pending', () => {
-    const { campaignId, ownerId, fencingToken } = setup();
+    const { campaignId, ownerId, fencingToken, workers } = setup();
     const processControl = {
       readStartTicks: (pid: number) => String(pid),
       signal: () => true,
@@ -320,6 +378,7 @@ describe('kill_all_agents command handling', () => {
       fencingToken,
       command: 'kill_all_agents',
       requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
     });
     applyKillAllAgentsCommand({
       store: store!,
@@ -335,6 +394,7 @@ describe('kill_all_agents command handling', () => {
       fencingToken,
       command: 'kill_all_agents',
       requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
     });
     const result = applyKillAllAgentsCommand({
       store: store!,

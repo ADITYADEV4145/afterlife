@@ -467,6 +467,26 @@ export function applyKillAllAgentsCommand(input: {
     input.campaignId,
     processControl.readStartTicks
   );
+  const expectedWorkerIds = input.command.expectedWorkerIds;
+  const expectedWorkerIdSet = new Set(expectedWorkerIds ?? []);
+  const activeWorkerIdSet = new Set(activeWorkers.map((worker) => worker.id));
+  if (
+    expectedWorkerIds === undefined ||
+    expectedWorkerIdSet.size !== expectedWorkerIds.length ||
+    expectedWorkerIdSet.size !== activeWorkerIdSet.size ||
+    [...expectedWorkerIdSet].some((workerId) => !activeWorkerIdSet.has(workerId))
+  ) {
+    input.store.applyCampaignCommand({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      commandId: input.command.id,
+      status: 'rejected',
+      resultJson: { reason: 'stale_confirmation', affectedWorkers: [] },
+    });
+    return { affectedWorkers: [], recoveries: [], status: 'rejected' };
+  }
+
   const affectedWorkers: {
     workerId: string;
     role: SupervisedCampaignRole;
