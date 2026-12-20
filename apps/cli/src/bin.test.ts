@@ -1,0 +1,198 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as cli from './bin.js';
+
+const configurationHash = 'a'.repeat(64);
+const baselineContent = 'export const value = "baseline";\n';
+const candidateContent = 'export const value = "candidate";\n';
+const patch = [
+  'diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts',
+  '--- a/fixtures/checkout/src/process.ts',
+  '+++ b/fixtures/checkout/src/process.ts',
+  '@@ -1 +1 @@',
+  '-export const value = "baseline";',
+  '+export const value = "candidate";',
+  '',
+].join('\n');
+
+interface CandidateResolution {
+  readonly candidateWorkspace?: {
+    readonly workspaceRoot: string;
+    readonly sourceRevision: string;
+    readonly repairId: { readonly runId: string; readonly candidateId: string };
+  };
+  readonly unavailableReason?: string;
+  cleanup(): void;
+}
+
+type ResolveUniverseCandidate = (
+  store: AfterlifeStore,
+  repairRunId: string | undefined,
+  candidateWorkspacePath: string | undefined,
+  repoRoot: string,
+  artifactStore: RunArtifactStore
+) => CandidateResolution | undefined;
+
+const resolveUniverseCandidate = (
+  cli as unknown as {
+    resolveUniverseCandidate?: ResolveUniverseCandidate;
+  }
+).resolveUniverseCandidate;
+
+const directories: string[] = [];
+const stores: AfterlifeStore[] = [];
+
+function createAcceptedCandidate(withPatchArtifact: boolean) {
+  const repoRoot = mkdtempSync(join(tmpdir(), 'afterlife-universe-source-'));
+  const artifactRoot = mkdtempSync(join(tmpdir(), 'afterlife-universe-artifacts-'));
+  directories.push(repoRoot, artifactRoot);
+  mkdirSync(join(repoRoot, 'fixtures/checkout/src'), { recursive: true });
+  writeFileSync(join(repoRoot, 'fixtures/checkout/src/process.ts'), baselineContent);
+  execFileSync('git', ['init', '--quiet', repoRoot]);
+  execFileSync('git', ['-C', repoRoot, 'config', 'user.email', 'test@example.com']);
+  execFileSync('git', ['-C', repoRoot, 'config', 'user.name', 'AFTERLIFE test']);
+  execFileSync('git', ['-C', repoRoot, 'add', '--', 'fixtures/checkout/src/process.ts']);
+  execFileSync('git', ['-C', repoRoot, 'commit', '--quiet', '-m', 'baseline']);
+  const sourceRevision = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim();
+
+  const store = new AfterlifeStore(':memory:');
+  stores.push(store);
+  const now = new Date().toISOString();
+  const projectId = randomUUID();
+  const runId = randomUUID();
+  const candidateId = 'b'.repeat(32);
+  store.saveProject({
+    id: projectId,
+    schemaVersion: 1,
+    createdAt: now,
+    correlationId: runId,
+    name: 'Universe candidate fixture',
+    sourceRevision,
+    configurationHash,
+    evidenceReferences: [],
+  });
+  store.saveRun({
+    id: runId,
+    schemaVersion: 1,
+    createdAt: now,
+    correlationId: runId,
+    projectId,
+    status: 'completed',
+    executionMode: 'fixture_test',
+    sequenceNumber: 0,
+    sourceRevision,
+    configurationHash,
+    attemptNumber: 1,
+    evidenceReferences: [],
+    metadata: { workflowType: 'repair' },
+  });
+  const artifactStore = new RunArtifactStore(store, artifactRoot);
+  let patchArtifact: { readonly artifactId: string; readonly digestSha256: string } | null = null;
+  if (withPatchArtifact) {
+    const patchBytes = Buffer.from(
+      JSON.stringify({
+        candidateId,
+        baselineCommit: sourceRevision,
+        diffSha256: createHash('sha256').update(patch).digest('hex'),
+        patch,
+      })
+    );
+    const artifact = artifactStore.write({
+      runId,
+      name: 'repair-candidate-patch',
+      contentType: 'application/json',
+      bytes: patchBytes,
+      correlationId: runId,
+      sourceRevision,
+      configurationHash,
+      executionMode: 'fixture_test',
+      attemptNumber: 1,
+    });
+    patchArtifact = { artifactId: artifact.id, digestSha256: artifact.digestSha256 };
+  }
+  store.createRepairWorkflow({
+    taskId: randomUUID(),
+    runId,
+    failureFingerprint: 'c'.repeat(64),
+    status: 'ready_for_review',
+    payload: {
+      task: { sourceRevision },
+      finalResult: {
+        candidates: [
+          {
+            candidateId,
+            verdict: { verdict: 'verified_ready_for_review' },
+            patchArtifact,
+          },
+        ],
+      },
+    },
+    createdAt: now,
+    updatedAt: now,
+  });
+  return { artifactStore, candidateId, repoRoot, runId, sourceRevision, store };
+}
+
+afterEach(() => {
+  for (const store of stores.splice(0)) store.close();
+  for (const directory of directories.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+describe('accepted repair candidates for universe comparisons', () => {
+  it('checks out the stored source revision and applies the accepted candidate diff', () => {
+    expect(resolveUniverseCandidate).toBeTypeOf('function');
+    if (resolveUniverseCandidate === undefined) return;
+
+    const fixture = createAcceptedCandidate(true);
+    const resolution = resolveUniverseCandidate(
+      fixture.store,
+      fixture.runId,
+      undefined,
+      fixture.repoRoot,
+      fixture.artifactStore
+    );
+
+    try {
+      expect(resolution?.candidateWorkspace).toMatchObject({
+        sourceRevision: fixture.sourceRevision,
+        repairId: { runId: fixture.runId, candidateId: fixture.candidateId },
+      });
+      const workspaceRoot = resolution?.candidateWorkspace?.workspaceRoot;
+      expect(workspaceRoot).toBeTypeOf('string');
+      if (workspaceRoot === undefined) return;
+      expect(readFileSync(join(workspaceRoot, 'fixtures/checkout/src/process.ts'), 'utf8')).toBe(
+        candidateContent
+      );
+    } finally {
+      resolution?.cleanup();
+    }
+  });
+
+  it('reports accepted candidates without a diff artifact as not run', () => {
+    expect(resolveUniverseCandidate).toBeTypeOf('function');
+    if (resolveUniverseCandidate === undefined) return;
+
+    const fixture = createAcceptedCandidate(false);
+    const resolution = resolveUniverseCandidate(
+      fixture.store,
+      fixture.runId,
+      undefined,
+      fixture.repoRoot,
+      fixture.artifactStore
+    );
+
+    expect(resolution).toMatchObject({
+      unavailableReason: 'candidate_diff_missing',
+    });
+    expect(resolution?.candidateWorkspace).toBeUndefined();
+  });
+});

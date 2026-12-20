@@ -161,4 +161,19 @@ describe('parallel universe comparison', () => {
       },
     });
   });
+
+  it('preserves missing candidate diff evidence as a not-run reason', () => {
+    const missingDiff = notRunUniverseObservation('candidate_diff_missing');
+    expect(missingDiff).toMatchObject({
+      status: 'not_run',
+      reason: 'candidate_diff_missing',
+      measurements: {
+        successfulPayments: null,
+        committedOrders: null,
+        inventoryChange: null,
+        committedUnits: null,
+        confirmations: null,
+      },
+    });
+  });
 });

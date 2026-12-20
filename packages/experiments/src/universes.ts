@@ -53,6 +53,7 @@ export interface RunUniverseComparisonOptions {
   readonly variant: CheckoutVariant;
   readonly seed: number;
   readonly boundary: CheckoutBoundaryId;
+  readonly candidateUnavailableReason?: 'candidate_diff_missing';
   readonly candidateWorkspace?: UniverseWorkspace & {
     readonly repairId: { readonly runId: string; readonly candidateId: string };
   };
@@ -747,15 +748,19 @@ export async function runUniverseComparison(
       const expectedResult = expectedResults[index]!;
       const observedResult = observedResults[index] ?? null;
       const expected = observationFromScenario(expectedResult);
+      const unavailableReason =
+        universe === 'repaired'
+          ? (input.candidateUnavailableReason ?? 'no_repaired_candidate')
+          : 'no_repaired_candidate';
       const observed =
         observedResult === null
-          ? notRunUniverseObservation('no_repaired_candidate')
+          ? notRunUniverseObservation(unavailableReason)
           : observationFromScenario(observedResult);
       entries.push({
         universe,
         boundaryId: schedule,
         status: observedResult?.status ?? 'not_run',
-        reason: observedResult === null ? 'no_repaired_candidate' : null,
+        reason: observedResult === null ? unavailableReason : null,
         expected,
         observed,
         observedSnapshot: observedResult?.snapshot ?? null,
