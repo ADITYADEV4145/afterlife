@@ -8,6 +8,7 @@ import {
   incidentSchema,
   replaySchema,
   candidateSchema,
+  repairHistorySchema,
   supervisorSchema,
   receiptSchema,
   reportSchema,
@@ -22,6 +23,7 @@ import {
   type Incident,
   type Replay,
   type Candidate,
+  type RepairHistory,
   type Supervisor,
   type Receipt,
   type Report,
@@ -163,6 +165,15 @@ export const api = {
 
   async candidates(id: string, signal?: AbortSignal): Promise<ListOf<Candidate>> {
     return pages(`/api/v1/runs/${encodeURIComponent(id)}/candidates`, candidateSchema, signal);
+  },
+
+  async repairHistory(id: string, signal?: AbortSignal): Promise<RepairHistory> {
+    const res = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/repair-history`, { signal });
+    const history = await handleResponse(res, repairHistorySchema);
+    if (history.runId !== id) {
+      throw new ApiError(200, 'Repair history did not match the selected run.');
+    }
+    return history;
   },
 
   async supervisor(id: string, signal?: AbortSignal): Promise<Supervisor> {

@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import type { ExecutionMode } from '@afterlife/domain';
 import { resolveExecutable } from '@afterlife/integrations';
+import type { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
+import type { RepairTask } from './contracts.js';
 import { runCandidateCommand, type CandidateCommandResult } from './workspace.js';
 
 const REGRESSION_TEST_PATH = 'fixtures/checkout/src/repair-idempotency.regression.test.ts';
@@ -60,6 +63,128 @@ export interface ExistingTestEvidence {
   }[];
   readonly passedTestCount: number;
   readonly totalTestCount: number;
+}
+
+export function repairArtifactsAreAvailable(input: {
+  readonly record: unknown;
+  readonly runId: string;
+  readonly store: AfterlifeStore;
+  readonly artifactStore: RunArtifactStore;
+}): boolean {
+  const references: Array<{ readonly artifactId: string; readonly digestSha256: string }> = [];
+  const seen = new WeakSet<object>();
+  let invalidReference = false;
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    const entry = value as Record<string, unknown>;
+    if (typeof entry.artifactId === 'string') {
+      if (typeof entry.digestSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.digestSha256)) {
+        invalidReference = true;
+      } else {
+        references.push({
+          artifactId: entry.artifactId,
+          digestSha256: entry.digestSha256.toLowerCase(),
+        });
+      }
+    }
+    Object.values(entry).forEach(visit);
+  };
+  visit(input.record);
+  if (invalidReference || references.length === 0) return false;
+  return references.every((reference) => {
+    const artifact = input.store.getArtifact(reference.artifactId);
+    if (
+      artifact === null ||
+      artifact.runId !== input.runId ||
+      artifact.digestSha256.toLowerCase() !== reference.digestSha256
+    ) {
+      return false;
+    }
+    try {
+      const bytes = input.artifactStore.read(input.runId, reference.artifactId);
+      return createHash('sha256').update(bytes).digest('hex') === reference.digestSha256;
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function repairCandidateOriginIsIdentified(input: {
+  readonly executionMode: ExecutionMode;
+  readonly task: RepairTask;
+  readonly runId: string;
+  readonly candidateId: string | null;
+  readonly fixtureLabel: string | null;
+  readonly patchArtifact: unknown;
+  readonly store: AfterlifeStore;
+  readonly artifactStore: RunArtifactStore;
+}): boolean {
+  if (input.executionMode === 'fixture_test') {
+    const patchReference = input.patchArtifact as {
+      readonly artifactId?: unknown;
+      readonly digestSha256?: unknown;
+    } | null;
+    const artifactId = patchReference?.artifactId;
+    const digest = patchReference?.digestSha256;
+    return (
+      input.fixtureLabel === 'fixture' &&
+      typeof artifactId === 'string' &&
+      typeof digest === 'string' &&
+      /^[a-f0-9]{64}$/i.test(digest)
+    );
+  }
+  if (input.executionMode === 'live') {
+    if (input.candidateId === null) return false;
+    return input.store
+      .listExternalOperations(input.runId)
+      .some(
+        (operation) =>
+          operation.serviceName === 'tirion' &&
+          operation.operationName === 'repair_candidate_generation' &&
+          operation.payload.candidateId === input.candidateId &&
+          operation.status === 'completed' &&
+          operation.evidenceReferences.some((reference) => /^tirion-session:.+/.test(reference))
+      );
+  }
+  const attemptId = input.task.minimalReproduction?.attemptId;
+  const sourceRunId = input.task.sourceExperimentRunId;
+  if (typeof attemptId !== 'string' || typeof sourceRunId !== 'string') return false;
+  const attempt = input.store.getExperimentCaseAttempt(attemptId);
+  const campaign = input.store.getExperimentCampaignForRun(sourceRunId);
+  const experimentCase =
+    attempt === null ? null : input.store.getExperimentCase(attempt.experimentId);
+  if (
+    attempt === null ||
+    campaign === null ||
+    experimentCase?.campaignId !== campaign.id ||
+    attempt.status !== 'completed' ||
+    attempt.artifactId === null ||
+    attempt.artifactDigest === null
+  ) {
+    return false;
+  }
+  const artifact = input.store.getArtifact(attempt.artifactId);
+  if (
+    artifact === null ||
+    artifact.runId !== sourceRunId ||
+    artifact.digestSha256.toLowerCase() !== attempt.artifactDigest.toLowerCase()
+  ) {
+    return false;
+  }
+  try {
+    const bytes = input.artifactStore.read(sourceRunId, attempt.artifactId);
+    return (
+      createHash('sha256').update(bytes).digest('hex') === attempt.artifactDigest.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
 }
 
 function assertWithin(parent: string, child: string): void {

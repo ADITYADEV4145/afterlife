@@ -61,7 +61,9 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/experiments/:expId`**
   - Retrieve specific experiment details.
 - **`GET /api/v1/runs/:runId/candidates`**
-  - List experiment candidates.
+  - List experiment candidates, with an optional lifecycle state from `PROPOSED`, `GENERATING`, `ANALYZING`, `REPLAYING`, `REJECTED`, `VERIFIED`, `INCONCLUSIVE`, `BLOCKED`, or `NEEDS_HUMAN_REVIEW`.
+- **`GET /api/v1/runs/:runId/repair-history`**
+  - Return ordered repair candidates, timestamped lifecycle transitions, check outcomes, blocking reasons, PHOENIX citation review, Tirion operation status/classification/duration, and bounded prompt section names with SHA-256 digests. Raw prompts and provider responses are not returned.
 - **`GET /api/v1/runs/:runId/candidates/:id`**
   - Retrieve candidate details.
 - **`GET /api/v1/runs/:runId/candidates/:id/quality`**

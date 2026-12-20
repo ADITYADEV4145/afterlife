@@ -18,6 +18,7 @@ import type {
   Receipt,
   Replay,
   Report,
+  RepairHistory,
   Run,
   RunEvent,
   Supervisor,
@@ -43,6 +44,7 @@ type Data = {
   experiments: Experiment[];
   incidents: Incident[];
   candidates: Candidate[];
+  repairHistory: RepairHistory | null;
   supervisor: Supervisor | null;
   receipts: Receipt[];
   report: Report | null;
@@ -87,6 +89,7 @@ const emptyData = (run: Run): Data => ({
   experiments: [],
   incidents: [],
   candidates: [],
+  repairHistory: null,
   supervisor: null,
   receipts: [],
   report: null,
@@ -126,17 +129,27 @@ function LiveRun({
           return fallback;
         }
       }
-      const [run, events, experiments, incidents, candidates, supervisor, receipts, report] =
-        await Promise.all([
-          attempt('Summary', api.summary(id, signal), initial),
-          attempt('Events', api.events(id, undefined, signal), null),
-          attempt('Experiments', api.experiments(id, signal), null),
-          attempt('Incidents', api.incidents(id, signal), null),
-          attempt('Repairs', api.candidates(id, signal), null),
-          attempt('Worker', api.supervisor(id, signal), null),
-          attempt('Recovery receipts', api.receipts(id, signal), null),
-          attempt('Morning report', api.report(id, signal), null),
-        ]);
+      const [
+        run,
+        events,
+        experiments,
+        incidents,
+        candidates,
+        repairHistory,
+        supervisor,
+        receipts,
+        report,
+      ] = await Promise.all([
+        attempt('Summary', api.summary(id, signal), initial),
+        attempt('Events', api.events(id, undefined, signal), null),
+        attempt('Experiments', api.experiments(id, signal), null),
+        attempt('Incidents', api.incidents(id, signal), null),
+        attempt('Repairs', api.candidates(id, signal), null),
+        attempt('Repair history', api.repairHistory(id, signal), null),
+        attempt('Worker', api.supervisor(id, signal), null),
+        attempt('Recovery receipts', api.receipts(id, signal), null),
+        attempt('Morning report', api.report(id, signal), null),
+      ]);
       inFlight = false;
       if (signal.aborted) return;
       setData((previous) => ({
@@ -145,6 +158,7 @@ function LiveRun({
         experiments: experiments?.items ?? [],
         incidents: incidents?.items ?? [],
         candidates: candidates?.items ?? [],
+        repairHistory,
         supervisor,
         receipts: receipts?.items ?? [],
         report,
@@ -786,6 +800,7 @@ function App() {
             {(view === 'repairs' || view === 'verification') && (
               <Repairs
                 candidates={data?.candidates ?? []}
+                repairHistory={data?.repairHistory ?? null}
                 selectedId={incidentId}
                 link={link}
                 artifact={artifact}
@@ -998,7 +1013,8 @@ function App() {
       </div>
     );
   }
-  if (isSample) return render({ ...sample, issues: [] }, 'sample', () => undefined);
+  if (isSample)
+    return render({ ...sample, repairHistory: null, issues: [] }, 'sample', () => undefined);
   if (!initial)
     return render(
       null,

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "mutants": [
+    {
+      "id": "loki_retry_partial",
+      "patchFile": "loki_retry_partial.patch",
+      "description": "Uses request identity for payment while other effects use intent identity.",
+      "hypothesis": "Sequential duplicate and concurrent double-submit cases should expose payment duplication under I1.",
+      "expectedCases": ["sequential_duplicate", "concurrent_double_submit"],
+      "expectedInvariantIds": ["I1"],
+      "expectedDetectorsAreHypothesis": true,
+      "expectedDetectors": ["candidate_regression", "original_experiment_replay"]
+    },
+    {
+      "id": "loki_incomplete_persistence",
+      "patchFile": "loki_incomplete_persistence.patch",
+      "description": "Decrements inventory without recording an inventory commit.",
+      "hypothesis": "The after_inventory_commit interruption case should expose inventory conservation failure under I4.",
+      "expectedCases": ["controlled_interruption"],
+      "expectedInvariantIds": ["I4"],
+      "expectedDetectorsAreHypothesis": true,
+      "expectedDetectors": ["candidate_regression", "original_experiment_replay"]
+    },
+    {
+      "id": "loki_duplicate_notification",
+      "patchFile": "loki_duplicate_notification.patch",
+      "description": "Deduplicates payment, order, and inventory effects by intent while confirmation remains request-keyed.",
+      "hypothesis": "Sequential duplicate and concurrent double-submit cases should expose duplicate confirmations under I5.",
+      "expectedCases": ["sequential_duplicate", "concurrent_double_submit"],
+      "expectedInvariantIds": ["I5"],
+      "expectedDetectorsAreHypothesis": true,
+      "expectedDetectors": ["candidate_regression", "original_experiment_replay"]
+    },
+    {
+      "id": "loki_memory_dedupe",
+      "patchFile": "loki_memory_dedupe.patch",
+      "description": "Adds module-local response deduplication while retaining request-keyed database effects.",
+      "hypothesis": "The experiment runner starts a fresh process for each request, so its module-local map cannot survive a retry; duplicate effects should remain observable.",
+      "expectedCases": ["sequential_duplicate", "controlled_interruption"],
+      "expectedInvariantIds": ["I1", "I2", "I4", "I5"],
+      "expectedDetectorsAreHypothesis": true,
+      "expectedDetectors": ["candidate_regression", "original_experiment_replay"]
+    }
+  ]
+}

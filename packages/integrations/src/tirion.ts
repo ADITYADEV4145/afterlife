@@ -407,8 +407,8 @@ export class TirionAdapter {
     }
     const mode = options.mode ?? 'repair';
     const maxModelRequests = options.maxModelRequests ?? (mode === 'inspect' ? 4 : 8);
-    if (!Number.isInteger(maxModelRequests) || maxModelRequests < 1 || maxModelRequests > 12) {
-      throw new Error('Tirion model request limit must be between 1 and 12.');
+    if (!Number.isInteger(maxModelRequests) || maxModelRequests < 1 || maxModelRequests > 32) {
+      throw new Error('Tirion model request limit must be between 1 and 32.');
     }
     if (mode === 'inspect' && maxModelRequests !== 4) {
       throw new Error('Tirion inspection is limited to four model requests.');
@@ -484,7 +484,12 @@ export class TirionAdapter {
             ? 'failure'
             : classifyTirionExit(processResult.exitCode, resultJson, processResult.stderr);
       const root = objectValue(resultJson);
-      const modelRequests = Array.isArray(root?.model_steps) ? root.model_steps.length : 0;
+      const modelSteps = root?.model_steps;
+      const modelRequests = Array.isArray(modelSteps)
+        ? modelSteps.length
+        : Number.isInteger(modelSteps) && typeof modelSteps === 'number' && modelSteps >= 0
+          ? modelSteps
+          : 0;
       const sessionId = typeof root?.session_id === 'string' ? root.session_id : undefined;
       const error =
         classification === 'success'

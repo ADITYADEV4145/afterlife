@@ -6,6 +6,7 @@
     { "path": "../../packages/domain" },
     { "path": "../../packages/storage" },
     { "path": "../../packages/experiments" },
+    { "path": "../../packages/repair" },
     { "path": "../../apps/supervisor" },
     { "path": "../../packages/dashboard-contract" }
   ]

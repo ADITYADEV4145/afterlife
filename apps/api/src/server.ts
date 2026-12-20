@@ -15,6 +15,7 @@ import {
   projectSchema,
   receiptSchema,
   replaySchema,
+  repairHistorySchema,
   reportSchema,
   runEventSchema,
   runSchema,
@@ -267,6 +268,13 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
     }
     if (route.length === 3) {
       if (collection === 'summary') return json(response, runSchema.parse(data.run(run)));
+      if (collection === 'repair-history')
+        return json(
+          response,
+          repairHistorySchema.parse(
+            found(data.repairHistory(run.id), 'Repair history not available')
+          )
+        );
       if (collection === 'experiments')
         return json(response, listOf(experimentSchema).parse(page(data.experiments(run), cursor)));
       if (collection === 'incidents')
