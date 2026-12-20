@@ -573,6 +573,16 @@ export class DashboardData {
     const campaign = this.campaign(run);
     const workflows = this.store.listRepairWorkflows(run.id);
     if (!canonicalCampaign && !workflows.some((entry) => entry.payload.finalResult)) return null;
+    const relatedRuns = canonicalCampaign
+      ? this.store
+          .listRuns(campaignRun.projectId)
+          .filter(
+            (entry) =>
+              entry.id === campaignRun.id ||
+              (entry.metadata.sourceExperimentRunId === campaignRun.id &&
+                entry.executionMode === campaignRun.executionMode)
+          )
+      : [run];
     const groups = this.groups(run).filter((entry) => entry.failureKind === 'application');
     const candidates = this.candidates(run);
     const verified = candidates.filter((entry) => entry.verdict === 'verified');
@@ -592,7 +602,10 @@ export class DashboardData {
     const dashboardRun = this.run(run);
     return {
       version: 1,
-      handover: this.handover(campaignRun, canonicalCampaign),
+      handover: this.handover(campaignRun, canonicalCampaign, relatedRuns),
+      repairCandidates: relatedRuns.flatMap((entry) =>
+        this.candidates(entry).map((candidate) => ({ runId: entry.id, candidate }))
+      ),
       runId: run.id,
       generatedAt: campaign?.updatedAt ?? workflows.at(-1)?.updatedAt ?? run.createdAt,
       headline: campaign ? 'Checkout campaign evidence' : 'Repair review evidence',
@@ -644,7 +657,11 @@ export class DashboardData {
     };
   }
 
-  private handover(run: StoredRun, campaign: ReturnType<DashboardData['campaign']>): Handover {
+  private handover(
+    run: StoredRun,
+    campaign: ReturnType<DashboardData['campaign']>,
+    relatedRuns: StoredRun[]
+  ): Handover {
     const ref = (
       kind: EvidenceReference['kind'],
       id: string,
@@ -656,16 +673,6 @@ export class DashboardData {
     });
     const runRef = ref('run', run.id);
     const campaignRef = campaign ? ref('campaign', campaign.id) : runRef;
-    const relatedRuns = campaign
-      ? this.store
-          .listRuns(run.projectId)
-          .filter(
-            (entry) =>
-              entry.id === run.id ||
-              (entry.metadata.sourceExperimentRunId === run.id &&
-                entry.executionMode === run.executionMode)
-          )
-      : [run];
     const repairs = relatedRuns.flatMap((entry) => this.store.listRepairWorkflows(entry.id));
     const sonar = this.run(run).integrations.sonar;
     const repairRefs = repairs.map((entry) => ref('repair', entry.taskId, entry.runId));

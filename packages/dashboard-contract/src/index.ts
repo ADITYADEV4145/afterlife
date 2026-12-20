@@ -326,6 +326,7 @@ export type Receipt = z.infer<typeof receiptSchema>;
 export const reportSchema = z.object({
   version: z.literal(1),
   handover: handoverSchema.optional(),
+  repairCandidates: z.array(z.object({ runId: z.string(), candidate: candidateSchema })).optional(),
   runId: z.string(),
   generatedAt: timestamp,
   headline: z.string(),

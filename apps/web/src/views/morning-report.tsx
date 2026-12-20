@@ -51,8 +51,19 @@ export function CanonicalReport({
   });
   const source = evidenceLabel(handover.source);
   const agents = ['ATLAS', 'CHAOS', 'PHOENIX', 'ARGUS', 'LOKI'] as const;
-  const verified = candidates.filter((candidate) => candidate.verdict === 'verified');
-  const rejected = candidates.filter((candidate) => candidate.verdict === 'rejected');
+  const repairs =
+    report.repairCandidates ?? candidates.map((candidate) => ({ runId: report.runId, candidate }));
+  const verified = repairs.filter(({ candidate }) => candidate.verdict === 'verified');
+  const rejected = repairs.filter(({ candidate }) => candidate.verdict === 'rejected');
+  const waiting = repairs.filter(
+    ({ candidate }) => candidate.verdict !== 'verified' && candidate.verdict !== 'rejected'
+  );
+  const verificationTarget = verified[0] ?? waiting[0] ?? rejected[0];
+  const verificationLink = link(
+    'verification',
+    verificationTarget?.candidate.id,
+    verificationTarget?.runId
+  );
   const notes = agents.flatMap((agent) => {
     const event = events
       .filter(
@@ -136,7 +147,7 @@ export function CanonicalReport({
               Replay the incident
             </a>
           )}
-          <a href={link('verification')}>Review verification</a>
+          <a href={verificationLink}>Review verification</a>
           <a href={link('dispatch')}>Open Dispatch</a>
         </div>
       </section>
@@ -180,9 +191,10 @@ export function CanonicalReport({
             <p>
               SonarQube: <strong>{handover.sonar}</strong>
             </p>
-            {rejected.map((candidate) => (
-              <p key={candidate.id}>
-                {candidate.title} — {candidate.reason}
+            {rejected.map(({ candidate, runId: repairRunId }) => (
+              <p key={`${repairRunId}:${candidate.id}`}>
+                {candidate.title} — {candidate.reason}{' '}
+                <a href={link('repairs', candidate.id, repairRunId)}>Review candidate</a>
               </p>
             ))}
             <ul className="handover-list">
@@ -195,18 +207,30 @@ export function CanonicalReport({
         <Panel title="Verified repairs">
           {verified.length ? (
             <ul className="handover-list">
-              {verified.map((candidate) => (
-                <li key={candidate.id}>
+              {verified.map(({ candidate, runId: repairRunId }) => (
+                <li key={`${repairRunId}:${candidate.id}`}>
                   <strong>{candidate.title}</strong> — {candidate.reason}{' '}
-                  <a href={link('repairs', candidate.id)}>Review candidate</a>
+                  <a href={link('repairs', candidate.id, repairRunId)}>Review candidate</a>
                 </li>
               ))}
             </ul>
           ) : (
             <p>
-              No fully verified candidates recorded for the selected run.{' '}
-              <a href={link('repairs')}>Open repair review</a>
+              No fully verified candidates recorded.{' '}
+              <a href={verificationLink}>Open repair review</a>
             </p>
+          )}
+          {waiting.length > 0 && (
+            <ul className="handover-list">
+              {waiting.map(({ candidate, runId: repairRunId }) => (
+                <li key={`${repairRunId}:${candidate.id}`}>
+                  <strong>{candidate.title}</strong> — {candidate.verdict}.{' '}
+                  <a href={link('verification', candidate.id, repairRunId)}>
+                    Review verification evidence
+                  </a>
+                </li>
+              ))}
+            </ul>
           )}
         </Panel>
         <Panel title="Agent handover">
@@ -267,7 +291,7 @@ export function CanonicalReport({
               <a href={link('events', undefined, runId)}>Campaign event log</a>
             </li>
             <li>
-              <a href={link('verification')}>Quality analysis</a>
+              <a href={verificationLink}>Quality analysis</a>
             </li>
             <li>
               <a href={link('blackout', undefined, runId)}>Recovery receipts</a>

@@ -94,6 +94,19 @@ function fixture() {
 }
 
 describe('dashboard handover projection', () => {
+  it('includes each linked verdict with the run that owns its review evidence', () => {
+    const data = fixture();
+    expect(data.candidates(campaignRun)).toEqual([]);
+    expect(data.report(campaignRun)?.repairCandidates).toEqual([
+      {
+        runId: repairRun.id,
+        candidate: expect.objectContaining({ id: 'verified-candidate', verdict: 'verified' }),
+      },
+    ]);
+    expect(data.report(repairRun)?.repairCandidates).toEqual(
+      data.report(campaignRun)?.repairCandidates
+    );
+  });
   it('targets the first unresolved incident from either run, not the first recorded incident', () => {
     const data = fixture();
     const expected = { kind: 'incident', id: 'first-unresolved', runId: campaignRun.id };
