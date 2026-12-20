@@ -1,6 +1,14 @@
 import { useState, type KeyboardEvent } from 'react';
 import { Status, Panel, Empty, Icon } from '../ui';
-import type { Project, Run, RunEvent, Experiment, Incident, Candidate } from '../api/contract';
+import type {
+  Project,
+  Run,
+  RunEvent,
+  Experiment,
+  Incident,
+  Candidate,
+  RepairHistory,
+} from '../api/contract';
 
 const heatmapOutcomes = {
   passed: { label: 'Passed', mark: '✓' },
@@ -662,12 +670,14 @@ export function RecordedActivity({
 
 export function Repairs({
   candidates,
+  repairHistory,
   selectedId,
   link,
   artifact,
   readArtifact,
 }: {
   candidates: Candidate[];
+  repairHistory?: RepairHistory | null;
   selectedId: string | null;
   link: (view: string, id?: string, runId?: string) => string;
   artifact: (artifactId: string) => string | undefined;
@@ -676,6 +686,9 @@ export function Repairs({
   const selectedCandidate = selectedId
     ? candidates.find((item) => item.id === selectedId)
     : candidates[0];
+  const selectedHistory = repairHistory?.workflows
+    .flatMap((workflow) => workflow.candidates)
+    .find((candidate) => candidate.candidateId === selectedCandidate?.id);
   const [diff, setDiff] = useState<{ id: string; content: string } | null>(null);
   const handleDiff = async (id: string) => {
     setDiff({ id, content: 'Loading recorded diff…' });
@@ -716,6 +729,11 @@ export function Repairs({
                 >
                   <div style={{ fontWeight: 'bold' }}>{cand.title}</div>
                   <div style={{ fontSize: '0.85em', opacity: 0.8 }}>{candidateVerdict(cand)}</div>
+                  {cand.lifecycleState && (
+                    <div style={{ fontSize: '0.8em', opacity: 0.75 }}>
+                      Lifecycle: {cand.lifecycleState}
+                    </div>
+                  )}
                 </a>
               ))}
             </div>
@@ -737,6 +755,59 @@ export function Repairs({
                     label={`SonarQube: ${selectedCandidate.sonar}`}
                   />
                 </div>
+                {selectedCandidate.lifecycleState && (
+                  <div>
+                    <strong>Lifecycle state:</strong> {selectedCandidate.lifecycleState}
+                  </div>
+                )}
+                {selectedHistory && (
+                  <div>
+                    <strong>Repair history:</strong>
+                    <ul>
+                      {selectedHistory.lifecycleTransitions.map((transition, index) => (
+                        <li key={`${transition.occurredAt}-${index}`}>
+                          {transition.from ?? '∅'} → {transition.to} · {transition.occurredAt}
+                        </li>
+                      ))}
+                      {selectedHistory.checks.map((check) => (
+                        <li key={`check-${check.name}`}>
+                          {check.name}: {check.status}
+                        </li>
+                      ))}
+                      {selectedHistory.blockingReasons.map((reason) => (
+                        <li key={`reason-${reason}`}>Blocking: {reason}</li>
+                      ))}
+                      {selectedHistory.tirionOperations.map((operation, index) => (
+                        <li key={`tirion-${operation.operationName}-${index}`}>
+                          Tirion {operation.operationName}: {operation.status}
+                          {operation.classification ? ` · ${operation.classification}` : ''}
+                          {operation.durationMs === null ? '' : ` · ${operation.durationMs} ms`}
+                        </li>
+                      ))}
+                      {selectedHistory.evidenceReturnedToTirion === 'none' ? (
+                        <li>No evidence returned to Tirion.</li>
+                      ) : (
+                        selectedHistory.evidenceReturnedToTirion.map((section, index) => (
+                          <li key={`evidence-${section.operationName}-${section.name}-${index}`}>
+                            Tirion prompt section {section.name}: {section.digestSha256}
+                          </li>
+                        ))
+                      )}
+                      {selectedHistory.phoenixCitationReview && (
+                        <li>
+                          PHOENIX citation review: dropped source references{' '}
+                          {selectedHistory.phoenixCitationReview.droppedSourceReferences
+                            .map(({ index, code }) => `${index}:${code}`)
+                            .join(', ') || 'none'}{' '}
+                          and facts{' '}
+                          {selectedHistory.phoenixCitationReview.droppedFacts
+                            .map(({ index, code }) => `${index}:${code}`)
+                            .join(', ') || 'none'}
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+                )}
                 <div>
                   <strong>Revision:</strong> <code>{selectedCandidate.revision}</code>
                 </div>

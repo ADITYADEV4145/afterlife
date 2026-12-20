@@ -12,7 +12,7 @@ const safeRelativePathSchema = z
 export const repairTaskBudgetSchema = z.strictObject({
   maxModelCalls: z.number().int().min(0).max(12),
   maxTirionInvocations: z.number().int().min(0).max(8),
-  maxRepairCandidates: z.number().int().min(1).max(2),
+  maxRepairCandidates: z.number().int().min(1).max(4),
   maxQualityRemediationAttempts: z.number().int().min(0).max(2),
   maxWallClockMs: z.number().int().min(1000).max(3_600_000),
   maxConcurrentExperiments: z.number().int().min(1).max(8),
@@ -82,13 +82,18 @@ export const repairTaskSchema = z
     createdAt: z.string().datetime(),
   })
   .superRefine((task, context) => {
-    const approved = new Set(task.approvedFileScope);
-    for (const forbidden of task.forbiddenFiles) {
-      if (approved.has(forbidden)) {
+    for (const approvedPath of task.approvedFileScope) {
+      const overlapsForbidden = task.forbiddenFiles.some(
+        (forbidden) =>
+          approvedPath === forbidden ||
+          approvedPath.startsWith(`${forbidden}/`) ||
+          forbidden.startsWith(`${approvedPath}/`)
+      );
+      if (overlapsForbidden) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           message: 'A file cannot be both approved and forbidden.',
-          path: ['forbiddenFiles'],
+          path: ['approvedFileScope'],
         });
         break;
       }

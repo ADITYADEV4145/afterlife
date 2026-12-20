@@ -8,10 +8,66 @@ export type RepairDecision =
   | 'blocked_external_verification'
   | 'requires_human_decision';
 
+export type RepairLifecycleState =
+  | 'PROPOSED'
+  | 'GENERATING'
+  | 'ANALYZING'
+  | 'REPLAYING'
+  | 'REJECTED'
+  | 'VERIFIED'
+  | 'INCONCLUSIVE'
+  | 'BLOCKED'
+  | 'NEEDS_HUMAN_REVIEW';
+
+const lifecycleStateByDecision: Record<RepairDecision, RepairLifecycleState> = {
+  verified_ready_for_review: 'VERIFIED',
+  review_required: 'NEEDS_HUMAN_REVIEW',
+  rejected_behavior: 'REJECTED',
+  rejected_quality: 'REJECTED',
+  rejected_scope: 'REJECTED',
+  inconclusive: 'INCONCLUSIVE',
+  blocked_external_verification: 'BLOCKED',
+  requires_human_decision: 'NEEDS_HUMAN_REVIEW',
+};
+
+export function repairLifecycleStateForDecision(decision: RepairDecision): RepairLifecycleState {
+  return lifecycleStateByDecision[decision];
+}
+
+export const REPAIR_LIFECYCLE_STATES = [
+  'PROPOSED',
+  'GENERATING',
+  'ANALYZING',
+  'REPLAYING',
+  'REJECTED',
+  'VERIFIED',
+  'INCONCLUSIVE',
+  'BLOCKED',
+  'NEEDS_HUMAN_REVIEW',
+] as const satisfies readonly RepairLifecycleState[];
+
+export function isRepairLifecycleState(value: unknown): value is RepairLifecycleState {
+  return (
+    typeof value === 'string' && REPAIR_LIFECYCLE_STATES.includes(value as RepairLifecycleState)
+  );
+}
+
+export function isTerminalRepairLifecycleState(state: RepairLifecycleState): boolean {
+  return (
+    state === 'REJECTED' ||
+    state === 'VERIFIED' ||
+    state === 'INCONCLUSIVE' ||
+    state === 'BLOCKED' ||
+    state === 'NEEDS_HUMAN_REVIEW'
+  );
+}
+
 export type RepairCheckOutcome =
   'passed' | 'failed' | 'expected_behavior_change' | 'inconclusive' | 'unavailable' | 'not_run';
 
 export interface RepairVerificationInput {
+  readonly originIdentified: boolean;
+  readonly requiredArtifactsAvailable: boolean;
   readonly sourceRevisionMatches: boolean;
   readonly scopeOutcome: RepairCheckOutcome;
   readonly baselineRegression: 'expected_failure' | 'unexpected_failure' | 'passed' | 'not_run';
@@ -47,7 +103,13 @@ export function decideRepairOutcome(input: RepairVerificationInput): RepairDecis
   const blockingReasons: string[] = [];
   let verdict: RepairDecision;
 
-  if (input.scopeOutcome === 'failed') {
+  if (!input.originIdentified) {
+    verdict = 'inconclusive';
+    blockingReasons.push('candidate_origin_unidentified');
+  } else if (!input.requiredArtifactsAvailable) {
+    verdict = 'inconclusive';
+    blockingReasons.push('verification_artifacts_missing');
+  } else if (input.scopeOutcome === 'failed') {
     verdict = 'rejected_scope';
     blockingReasons.push('candidate_scope_rejected');
   } else if (input.ambiguousExternalOperations > 0) {

@@ -1,0 +1,40 @@
+# Verification matrix
+
+This matrix records the scope of evidence available for the accepted integration. A passing unit test verifies its assertion, not an unexecuted live workflow, fixture campaign, visual state, or external quality gate. The classification for each major feature is maintained in [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md).
+
+## Recorded checks
+
+| Check                        | Recorded result                                                                                                                                                       | What it establishes                                                                                                                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run typecheck`          | Passed at accepted integration tip `2dfab220e13325cbcf589982a4658d04202f29c6`.                                                                                        | TypeScript checks for the root/API workspace and web workspace.                                                                                                                        |
+| `npm run lint`               | Passed at accepted integration tip `2dfab220e13325cbcf589982a4658d04202f29c6`; an unused `interruptedAt` assignment was removed before the passing rerun.             | Static lint only.                                                                                                                                                                      |
+| `npm run format:check`       | Passed at accepted integration tip `2dfab220e13325cbcf589982a4658d04202f29c6`.                                                                                        | Formatting only.                                                                                                                                                                       |
+| `npm test`                   | Passed: 38 files and 225 tests at accepted integration tip `2dfab220e13325cbcf589982a4658d04202f29c6`.                                                                | Root unit-test configuration only; it does not claim that integration or recovery suites ran in that check.                                                                            |
+| Supervisor campaign database | Campaign `a37688b7-918b-4d09-9db7-073761141c92` completed in `fixture_test`; both recorded interruptions recovered, with no repeated completed work and no lost work. | The observations stored in `/home/ubuntu/repos/afterlife-supervisor/.afterlife/supervisor-campaign/campaign.sqlite`; they predate fast lease revocation and do not verify its latency. |
+| Baseline matrix              | The result counts and missing repair test-file limitation are recorded in `/home/ubuntu/baseline/SUMMARY.md`.                                                         | The summary belongs to baseline commit `49855989d83c32b7a05552e557343470a6777175`, not the later integration tip.                                                                      |
+
+## Test-name citations
+
+The following test names were included in the recorded passing root unit run at the accepted integration tip:
+
+| Area                    | Test file and test name                                                                                                                    | Evidence boundary                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Storage contracts       | `packages/storage/src/index.test.ts` — “supports typed round-trips for projects, runs, checkpoints, and other records with Zod validation” | Storage schema and round-trip assertions.                   |
+| Fenced lease revocation | `packages/storage/src/index.test.ts` — “revokes a dead owner lease only with its fence and appends a run event”                            | Store-level fencing behavior.                               |
+| Supervisor signals      | `apps/supervisor/src/campaign.test.ts` — “signals every guarded active worker, records per-worker results, and keeps the campaign running” | Unit-level signal/command handling; not a live campaign.    |
+| LOKI reporting          | `packages/repair/src/loki.test.ts` — “renders unmeasured stages as not_run until a matrix is built from candidate results”                 | Matrix state stays honestly unmeasured.                     |
+| Repair history          | `packages/repair/src/history.test.ts` — “returns ordered lifecycle, checks, PHOENIX review, and bounded Tirion evidence”                   | History projection behavior.                                |
+| PHOENIX citations       | `packages/orchestration/src/repair-workflow.test.ts` — “persists the citation review with the filtered analysis”                           | Persisted, filtered citation review behavior.               |
+| Parallel universes      | `packages/experiments/src/universes.test.ts` — “compares measured business state with the normal universe snapshot”                        | Hand-built snapshot comparison; no fixture process was run. |
+| Universe API            | `apps/api/src/server.test.ts` — “returns the persisted comparison after validating its schema”                                             | API parsing and lookup using persisted test artifacts.      |
+
+## Not established by these checks
+
+- No `universes run` was executed against real fixture scenarios for this delivery.
+- No live model or provider call was made for this delivery.
+- The LOKI detection matrix remains `not_run` until its matrix workflow is run.
+- The dashboard changes were not visually rendered or screenshot-verified.
+- The accepted supervisor campaign is a short fixture campaign; it does not establish the behavior of the unrun six-hour campaign.
+- Missing candidate SonarQube infrastructure and unavailable model credit remain blockers, not passing checks.
+
+Historical live observations are separately recorded in [SPONSOR_FEEDBACK.md](SPONSOR_FEEDBACK.md), and baseline command results are in `/home/ubuntu/baseline/SUMMARY.md`.

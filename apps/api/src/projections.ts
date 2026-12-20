@@ -4,9 +4,11 @@ import type {
   ExperimentFailureGroupRecord,
   RunArtifactStore,
 } from '@afterlife/storage';
+import { buildRepairHistory } from '@afterlife/repair';
 import { CHECKOUT_CONTRACT, checkoutSnapshotSchema } from '@afterlife/experiments';
 import {
   runAgentIdSchema,
+  repairLifecycleStateSchema,
   sonarStatusSchema,
   type Candidate,
   type Experiment,
@@ -490,6 +492,16 @@ export class DashboardData {
   candidates(run: StoredRun): Candidate[] {
     const repair = this.store.listRepairWorkflows(run.id);
     return repair.flatMap((workflow) => {
+      const lifecycleStates = new Map<string, NonNullable<Candidate['lifecycleState']>>();
+      for (const event of this.store.listRepairWorkflowEvents(workflow.taskId)) {
+        if (
+          event.eventType === 'repair.candidate.state_changed' &&
+          typeof event.payload.candidateId === 'string'
+        ) {
+          const state = repairLifecycleStateSchema.safeParse(event.payload.to);
+          if (state.success) lifecycleStates.set(event.payload.candidateId, state.data);
+        }
+      }
       const result = record(workflow.payload.finalResult);
       const sourceRunId = string(result.sourceExperimentRunId);
       const bundle = reference(record(result.artifacts).reviewBundle);
@@ -507,6 +519,9 @@ export class DashboardData {
         const patch = reference(entry.patchArtifact);
         const sonar = sonarStatus(record(entry.sonar).status);
         const vortex = string(record(entry.vortex).status);
+        const lifecycleState =
+          lifecycleStates.get(id) ??
+          repairLifecycleStateSchema.safeParse(entry.lifecycleState).data;
         return [
           {
             id,
@@ -525,6 +540,7 @@ export class DashboardData {
                 .join(' · ') || 'Not reported',
             sonar,
             ...(vortex && { vortex }),
+            ...(lifecycleState && { lifecycleState }),
             ...(patch && { patch, diff: patch }),
             ...(bundle && { evidence: bundle, reviewBundle: bundle }),
             verification: [
@@ -559,6 +575,10 @@ export class DashboardData {
         ];
       });
     });
+  }
+
+  repairHistory(identifier: string) {
+    return buildRepairHistory(this.store, identifier);
   }
 
   report(run: StoredRun): Report | null {

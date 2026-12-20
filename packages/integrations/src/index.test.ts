@@ -144,6 +144,47 @@ describe('TirionAdapter', () => {
     expect(invocation?.env.HOME).toBe('/home/runner');
   });
 
+  it('counts numeric model_steps from completed Tirion results', async () => {
+    const workspace = makeWorkspace();
+    const adapter = new TirionAdapter({
+      executable: process.execPath,
+      workspaceRoots: [workspace],
+      runner: async () =>
+        tirionResult({
+          stdout: JSON.stringify({
+            outcome: { status: 'completed' },
+            exit_classification: 'success',
+            model_steps: 2,
+          }),
+        }),
+    });
+
+    await expect(
+      adapter.run({ workspace, prompt: 'Edit the allowed file and stop.', maxModelRequests: 32 })
+    ).resolves.toMatchObject({ classification: 'success', modelRequests: 2 });
+  });
+
+  it('keeps a step-limit Tirion result incomplete', async () => {
+    const workspace = makeWorkspace();
+    const adapter = new TirionAdapter({
+      executable: process.execPath,
+      workspaceRoots: [workspace],
+      runner: async () =>
+        tirionResult({
+          exitCode: 1,
+          stdout: JSON.stringify({
+            outcome: { status: 'incomplete', reason: 'step_limit' },
+            exit_classification: 'incomplete',
+            model_steps: 1,
+          }),
+        }),
+    });
+
+    await expect(
+      adapter.run({ workspace, prompt: 'Edit the allowed file and stop.' })
+    ).resolves.toMatchObject({ classification: 'incomplete', modelRequests: 1 });
+  });
+
   it('rejects workspaces outside approved roots before invoking the process', async () => {
     const approved = makeWorkspace();
     const unapproved = makeWorkspace();

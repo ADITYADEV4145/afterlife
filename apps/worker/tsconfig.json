@@ -10,6 +10,7 @@
     { "path": "../../packages/domain" },
     { "path": "../../packages/storage" },
     { "path": "../../packages/experiments" },
+    { "path": "../../packages/repair" },
     { "path": "../../packages/integrations" },
     { "path": "../../packages/agents" },
     { "path": "../../packages/orchestration" }
