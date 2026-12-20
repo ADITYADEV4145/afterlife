@@ -23,6 +23,7 @@ const targets = {
   'morning-preview': 'morning',
 } as const;
 type Target = keyof typeof targets;
+type StoryScroll = { top: number; stageTop: number };
 const links = [
   { key: 'demo', label: 'Replay' },
   { key: 'agents-preview', label: 'Agents' },
@@ -92,6 +93,7 @@ export function NightShiftStage({
     let position = 0;
     let raf = 0;
     let restoreRaf = 0;
+    let saveTimer = 0;
 
     function tick(now: number) {
       raf = 0;
@@ -128,13 +130,46 @@ export function NightShiftStage({
       wake();
     }
 
-    function restoreChapter(event: PopStateEvent) {
-      cancelAnimationFrame(restoreRaf);
-      const saved = event.state?.nightShiftReturn as { hash: string; top: number } | undefined;
-      if (!saved || saved.hash !== window.location.hash) return;
-      restoreRaf = requestAnimationFrame(() =>
-        window.scrollTo({ top: saved.top, behavior: 'instant' })
+    function savedScroll(): StoryScroll | undefined {
+      return history.state?.nightShiftScroll as StoryScroll | undefined;
+    }
+
+    function saveScroll() {
+      window.clearTimeout(saveTimer);
+      if (!box || !media.matches) return;
+      const saved = savedScroll();
+      const top = window.scrollY;
+      const stageTop = box.scrollTop;
+      if (saved?.top === top && saved.stageTop === stageTop) return;
+      history.replaceState(
+        { ...history.state, nightShiftScroll: { top, stageTop } },
+        '',
+        location.href
       );
+    }
+
+    function onScroll() {
+      wake();
+      if (!media.matches) return;
+      window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(saveScroll, 150);
+    }
+
+    function restoreEntry() {
+      window.clearTimeout(saveTimer);
+      cancelAnimationFrame(restoreRaf);
+      if (!box || !media.matches) return;
+      restoreRaf = requestAnimationFrame(() => {
+        const saved = savedScroll();
+        if (!saved) {
+          followHash();
+          return;
+        }
+        window.scrollTo({ top: saved.top, behavior: 'instant' });
+        box.scrollTop = saved.stageTop;
+        position = box.scrollTop / maxScroll();
+        wake();
+      });
     }
 
     function jump(event: MouseEvent) {
@@ -151,24 +186,17 @@ export function NightShiftStage({
         return;
       const anchor = event.target instanceof Element && event.target.closest('a[href^="#"]');
       if (!anchor) return;
+      saveScroll();
       const hash = anchor.getAttribute('href');
       const key = hash?.slice(1) ?? '';
-      if ((!box.contains(anchor) && key !== 'demo') || !Object.hasOwn(targets, key)) return;
+      const fromStage = box.contains(anchor);
+      if ((!fromStage && key !== 'demo') || !Object.hasOwn(targets, key)) return;
       const target = key as Target;
       event.preventDefault();
       const keyboardReplay = target === 'demo' && event.detail === 0;
       focusReplay.current = keyboardReplay;
       cancelAnimationFrame(restoreRaf);
-      const chapter = !box.contains(anchor) && anchor.closest('section[id]');
-      if (chapter) {
-        const chapterHash = `#${chapter.id}`;
-        history.replaceState(
-          { ...history.state, nightShiftReturn: { hash: chapterHash, top: window.scrollY } },
-          '',
-          chapterHash
-        );
-      }
-      if (window.location.hash !== hash) history.pushState(null, '', hash);
+      if (!fromStage || window.location.hash !== hash) history.pushState(null, '', hash);
       box.scrollIntoView({ block: 'start', behavior: 'instant' });
       box.scrollTo({
         top: storyStops[targets[target]] * maxScroll(),
@@ -183,10 +211,11 @@ export function NightShiftStage({
 
     const observer = new ResizeObserver(fit);
     observer.observe(box);
-    box.addEventListener('scroll', wake, { passive: true });
+    box.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true });
     media.addEventListener('change', fit);
-    window.addEventListener('hashchange', followHash);
-    window.addEventListener('popstate', restoreChapter);
+    window.addEventListener('hashchange', restoreEntry);
+    window.addEventListener('popstate', restoreEntry);
     document.addEventListener('click', jump);
     fit();
     followHash();
@@ -194,10 +223,12 @@ export function NightShiftStage({
       cancelAnimationFrame(raf);
       cancelAnimationFrame(restoreRaf);
       observer.disconnect();
-      box.removeEventListener('scroll', wake);
+      window.clearTimeout(saveTimer);
+      box.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scroll', onScroll);
       media.removeEventListener('change', fit);
-      window.removeEventListener('hashchange', followHash);
-      window.removeEventListener('popstate', restoreChapter);
+      window.removeEventListener('hashchange', restoreEntry);
+      window.removeEventListener('popstate', restoreEntry);
       document.removeEventListener('click', jump);
     };
   }, []);
