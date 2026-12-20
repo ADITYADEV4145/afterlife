@@ -211,7 +211,9 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
   await page.getByRole('button', { name: 'Export JSON' }).click();
   const manifest = await download;
   expect(manifest.suggestedFilename()).toContain('.json');
-  expect(JSON.parse(await readFile(await manifest.path(), 'utf8')).source).toBe('SAMPLE FIXTURE');
+  const exportedReport = JSON.parse(await readFile(await manifest.path(), 'utf8'));
+  expect(exportedReport.source).toBe('SAMPLE FIXTURE');
+  expect(exportedReport.handover).toMatchObject({ version: 1, source: 'SAMPLE' });
   const markdown = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export Markdown' }).click();
   expect(await readFile(await (await markdown).path(), 'utf8')).toContain(

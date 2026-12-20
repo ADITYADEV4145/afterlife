@@ -109,9 +109,9 @@ export function CanonicalReport({
             className="button"
             onClick={() =>
               downloadFile(
-                'morning-report.json',
+                `morning_report_${report.runId}.json`,
                 'application/json',
-                JSON.stringify(handover, null, 2)
+                JSON.stringify({ ...report, source }, null, 2)
               )
             }
           >
