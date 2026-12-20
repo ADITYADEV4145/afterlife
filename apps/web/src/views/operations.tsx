@@ -248,10 +248,18 @@ export function Experiments({
                       selectedCell?.id === ex.id ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
                   }}
                 >
-                  <td style={{ padding: '8px' }}>{ex.id}</td>
+                  <td style={{ padding: '8px' }}>
+                    <code className="matrix-identifier" title={ex.id}>
+                      {ex.id}
+                    </code>
+                  </td>
                   <td style={{ padding: '8px' }}>{ex.class}</td>
                   <td style={{ padding: '8px' }}>{ex.boundary}</td>
-                  <td style={{ padding: '8px' }}>{ex.revision}</td>
+                  <td style={{ padding: '8px' }}>
+                    <code className="matrix-identifier" title={ex.revision}>
+                      {ex.revision}
+                    </code>
+                  </td>
                   <td style={{ padding: '8px' }}>{ex.seed}</td>
                   {invariants.map((invariant) => {
                     const ev = ex.evaluations.find((item) => item.invariant === invariant);
@@ -270,7 +278,6 @@ export function Experiments({
                               padding: '2px 6px',
                               background: 'rgba(255,255,255,0.05)',
                               borderRadius: '3px',
-                              fontSize: '0.85em',
                             }}
                           >
                             <Status value={ev.outcome} />

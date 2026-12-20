@@ -46,7 +46,7 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--type-body);
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -110,7 +110,7 @@ table,
 .brand-title {
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 12px;
+  font-size: var(--type-label);
   letter-spacing: 0.15em;
   color: var(--text-primary);
   text-transform: uppercase;
@@ -133,7 +133,7 @@ table,
   color: var(--text-muted);
   text-decoration: none;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   border-radius: 2px;
@@ -175,7 +175,7 @@ table,
 
 .breadcrumb {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   letter-spacing: 0.1em;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -223,14 +223,14 @@ table,
 
 .eyebrow {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-label);
   letter-spacing: 0.15em;
   color: var(--accent-cyan);
   text-transform: uppercase;
 }
 
 .page-title {
-  font-size: 18px;
+  font-size: var(--type-lead);
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -297,7 +297,7 @@ table,
 
 .metric-label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-label);
   letter-spacing: 0.12em;
   color: var(--text-muted);
   text-transform: uppercase;
@@ -305,7 +305,7 @@ table,
 
 .metric-value {
   font-family: var(--font-mono);
-  font-size: 24px;
+  font-size: var(--type-title);
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--text-primary);
@@ -313,7 +313,7 @@ table,
 
 .metric-detail {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   color: var(--text-dim);
 }
 
@@ -351,14 +351,14 @@ table,
   justify-content: space-between;
   align-items: center;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-label);
   color: var(--text-muted);
   text-transform: uppercase;
 }
 
 .workflow-node-title {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-label);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -392,7 +392,7 @@ table,
   justify-content: space-between;
   align-items: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
@@ -420,7 +420,7 @@ table,
   border: 1px solid var(--border-dim);
   border-radius: 2px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
 }
 
 /* Status Indicator */
@@ -429,7 +429,7 @@ table,
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--type-label);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   padding: 3px 8px;
@@ -526,7 +526,7 @@ table,
   width: 100%;
   border-collapse: collapse;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
 }
 
 .evidence-table th,
@@ -573,7 +573,7 @@ table,
 .diff,
 .code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   background-color: var(--bg-primary);
   border: 1px solid var(--border-dim);
   padding: 12px;
@@ -621,7 +621,7 @@ table,
 /* Receipt, Paper, Notice, Empty */
 .receipt {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   background-color: var(--bg-surface);
   border: 1px dashed var(--border-active);
   padding: 16px;
@@ -646,7 +646,7 @@ table,
   border-left: 3px solid var(--accent-cyan);
   padding: 12px 16px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   color: var(--text-primary);
   border-radius: 0 2px 2px 0;
 }
@@ -664,13 +664,13 @@ table,
   background-color: var(--bg-surface);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--type-label);
 }
 
 /* Buttons and Inputs */
 button {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--type-label);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   background: var(--bg-elevated);
@@ -784,7 +784,7 @@ button:focus-visible {
   flex-wrap: wrap;
 }
 .topbar .mono {
-  font-size: 11px;
+  font-size: var(--type-label);
   color: var(--text-muted);
 }
 .sidebar-eyebrow,
@@ -793,7 +793,7 @@ button:focus-visible {
   color: var(--text-muted);
 }
 .sidebar-footer {
-  font-size: 10px;
+  font-size: var(--type-label);
   letter-spacing: 0.12em;
 }
 .page-head {
@@ -802,7 +802,7 @@ button:focus-visible {
   flex-wrap: wrap;
 }
 .page-head h1 {
-  font-size: clamp(28px, 4.2vw, 56px);
+  font-size: var(--type-display);
   line-height: 1;
   margin: 6px 0 10px;
   letter-spacing: -0.055em;
@@ -847,7 +847,7 @@ button:not(:disabled) {
   min-width: 0;
   background: var(--bg-surface);
   padding: 10px 12px;
-  font: 12px var(--font-mono);
+  font: var(--type-label) var(--font-mono);
 }
 .run-strip small {
   display: block;
@@ -874,7 +874,7 @@ button:not(:disabled) {
 }
 .state-cell pre {
   white-space: pre-wrap;
-  font-size: 11px;
+  font-size: var(--type-label);
 }
 .split {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
@@ -920,7 +920,7 @@ button:not(:disabled) {
   padding-top: 10px;
 }
 .paper h1 {
-  font-size: clamp(30px, 5vw, 66px);
+  font-size: var(--type-display);
   line-height: 1.05;
   margin: 8px 0;
 }

@@ -4,7 +4,7 @@ import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import { CommandMenu, type Command } from './commands';
-import { Empty, Icon, Panel, Status, type IconName } from './ui';
+import { Empty, Icon, Panel, RecordedCount, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
   Candidate,
@@ -434,6 +434,7 @@ function App() {
           <a className="brand" href={link('overview')}>
             <Icon name="logo" size={26} />
             <span className="nav-label">AFTERLIFE</span>
+            <small className="nav-label recorder-brand-caption">Flight recorder</small>
           </a>
           <a className="sidebar-context" href={link('settings')}>
             {project?.name ?? 'No repository connected'}
@@ -519,6 +520,7 @@ function App() {
             </div>
             <div className="row">
               <Status
+                className={mode.includes('FIXTURE') ? 'mode-badge fixture-mode' : 'mode-badge'}
                 value={
                   isSample
                     ? 'warning'
@@ -554,7 +556,7 @@ function App() {
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
-          <main id="content" className="content">
+          <main id="content" className="content" data-recorder-view={view}>
             {isSample && (
               <div className="notice">
                 <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,
@@ -572,11 +574,16 @@ function App() {
               <>
                 <header className="page-head">
                   <div>
+                    <p className="recorder-kicker">Run telemetry</p>
                     <h1>Mission control</h1>
                     <p className="muted">
-                      {project
-                        ? `${project.name} · ${run?.revision ?? 'No revision reported'}`
-                        : 'Select a repository to inspect its reliability evidence.'}
+                      {project ? (
+                        <>
+                          {project.name} · <code>{run?.revision ?? 'No revision reported'}</code>
+                        </>
+                      ) : (
+                        'Select a repository to inspect its reliability evidence.'
+                      )}
                     </p>
                   </div>
                   <div className="row">
@@ -602,9 +609,26 @@ function App() {
                       ['Review decisions', run?.metrics.unresolvedDecisions],
                     ] as const
                   ).map(([label, value]) => (
-                    <div key={label}>
+                    <div
+                      key={label}
+                      data-critical={label === 'Confirmed failures' && Number(value) > 0}
+                    >
                       <dt>{label}</dt>
-                      <dd>{value ?? 'Not reported'}</dd>
+                      <dd>
+                        {typeof value === 'number' ? (
+                          <RecordedCount
+                            key={run?.id}
+                            value={value}
+                            animate={!isSample && run?.mode !== 'recorded_replay'}
+                          />
+                        ) : (
+                          <span
+                            className={label === 'Runtime' && value !== null ? 'mono' : undefined}
+                          >
+                            {value ?? 'Not reported'}
+                          </span>
+                        )}
+                      </dd>
                     </div>
                   ))}
                 </dl>

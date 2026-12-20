@@ -79,7 +79,15 @@ export function Blackout({
 
       <div className="split">
         <Panel title="Supervisor control" className="blackout-action">
-          <Icon name="plug" size={38} />
+          <div
+            key={supervisor?.status ?? 'unavailable'}
+            className="recorder-worker-signal"
+            data-state={supervisor?.enabled ? supervisor.status : 'unavailable'}
+          >
+            <Icon name="plug" size={24} />
+            <span>Worker circuit</span>
+            <span className="recorder-worker-trace" aria-hidden="true" />
+          </div>
           {!enabled && (
             <p className="notice">
               Controls require an enabled local supervisor and an observed worker on a non-replay
@@ -171,25 +179,27 @@ export function Blackout({
 
         <Panel title="Checkpoint & Before Snapshot" className="space-y-4">
           {supervisor?.checkpoint ? (
-            <div className="space-y-2 text-sm">
+            <div className="recorder-snapshot">
               <div className="p-3 bg-muted rounded font-mono text-xs overflow-x-auto">
                 Checkpoint: {supervisor.checkpoint}
               </div>
               <div className="text-xs text-muted-foreground">
                 Completed Operations: {supervisor.completedOperations.length} recorded
               </div>
-              <div className="text-xs text-muted-foreground">
-                Artifact Digests: {supervisor.artifactDigests.length} available
-              </div>
-              <ul>
-                {[...supervisor.completedOperations, ...supervisor.artifactDigests].map(
-                  (item, index) => (
-                    <li key={index}>
-                      <code>{item}</code>
-                    </li>
-                  )
-                )}
-              </ul>
+              <details>
+                <summary>
+                  Recorded evidence · {supervisor.artifactDigests.length} artifact digests
+                </summary>
+                <ul>
+                  {[...supervisor.completedOperations, ...supervisor.artifactDigests].map(
+                    (item, index) => (
+                      <li key={index}>
+                        <code>{item}</code>
+                      </li>
+                    )
+                  )}
+                </ul>
+              </details>
             </div>
           ) : (
             <Empty title="No Checkpoint" description="No active checkpoint recorded." />

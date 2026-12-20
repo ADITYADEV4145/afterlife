@@ -229,11 +229,11 @@ export function ReplayView({
               })}
             </div>
             {firstViolation && (
-              <p>
-                <Status
-                  value="violated"
-                  label={`First observed divergence: #${firstViolation.sequence} · ${firstViolation.title}`}
-                />
+              <p className="replay-divergence">
+                <Status value="violated" label="First observed divergence" />
+                <span>
+                  <code>#{firstViolation.sequence}</code> · {firstViolation.title}
+                </span>
               </p>
             )}
           </Panel>

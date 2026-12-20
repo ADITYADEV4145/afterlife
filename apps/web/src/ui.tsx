@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 export type IconName =
   | 'logo'
@@ -288,9 +288,46 @@ export function Status({ value, label, className = '' }: StatusProps) {
   const displayLabel = label || value;
 
   return (
-    <span className={`status ${normalized} ${className}`}>
+    <span
+      className={`status ${normalized} ${className}`}
+      data-running={state === 'running' || undefined}
+    >
       <span className="status-dot" aria-hidden="true" />
       <span>{displayLabel}</span>
+    </span>
+  );
+}
+
+export function RecordedCount({ value, animate }: { value: number; animate: boolean }) {
+  const [frame, setFrame] = useState<{ target: number; count: number }>();
+  useEffect(() => {
+    if (!animate || value <= 0) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (reducedMotion.matches) return;
+    const started = performance.now();
+    let request = requestAnimationFrame(function tick(now) {
+      const progress = Math.max(0, Math.min((now - started) / 240, 1));
+      setFrame({ target: value, count: Math.round(value * (1 - (1 - progress) ** 3)) });
+      if (progress < 1) request = requestAnimationFrame(tick);
+    });
+    const stop = () => {
+      cancelAnimationFrame(request);
+      setFrame(undefined);
+    };
+    reducedMotion.addEventListener('change', stop);
+    return () => {
+      cancelAnimationFrame(request);
+      reducedMotion.removeEventListener('change', stop);
+    };
+  }, [animate, value]);
+
+  const count = animate && frame?.target === value ? frame.count : value;
+  return (
+    <span className="recorder-count mono">
+      <span className="recorder-count-value" aria-hidden="true">
+        {count}
+      </span>
+      <span className="recorder-count-spacer">{value}</span>
     </span>
   );
 }

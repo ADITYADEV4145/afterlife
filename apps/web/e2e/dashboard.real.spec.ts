@@ -65,6 +65,11 @@ for (const viewport of [
         await expect(page.getByText('Candidate not evaluated', { exact: true })).toBeVisible();
         await page.getByRole('slider', { name: 'Timeline scrubber' }).press('End');
       }
+      if (view === 'experiments' && viewport.width === 1440) {
+        const result = page.getByRole('region', { name: 'Experiment results' });
+        const firstOutcome = result.getByRole('button').first();
+        await expect(firstOutcome).toBeInViewport();
+      }
       if (view === 'repairs') {
         await expect(page.getByText(/^ARGUS review\b/)).toBeVisible();
         await expect(

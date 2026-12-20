@@ -3,6 +3,31 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sample } from '../src/sample';
 
+test('sample counts do not animate and reduced motion disables page entrance', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const counts: string[] = [];
+    Object.defineProperty(window, 'observedRecorderCounts', { value: counts });
+    new MutationObserver(() => {
+      const count = document.querySelector('.recorder-count-value')?.textContent;
+      if (count) counts.push(count);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await page.goto('/?sample=1');
+  const title = page.locator('.content > .page-head');
+  await expect(title).toHaveCSS('animation-name', 'recorder-enter');
+  const count = page.locator('.recorder-count-value').first();
+  const expected = String(sample.run.metrics.experimentsCompleted);
+  await expect(count).toHaveText(expected);
+  await title.evaluate((element) =>
+    Promise.all(element.getAnimations().map(({ finished }) => finished))
+  );
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(title).toHaveCSS('animation-name', 'none');
+  const seen = await page.evaluate(() => Reflect.get(window, 'observedRecorderCounts') as string[]);
+  expect([...new Set(seen)]).toEqual([expected]);
+});
+
 test('live API without runs is honest and never starts a run', async ({ page }) => {
   let posts = 0;
   await page.route('**/api/v1/**', async (route) => {
