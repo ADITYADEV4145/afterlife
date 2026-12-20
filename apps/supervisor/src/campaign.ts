@@ -950,13 +950,41 @@ function recoverCompletedWorker(input: {
     stepsExecutedAfterResume: receipt.stepsExecutedAfterResume,
   });
   const confirmedAt = receipt.resumedAt;
+  const terminatedAtMs = Date.parse(input.interruption.terminatedAt);
+  const resumedAtMs = Date.parse(receipt.resumedAt);
+  const isWithinRecoveryWindow = (value: string): boolean => {
+    const timestamp = Date.parse(value);
+    return (
+      Number.isFinite(terminatedAtMs) &&
+      Number.isFinite(timestamp) &&
+      Number.isFinite(resumedAtMs) &&
+      timestamp >= terminatedAtMs &&
+      timestamp <= resumedAtMs
+    );
+  };
+  const replacementStartedAt = (
+    input.store.listCampaignEvidence(input.owner.campaign.id)?.workers ?? []
+  )
+    .filter(
+      (worker) =>
+        worker.runId === input.interruption.runId &&
+        worker.id !== input.interruption.workerId &&
+        worker.phase === 'resume' &&
+        isWithinRecoveryWindow(worker.startedAt)
+    )
+    .map((worker) => worker.startedAt)
+    .sort((left, right) => Date.parse(left) - Date.parse(right))
+    .at(-1);
+  const restartAt = isWithinRecoveryWindow(input.restartAt)
+    ? input.restartAt
+    : (replacementStartedAt ?? receipt.resumedAt);
   const recovered =
     receipt.outcome === 'completed' &&
     (run?.status === 'completed' || run?.status === 'blocked') &&
     work.repeatedCompleted.length === 0 &&
     work.lostWork.length === 0;
   completeInterruption(input.store, input.owner, input.interruption, {
-    restartAt: input.restartAt,
+    restartAt,
     recoveryConfirmedAt: confirmedAt,
     recoveryMs: Math.max(0, Date.parse(confirmedAt) - Date.parse(input.interruption.terminatedAt)),
     repeatedCompleted: work.repeatedCompleted,
