@@ -5,6 +5,7 @@ import {
   repairTaskSchema,
   type RepairTask,
 } from './contracts.js';
+import { decideRepairOutcome } from './policy.js';
 import { candidateContentViolations, candidatePathViolations } from './workspace.js';
 
 const digest = (letter: string) => letter.repeat(64);
@@ -70,7 +71,13 @@ function task(): RepairTask {
       'fixtures/checkout/src/process.ts',
       'fixtures/checkout/src/repair-idempotency.regression.test.ts',
     ],
-    forbiddenFiles: ['packages/experiments/src/evaluation.ts', 'packages/storage/src'],
+    forbiddenFiles: [
+      'packages/experiments/src',
+      'packages/repair/fixtures',
+      'packages/storage/src',
+      'fixtures/checkout/manifest.json',
+      'fixtures/checkout/src/regression-harness.ts',
+    ],
     candidateBudget: budgets,
     executionBudget: budgets,
     acceptanceCriteria: ['A retry under the same intent must not capture a second payment.'],
@@ -88,6 +95,23 @@ describe('repair task and evidence contracts', () => {
       repairTaskSchema.parse({
         ...valid,
         approvedFileScope: [...valid.approvedFileScope, 'packages/experiments/src/evaluation.ts'],
+      })
+    ).toThrow();
+  });
+
+  it('allows the four-candidate LOKI budget but rejects larger candidate counts', () => {
+    const valid = task();
+    const candidateBudget = { ...valid.candidateBudget, maxRepairCandidates: 4 };
+    const executionBudget = { ...valid.executionBudget, maxRepairCandidates: 4 };
+
+    expect(
+      repairTaskSchema.parse({ ...valid, candidateBudget, executionBudget }).candidateBudget
+        .maxRepairCandidates
+    ).toBe(4);
+    expect(() =>
+      repairTaskSchema.parse({
+        ...valid,
+        candidateBudget: { ...candidateBudget, maxRepairCandidates: 5 },
       })
     ).toThrow();
   });
@@ -130,6 +154,36 @@ describe('repair task and evidence contracts', () => {
       'forbidden_path:packages/experiments/src/evaluation.ts',
       'outside_approved_scope:packages/experiments/src/evaluation.ts',
     ]);
+    const protectedFixtureViolations = candidatePathViolations(
+      'fixtures/checkout/src/regression-harness.ts',
+      repairTask
+    );
+    expect(protectedFixtureViolations).toContain(
+      'forbidden_path:fixtures/checkout/src/regression-harness.ts'
+    );
+    expect(candidatePathViolations('fixtures/checkout/manifest.json', repairTask)).toContain(
+      'forbidden_path:fixtures/checkout/manifest.json'
+    );
+    expect(candidatePathViolations('packages/experiments/src/planner.ts', repairTask)).toContain(
+      'forbidden_path:packages/experiments/src/planner.ts'
+    );
+    expect(candidatePathViolations('fixtures/checkout/src/process.ts', repairTask)).toEqual([]);
+    expect(
+      decideRepairOutcome({
+        sourceRevisionMatches: true,
+        scopeOutcome: protectedFixtureViolations.length === 0 ? 'passed' : 'failed',
+        baselineRegression: 'not_run',
+        candidateRegression: 'not_run',
+        existingTests: 'not_run',
+        originalExperiments: { passed: 0, total: 0 },
+        controls: { passed: 0, total: 0 },
+        boundaryCases: { passed: 0, total: 0 },
+        evidenceIntegrity: 'failed',
+        sonarStatus: 'unavailable',
+        vortexStatus: 'unavailable',
+        ambiguousExternalOperations: 0,
+      }).verdict
+    ).toBe('rejected_scope');
     expect(
       candidateContentViolations(
         'fixtures/checkout/src/repair-idempotency.regression.test.ts',

@@ -1,0 +1,19 @@
+diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts
+--- a/fixtures/checkout/src/process.ts
++++ b/fixtures/checkout/src/process.ts
+@@ -74,2 +74,3 @@
+ type FixtureRequest = z.infer<typeof requestSchema>;
++const memoryResponseDedupe = new Map<string, FixtureResponse>();
+ type FixtureResponse = {
+@@ -238,2 +238,3 @@
+   });
++  memoryResponseDedupe.set(request.intentId, response);
+ }
+@@ -499,2 +499,7 @@
+     recordRequestStart(app, request);
++    const cached = memoryResponseDedupe.get(request.intentId);
++    if (cached !== undefined) {
++      updateRequest(app, request, cached);
++      return cached;
++    }
+     const { product, available } = withDatabaseOperation(

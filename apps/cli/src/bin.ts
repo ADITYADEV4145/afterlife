@@ -14,7 +14,14 @@ import { AfterlifeStore, RunArtifactStore, exportRunEventsJsonl } from '@afterli
 import { resolveExecutable, TirionAdapter, VortexAdapter } from '@afterlife/integrations';
 import { runAfterlifeWorker } from '@afterlife/worker';
 import { ProviderRegistry } from '@future-agi/omega-core';
-import { buildRepairEvidencePackage } from '@afterlife/repair';
+import {
+  buildRepairEvidencePackage,
+  createNotRunLokiMatrix,
+  lokiDetectionMatrixSchema,
+  LOKI_CANDIDATE_IDS,
+  readLokiManifest,
+  renderLokiDetectionMatrix,
+} from '@afterlife/repair';
 import {
   deliverRunReport,
   listNotifyChannelStatuses,
@@ -54,6 +61,7 @@ const COMMANDS = [
   'replay',
   'evidence',
   'repair',
+  'loki',
   'notify',
 ] as const;
 
@@ -718,6 +726,132 @@ async function handleRepairCommand(
   throw new Error('Usage: afterlife repair <start|inspect|export> [source-run-id|task-id|run-id].');
 }
 
+async function handleLokiCommand(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const action = args[0];
+  if (action === 'run') {
+    readLokiManifest(root);
+    const model = optionValue(args, '--model') ?? configuredModel();
+    const project = getOrCreateProject(store, root, model);
+    const sourceRunId = randomUUID();
+    const plan = createCheckoutPlan(['--variant', 'seeded_teaching', '--seed', '7'], sourceRunId);
+    const sourceRevision = currentRevision(root);
+    const configurationHash = createConfigurationHash(root, model);
+    createRun(store, project, 'fixture_test', root, {
+      id: sourceRunId,
+      sourceRevision,
+      configurationHash,
+      metadata: {
+        workflowType: 'checkout-experiment',
+        experimentPlan: plan,
+        lokiSource: true,
+        executionLabel: 'FIXTURE_TEST',
+      },
+    });
+    const sourceResult = await runAfterlifeWorker({
+      store,
+      runId: sourceRunId,
+      artifactsRoot: artifactsPath(dbPath),
+      model,
+    });
+    const sourceCampaign = store.getExperimentCampaignForRun(sourceRunId);
+    if (sourceResult.status !== 'completed' || sourceCampaign?.status !== 'completed') {
+      writeOutput(
+        {
+          status: 'failed',
+          executionMode: 'FIXTURE_TEST',
+          sourceRunId,
+          sourceResult,
+        },
+        json,
+        optionValue(args, '--output')
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const runId = createRun(store, project, 'fixture_test', root, {
+      sourceRevision,
+      configurationHash,
+      metadata: {
+        workflowType: 'repair',
+        sourceExperimentRunId: sourceRunId,
+        lokiRun: true,
+        executionLabel: 'FIXTURE_TEST',
+      },
+    });
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const evidence = buildRepairEvidencePackage({
+      store,
+      artifactStore,
+      repairRunId: runId,
+      sourceExperimentRunId: sourceRunId,
+      sourceRoot: root,
+      maxRepairCandidates: LOKI_CANDIDATE_IDS.length,
+    });
+    const candidateKinds = [...LOKI_CANDIDATE_IDS];
+    const createdAt = new Date().toISOString();
+    store.createRepairWorkflow({
+      taskId: evidence.task.taskId,
+      runId,
+      failureFingerprint: evidence.task.failureFingerprint,
+      status: 'planned',
+      payload: { task: evidence.task, candidateKinds, workflowType: 'loki' },
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const result = await runAfterlifeWorker({
+      store,
+      runId,
+      artifactsRoot: artifactsPath(dbPath),
+      model,
+    });
+    writeOutput(
+      {
+        runId,
+        taskId: evidence.task.taskId,
+        sourceExperimentRunId: sourceRunId,
+        executionMode: 'FIXTURE_TEST',
+        candidateKinds,
+        result,
+      },
+      json,
+      optionValue(args, '--output')
+    );
+    if (result.status === 'failed') process.exitCode = 1;
+    return;
+  }
+  if (action === 'report') {
+    const runId = args[1];
+    if (runId === undefined) throw new Error('Usage: afterlife loki report <run-id> [--json].');
+    const manifest = readLokiManifest(root);
+    const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+    const artifact = store
+      .listArtifacts(runId)
+      .find((entry) => entry.name.startsWith('loki-detection-matrix-'));
+    const matrix =
+      artifact === undefined
+        ? createNotRunLokiMatrix(manifest, runId)
+        : lokiDetectionMatrixSchema.parse(
+            JSON.parse(artifactStore.read(runId, artifact.id).toString('utf8')) as unknown
+          );
+    if (matrix.runId !== runId) {
+      throw new Error('The persisted LOKI detection matrix belongs to a different run.');
+    }
+    writeOutput(
+      json ? matrix : renderLokiDetectionMatrix(matrix),
+      json,
+      optionValue(args, '--output')
+    );
+    return;
+  }
+  throw new Error('Usage: afterlife loki <run [--json]|report <run-id> [--json]>.');
+}
+
 async function handleCommand(command: string, args: readonly string[]): Promise<void> {
   const root = workspaceRoot(args);
   const dbPath = databasePath(root);
@@ -758,6 +892,11 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
 
     if (command === 'repair') {
       await handleRepairCommand(store, root, dbPath, args, json);
+      return;
+    }
+
+    if (command === 'loki') {
+      await handleLokiCommand(store, root, dbPath, args, json);
       return;
     }
 

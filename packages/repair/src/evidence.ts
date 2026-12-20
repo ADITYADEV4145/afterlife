@@ -23,10 +23,11 @@ const APPROVED_FILE_SCOPE = [
 ] as const;
 
 export const REPAIR_FORBIDDEN_FILES = [
-  'packages/experiments/src/contract.ts',
-  'packages/experiments/src/evaluation.ts',
+  'packages/experiments/src',
+  'packages/repair/fixtures',
   'packages/orchestration/src',
   'packages/storage/src',
+  'fixtures/checkout/manifest.json',
   'fixtures/checkout/src/regression-harness.ts',
   '.github/workflows',
   'sonar-project.properties',
@@ -77,11 +78,11 @@ function readAttemptSnapshotRequestIds(
   return [...requestIds].sort(compareCodeUnits);
 }
 
-function repairBudgets(): RepairTask['candidateBudget'] {
+function repairBudgets(maxRepairCandidates = 2): RepairTask['candidateBudget'] {
   return {
     maxModelCalls: 4,
     maxTirionInvocations: 4,
-    maxRepairCandidates: 2,
+    maxRepairCandidates,
     maxQualityRemediationAttempts: 0,
     maxWallClockMs: 600_000,
     maxConcurrentExperiments: 2,
@@ -97,6 +98,7 @@ export function buildRepairEvidencePackage(options: {
   readonly repairRunId: string;
   readonly sourceExperimentRunId: string;
   readonly sourceRoot: string;
+  readonly maxRepairCandidates?: number;
 }): RepairEvidencePackage {
   const run = options.store.getRun(options.repairRunId);
   const sourceRun = options.store.getRun(options.sourceExperimentRunId);
@@ -248,8 +250,8 @@ export function buildRepairEvidencePackage(options: {
     relevantArtifactDigests: [...new Set(relevantArtifactDigests)].sort(compareCodeUnits),
     approvedFileScope: [...APPROVED_FILE_SCOPE],
     forbiddenFiles: [...REPAIR_FORBIDDEN_FILES],
-    candidateBudget: repairBudgets(),
-    executionBudget: repairBudgets(),
+    candidateBudget: repairBudgets(options.maxRepairCandidates),
+    executionBudget: repairBudgets(options.maxRepairCandidates),
     acceptanceCriteria: [
       'A logical intent creates at most one successful payment, one order, one inventory commit, and one confirmation across distinct request retries.',
       'The generated regression test fails on the original implementation for the duplicate-payment invariant and passes on the candidate.',

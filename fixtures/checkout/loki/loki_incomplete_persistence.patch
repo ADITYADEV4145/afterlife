@@ -1,0 +1,36 @@
+diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts
+--- a/fixtures/checkout/src/process.ts
++++ b/fixtures/checkout/src/process.ts
+@@ -415,19 +415,4 @@
+           )
+           .run(request.quantity, request.quantity, request.sku);
+-        app
+-          .prepare(
+-            `INSERT INTO inventory_commits
+-          (commit_id, idempotency_key, intent_id, request_id, sku, quantity, created_at)
+-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+-          )
+-          .run(
+-            stableIdentifier('inv', `${request.intentId}|${request.requestId}`),
+-            idempotencyKey,
+-            request.intentId,
+-            request.requestId,
+-            request.sku,
+-            request.quantity,
+-            new Date().toISOString()
+-          );
+       }
+       app.exec('COMMIT');
+@@ -539,8 +524,8 @@
+     const reference = request.variant === 'reference';
+-    const paymentKey = reference ? request.intentId : request.requestId;
+-    const orderKey = reference ? request.intentId : request.requestId;
+-    const inventoryKey = reference ? request.intentId : request.requestId;
+-    const confirmationKey = reference ? request.intentId : request.requestId;
++    const paymentKey = request.intentId;
++    const orderKey = request.intentId;
++    const inventoryKey = request.intentId;
++    const confirmationKey = request.intentId;
+     let payment = readPayment(ledger, paymentKey);
+     if (payment === undefined) {
+       await boundary(request, iterator, 'before_payment_commit');

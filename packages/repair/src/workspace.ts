@@ -14,14 +14,15 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compareCodeUnits, trustedChildPath } from '@afterlife/domain';
 import { resolveExecutable } from '@afterlife/integrations';
-import type { RepairTask } from './contracts.js';
 import { z } from 'zod';
+import type { RepairTask } from './contracts.js';
+import { LOKI_CANDIDATE_IDS, readLokiManifest, type LokiCandidateId } from './loki-manifest.js';
 
 const MAX_COMMAND_OUTPUT_BYTES = 1_000_000;
 const MAX_DIFF_BYTES = 300_000;
 const APPROVED_REGRESSION_TEST = 'fixtures/checkout/src/repair-idempotency.regression.test.ts';
 
-export type FixtureCandidateKind = 'good' | 'bad';
+export type FixtureCandidateKind = 'good' | 'bad' | LokiCandidateId;
 
 export interface CandidateWorkspaceMetadata {
   readonly schemaVersion: 1;
@@ -62,7 +63,7 @@ export const candidateWorkspaceMetadataSchema = z.strictObject({
   schemaVersion: z.literal(1),
   candidateId: z.string().regex(/^[a-f0-9]{32}$/),
   taskId: z.uuid(),
-  candidateKind: z.enum(['good', 'bad']),
+  candidateKind: z.enum(['good', 'bad', ...LOKI_CANDIDATE_IDS]),
   fixtureLabel: z.literal('fixture').nullable(),
   baselineCommit: z.string().regex(/^[a-f0-9]{40}$/),
   sourceRevision: z.string().regex(/^[a-f0-9]{40}$/),
@@ -361,6 +362,28 @@ export async function applyRecordedFixturePatch(input: {
   if (gitExecutable === undefined) throw new Error('Git executable is unavailable.');
   const patch = readFileSync(
     safeRepoPath(repoRoot, 'packages/repair/fixtures/seeded-intent-idempotency.patch'),
+    'utf8'
+  );
+  await git(gitExecutable, input.candidate.workspacePath, ['apply', '--check', '-'], patch);
+  await git(gitExecutable, input.candidate.workspacePath, ['apply', '-'], patch);
+}
+
+export async function applyLokiFixturePatch(input: {
+  readonly candidate: CandidateWorkspaceMetadata;
+  readonly repoRoot: string;
+}): Promise<void> {
+  if (!LOKI_CANDIDATE_IDS.includes(input.candidate.candidateKind as LokiCandidateId)) {
+    throw new Error('A LOKI fixture patch requires a LOKI candidate kind.');
+  }
+  const repoRoot = realpathSync(input.repoRoot);
+  const entry = readLokiManifest(repoRoot).mutants.find(
+    (mutant) => mutant.id === input.candidate.candidateKind
+  );
+  if (entry === undefined) throw new Error('The LOKI candidate is missing from its manifest.');
+  const gitExecutable = resolveExecutable('git');
+  if (gitExecutable === undefined) throw new Error('Git executable is unavailable.');
+  const patch = readFileSync(
+    safeRepoPath(repoRoot, `fixtures/checkout/loki/${entry.patchFile}`),
     'utf8'
   );
   await git(gitExecutable, input.candidate.workspacePath, ['apply', '--check', '-'], patch);

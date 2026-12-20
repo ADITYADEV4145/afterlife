@@ -5,3 +5,5 @@ export * from './evidence.js';
 export * from './policy.js';
 export * from './verification.js';
 export * from './workspace.js';
+export * from './loki-manifest.js';
+export * from './loki.js';

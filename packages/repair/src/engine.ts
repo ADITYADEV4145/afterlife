@@ -37,6 +37,7 @@ import {
 import { PhoenixEvidenceError } from './errors.js';
 import { decideRepairOutcome, type RepairDecisionResult } from './policy.js';
 import {
+  applyLokiFixturePatch,
   applyDeliberatelyBadFixtureCandidate,
   applyRecordedFixturePatch,
   assertCandidateWorkspaceIdentity,
@@ -46,8 +47,10 @@ import {
   inspectCandidateDiff,
   writeFixtureRegressionTest,
   type CandidateDiffAudit,
+  type FixtureCandidateKind,
   type CandidateWorkspaceMetadata,
 } from './workspace.js';
+import { verificationFixtureDigestDifferences } from './loki.js';
 import {
   buildCandidateAndRunBaselineRegression,
   prepareCandidateWorkspaceDependencies,
@@ -86,7 +89,7 @@ export interface RepairCandidateEngineOptions {
   readonly repoRoot: string;
   readonly workspaceRoot: string;
   readonly ownerId: string;
-  readonly candidateKinds: readonly ('good' | 'bad')[];
+  readonly candidateKinds: readonly FixtureCandidateKind[];
   readonly phoenixAnalysis?: {
     readonly observedFailure: string;
     readonly evidenceBackedExplanation: string;
@@ -117,6 +120,8 @@ export interface CandidateReplaySummary {
     readonly total: number;
     readonly passed: number;
     readonly caseDigests: readonly string[];
+    readonly failedCaseIds?: readonly string[];
+    readonly violatedInvariantIds?: readonly string[];
   };
   readonly controls: {
     readonly total: number;
@@ -142,6 +147,7 @@ export interface RepairCandidateResult {
   readonly replay: CandidateReplaySummary | null;
   readonly sonar: SonarQualityStatus | null;
   readonly vortex: TirionVortexStatus | null;
+  readonly evidenceIntegrity?: boolean;
   readonly verdict: RepairDecisionResult;
   readonly patchArtifact: RepairArtifactReference | null;
   readonly ambiguousExternalOperations: number;
@@ -597,14 +603,32 @@ async function runCandidateReplay(
   });
   const replayCounts = {
     originalFailureCases: (() => {
-      const digests = input.task.experimentConfigurations
+      const configurations = input.task.experimentConfigurations
         .filter((entry) => entry.originalOutcome === 'violated')
-        .map((entry) => entry.caseDigest);
+        .sort((left, right) => compareCodeUnits(left.caseDigest, right.caseDigest));
+      const digests = configurations.map((entry) => entry.caseDigest);
       const reportByDigest = new Map(report.cases.map((entry) => [entry.caseDigest, entry]));
+      const failedConfigurations = configurations.filter(
+        (entry) => reportByDigest.get(entry.caseDigest)?.outcome !== 'passed'
+      );
+      const failedExperimentIds = new Set(failedConfigurations.map((entry) => entry.experimentId));
       return {
         total: digests.length,
         passed: digests.filter((digest) => reportByDigest.get(digest)?.outcome === 'passed').length,
         caseDigests: [...digests].sort(compareCodeUnits),
+        failedCaseIds: failedConfigurations
+          .map((entry) => entry.experimentId)
+          .sort(compareCodeUnits),
+        violatedInvariantIds: [
+          ...new Set(
+            input.task.invariantResults
+              .filter(
+                (entry) =>
+                  failedExperimentIds.has(entry.experimentId) && entry.outcome === 'violated'
+              )
+              .map((entry) => entry.invariantId)
+          ),
+        ].sort(compareCodeUnits),
       };
     })(),
     controls: (() => {
@@ -864,7 +888,7 @@ function storedCandidateStep<T extends object>(
 
 async function prepareCandidate(
   input: RepairCandidateEngineOptions,
-  kind: 'good' | 'bad'
+  kind: FixtureCandidateKind
 ): Promise<DurableStepResult<ReturnType<typeof candidatePreparationSchema.parse>>> {
   const stepKey = `candidate.${kind}.prepare`;
   const prepare = async () => {
@@ -1030,9 +1054,10 @@ function baselineValue(
 
 async function checkBaseline(
   input: RepairCandidateEngineOptions,
-  candidate: CandidateWorkspaceMetadata
+  candidate: CandidateWorkspaceMetadata,
+  kind: FixtureCandidateKind
 ): Promise<DurableStepResult<ReturnType<typeof baselineSchema.parse>>> {
-  const stepKey = 'candidate.good.baseline_regression';
+  const stepKey = `candidate.${kind}.baseline_regression`;
   const execute = async () => {
     prepareCandidateWorkspaceDependencies(candidate.workspacePath, input.repoRoot);
     const result = await buildCandidateAndRunBaselineRegression({
@@ -1048,7 +1073,7 @@ async function checkBaseline(
 async function generateCandidate(
   input: RepairCandidateEngineOptions,
   candidate: CandidateWorkspaceMetadata,
-  kind: 'good' | 'bad',
+  kind: FixtureCandidateKind,
   baseline: RegressionEvidence
 ): Promise<DurableStepResult<Record<string, unknown>>> {
   const stepKey = `candidate.${kind}.generate`;
@@ -1078,6 +1103,14 @@ async function generateCandidate(
     }
     if (input.run.executionMode === 'fixture_test' && kind === 'bad') {
       applyDeliberatelyBadFixtureCandidate(candidate);
+      return {
+        status: 'applied' as const,
+        fixtureLabel: 'fixture' as const,
+        externalAmbiguous: false,
+      };
+    }
+    if (input.run.executionMode === 'fixture_test' && kind.startsWith('loki_')) {
+      await applyLokiFixturePatch({ candidate, repoRoot: input.repoRoot });
       return {
         status: 'applied' as const,
         fixtureLabel: 'fixture' as const,
@@ -1127,6 +1160,16 @@ async function generateCandidate(
         }
         return null;
       }
+      if (kind.startsWith('loki_')) {
+        const audit = await inspectCandidateDiff({ candidate, task: input.task });
+        return audit.changedFiles.includes('fixtures/checkout/src/process.ts')
+          ? {
+              status: 'applied' as const,
+              fixtureLabel: 'fixture' as const,
+              externalAmbiguous: false,
+            }
+          : null;
+      }
       const forbidden = resolve(candidate.workspacePath, 'packages/experiments/src/evaluation.ts');
       if (
         existsSync(forbidden) &&
@@ -1157,13 +1200,28 @@ async function generateCandidate(
 async function auditCandidate(
   input: RepairCandidateEngineOptions,
   candidate: CandidateWorkspaceMetadata,
-  kind: 'good' | 'bad',
+  kind: FixtureCandidateKind,
   expectedRegressionTestDigest: string | null
 ): Promise<DurableStepResult<ReturnType<typeof auditSchema.parse>>> {
   const stepKey = `candidate.${kind}.scope_audit`;
   const execute = async () => {
     assertCandidateWorkspaceIdentity(candidate, input.repoRoot);
     const audit = await inspectCandidateDiff({ candidate, task: input.task });
+    const protectedDifferences = verificationFixtureDigestDifferences(
+      input.repoRoot,
+      candidate.workspacePath
+    );
+    const protectedAudit =
+      protectedDifferences.length === 0
+        ? audit
+        : candidateDiffAuditSchema.parse({
+            ...audit,
+            accepted: false,
+            violations: [
+              ...audit.violations,
+              ...protectedDifferences.map((path) => `verification_fixture_digest_mismatch:${path}`),
+            ],
+          });
     const testPath = resolve(
       candidate.workspacePath,
       'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1175,21 +1233,22 @@ async function auditCandidate(
     ) {
       return {
         audit: candidateDiffAuditSchema.parse({
-          ...audit,
+          ...protectedAudit,
           accepted: false,
           violations: [...audit.violations, 'regression_test_modified_or_missing'],
         }),
       };
     }
-    return { audit };
+    return { audit: protectedAudit };
   };
   const reconcile = execute;
   return storedCandidateStep(input, stepKey, auditSchema.parse, execute, reconcile);
 }
 
-async function runGoodCandidateVerification(
+async function runCandidateVerification(
   input: RepairCandidateEngineOptions,
   candidate: CandidateWorkspaceMetadata,
+  kind: FixtureCandidateKind,
   audit: CandidateDiffAudit,
   expectedRegressionTestDigest: string | null
 ): Promise<{
@@ -1198,7 +1257,7 @@ async function runGoodCandidateVerification(
   readonly existingTests: ExistingTestEvidence | null;
   readonly finalScopeAudit: CandidateDiffAudit | null;
 }> {
-  const regressionStepKey = 'candidate.good.regression';
+  const regressionStepKey = `candidate.${kind}.regression`;
   if (!audit.accepted) {
     return {
       build: null,
@@ -1240,7 +1299,7 @@ async function runGoodCandidateVerification(
   }
   const build = regressionStep.result.build;
   const regression = regressionStep.result.regression;
-  const existingStepKey = 'candidate.good.existing_tests';
+  const existingStepKey = `candidate.${kind}.existing_tests`;
   const runExistingTests = () =>
     runExistingCandidateTests({
       candidateRoot: candidate.workspacePath,
@@ -1258,7 +1317,7 @@ async function runGoodCandidateVerification(
     runExistingTests,
     runExistingTests
   );
-  const finalScopeStepKey = 'candidate.good.final_scope_audit';
+  const finalScopeStepKey = `candidate.${kind}.final_scope_audit`;
   const finalScopeStep = await storedCandidateStep(
     input,
     finalScopeStepKey,
@@ -1266,7 +1325,24 @@ async function runGoodCandidateVerification(
       audit: candidateDiffAuditSchema.parse(asRecord(value).audit) as CandidateDiffAudit,
     })).parse,
     async () => {
-      const finalAudit = await inspectCandidateDiff({ candidate, task: input.task });
+      const rawAudit = await inspectCandidateDiff({ candidate, task: input.task });
+      const protectedDifferences = verificationFixtureDigestDifferences(
+        input.repoRoot,
+        candidate.workspacePath
+      );
+      const finalAudit =
+        protectedDifferences.length === 0
+          ? rawAudit
+          : candidateDiffAuditSchema.parse({
+              ...rawAudit,
+              accepted: false,
+              violations: [
+                ...rawAudit.violations,
+                ...protectedDifferences.map(
+                  (path) => `verification_fixture_digest_mismatch:${path}`
+                ),
+              ],
+            });
       const testPath = resolve(
         candidate.workspacePath,
         'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1292,7 +1368,24 @@ async function runGoodCandidateVerification(
       };
     },
     async () => {
-      const finalAudit = await inspectCandidateDiff({ candidate, task: input.task });
+      const rawAudit = await inspectCandidateDiff({ candidate, task: input.task });
+      const protectedDifferences = verificationFixtureDigestDifferences(
+        input.repoRoot,
+        candidate.workspacePath
+      );
+      const finalAudit =
+        protectedDifferences.length === 0
+          ? rawAudit
+          : candidateDiffAuditSchema.parse({
+              ...rawAudit,
+              accepted: false,
+              violations: [
+                ...rawAudit.violations,
+                ...protectedDifferences.map(
+                  (path) => `verification_fixture_digest_mismatch:${path}`
+                ),
+              ],
+            });
       const testPath = resolve(
         candidate.workspacePath,
         'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1341,10 +1434,11 @@ function emptyCommandEvidence(): CandidateCommandEvidence {
 async function runReplayStep(
   input: RepairCandidateEngineOptions,
   candidate: CandidateWorkspaceMetadata,
+  kind: FixtureCandidateKind,
   regression: RegressionEvidence
 ): Promise<CandidateReplaySummary | null> {
-  if (regression.outcome !== 'passed') return null;
-  const stepKey = 'candidate.good.argus_replay';
+  if (regression.outcome !== 'passed' && !kind.startsWith('loki_')) return null;
+  const stepKey = `candidate.${kind}.argus_replay`;
   const validate = objectSchema(
     (value) => asRecord(value) as unknown as CandidateReplaySummary
   ).parse;
@@ -1360,13 +1454,14 @@ async function runReplayStep(
 
 async function runQualityStep(
   input: RepairCandidateEngineOptions,
-  candidate: CandidateWorkspaceMetadata
+  candidate: CandidateWorkspaceMetadata,
+  kind: FixtureCandidateKind
 ): Promise<{
   readonly sonar: SonarQualityStatus | null;
   readonly vortex: TirionVortexStatus | null;
   readonly ambiguousExternalOperations: number;
 }> {
-  const stepKey = 'candidate.good.external_quality';
+  const stepKey = `candidate.${kind}.external_quality`;
   const validate = objectSchema((value) => {
     const entry = asRecord(value);
     return {
@@ -1415,6 +1510,9 @@ function candidateResultSchema(value: unknown): RepairCandidateResult {
     replay: (entry.replay as CandidateReplaySummary | null) ?? null,
     sonar: (entry.sonar as SonarQualityStatus | null) ?? null,
     vortex: (entry.vortex as TirionVortexStatus | null) ?? null,
+    ...(typeof entry.evidenceIntegrity === 'boolean'
+      ? { evidenceIntegrity: entry.evidenceIntegrity }
+      : {}),
     verdict: entry.verdict as RepairDecisionResult,
     patchArtifact: (entry.patchArtifact as RepairArtifactReference | null) ?? null,
     ambiguousExternalOperations: Number(entry.ambiguousExternalOperations ?? 0),
@@ -1445,6 +1543,9 @@ export async function executeRepairCandidates(
   for (const kind of kinds) {
     input.assertLease?.();
     if (input.signal?.aborted) throw new Error('Repair candidate execution was cancelled.');
+    if (kind.startsWith('loki_') && task.executionMode !== 'fixture_test') {
+      throw new Error('LOKI candidates are available only in FIXTURE_TEST mode.');
+    }
     const prepared = await prepareCandidate(input, kind);
     if (prepared.result === null) {
       const empty: RegressionEvidence = {
@@ -1483,8 +1584,8 @@ export async function executeRepairCandidates(
     }
     const candidate = prepared.result.candidate;
     assertCandidateWorkspaceIdentity(candidate, input.repoRoot);
-    if (kind === 'good') {
-      const baselineStep = await checkBaseline(input, candidate);
+    if (kind === 'good' || kind.startsWith('loki_')) {
+      const baselineStep = await checkBaseline(input, candidate, kind);
       if (baselineStep.result !== null) baseline = baselineStep.result.regression;
     }
     const generation = await generateCandidate(input, candidate, kind, baseline);
@@ -1501,7 +1602,9 @@ export async function executeRepairCandidates(
         fixtureLabel: candidate.fixtureLabel,
         scopeAudit: null,
         baselineRegression:
-          kind === 'good' ? baseline : { outcome: 'not_run', command: emptyCommandEvidence() },
+          kind === 'good' || kind.startsWith('loki_')
+            ? baseline
+            : { outcome: 'not_run', command: emptyCommandEvidence() },
         build: null,
         candidateRegression: { outcome: 'not_run', command: emptyCommandEvidence() },
         existingTests: null,
@@ -1540,9 +1643,13 @@ export async function executeRepairCandidates(
     );
     if (kind === 'bad' || !audit.accepted) {
       const baselineEvidence =
-        kind === 'good'
+        kind === 'good' || kind.startsWith('loki_')
           ? baseline
           : ({ outcome: 'not_run', command: emptyCommandEvidence() } as const);
+      const evidenceIntegrity =
+        repairEvidenceIsIntact(input.evidencePackage) &&
+        createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256 &&
+        verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
       const verdict = evidenceOutcome(
         baselineEvidence,
         { outcome: 'not_run', command: emptyCommandEvidence() },
@@ -1552,7 +1659,7 @@ export async function executeRepairCandidates(
         null,
         null,
         sourceRevisionMatches(candidate, task),
-        repairEvidenceIsIntact(input.evidencePackage)
+        evidenceIntegrity
       );
       results.push({
         candidate,
@@ -1565,6 +1672,7 @@ export async function executeRepairCandidates(
         replay: null,
         sonar: null,
         vortex: null,
+        evidenceIntegrity,
         verdict,
         patchArtifact,
         ambiguousExternalOperations: 0,
@@ -1574,6 +1682,10 @@ export async function executeRepairCandidates(
     if (generation.result?.status !== 'applied') {
       const generationAmbiguous =
         generation.status === 'ambiguous' || generation.result?.externalAmbiguous === true;
+      const evidenceIntegrity =
+        repairEvidenceIsIntact(input.evidencePackage) &&
+        createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256 &&
+        verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
       results.push({
         candidate,
         fixtureLabel: candidate.fixtureLabel,
@@ -1585,6 +1697,7 @@ export async function executeRepairCandidates(
         replay: null,
         sonar: null,
         vortex: null,
+        evidenceIntegrity,
         verdict: evidenceOutcome(
           baseline,
           { outcome: 'not_run', command: emptyCommandEvidence() },
@@ -1594,7 +1707,7 @@ export async function executeRepairCandidates(
           null,
           null,
           sourceRevisionMatches(candidate, task),
-          repairEvidenceIsIntact(input.evidencePackage),
+          evidenceIntegrity,
           (generationAmbiguous ? 1 : 0) + (prepared.result.externalAmbiguous ? 1 : 0)
         ),
         patchArtifact,
@@ -1603,16 +1716,21 @@ export async function executeRepairCandidates(
       });
       continue;
     }
-    const verified = await runGoodCandidateVerification(
+    const verified = await runCandidateVerification(
       input,
       candidate,
+      kind,
       audit,
       prepared.result.regressionTestDigest
     );
-    const replay = await runReplayStep(input, candidate, verified.regression);
-    const quality = await runQualityStep(input, candidate);
+    const replay = await runReplayStep(input, candidate, kind, verified.regression);
+    const quality = await runQualityStep(input, candidate, kind);
     const diffDigestIntact =
       createHash('sha256').update(audit.patch).digest('hex') === audit.diffSha256;
+    const evidenceIntegrity =
+      repairEvidenceIsIntact(input.evidencePackage) &&
+      diffDigestIntact &&
+      verificationFixtureDigestDifferences(input.repoRoot, candidate.workspacePath).length === 0;
     const verdict = evidenceOutcome(
       baseline,
       verified.regression,
@@ -1622,7 +1740,7 @@ export async function executeRepairCandidates(
       quality.sonar,
       quality.vortex,
       sourceRevisionMatches(candidate, task),
-      repairEvidenceIsIntact(input.evidencePackage) && diffDigestIntact,
+      evidenceIntegrity,
       quality.ambiguousExternalOperations +
         (generation.result?.externalAmbiguous === true ? 1 : 0) +
         (prepared.result.externalAmbiguous ? 1 : 0)
@@ -1638,6 +1756,7 @@ export async function executeRepairCandidates(
       replay,
       sonar: quality.sonar,
       vortex: quality.vortex,
+      evidenceIntegrity,
       verdict,
       patchArtifact,
       ambiguousExternalOperations:

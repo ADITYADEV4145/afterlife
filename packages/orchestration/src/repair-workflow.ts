@@ -35,12 +35,17 @@ import type { TirionAdapter } from '@afterlife/integrations';
 import type { AfterlifeStore, RepairWorkflowRecord, RunArtifactStore } from '@afterlife/storage';
 import {
   buildRepairEvidencePackage,
+  buildLokiDetectionMatrix,
   executeRepairCandidates,
+  lokiDetectionMatrixSchema,
   repairEvidencePackageSchema,
   repairTaskSchema,
   repairDigest,
   PhoenixEvidenceError,
+  readLokiManifest,
   runDurableStep,
+  type FixtureCandidateKind,
+  type LokiCandidateId,
   type PhoenixEvidenceErrorCode,
   type RepairArtifactReference,
   type RepairCandidateEngineResult,
@@ -61,7 +66,7 @@ export interface ExecuteRepairWorkflowOptions {
   readonly sourceRoot?: string;
   readonly workspaceRoot: string;
   readonly ownerId: string;
-  readonly candidateKinds?: readonly ('good' | 'bad')[];
+  readonly candidateKinds?: readonly FixtureCandidateKind[];
   readonly model?: string;
   readonly replayResponses?: readonly string[];
   readonly signal?: AbortSignal;
@@ -180,7 +185,7 @@ const candidateEngineSchema = z.strictObject({
   executionMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
   artifactLabel: z.literal('fixture').nullable(),
   taskId: z.uuid(),
-  candidates: z.array(z.record(z.string(), z.unknown())).max(2),
+  candidates: z.array(z.record(z.string(), z.unknown())).max(4),
   modelCallsUsed: z.number().int().nonnegative(),
   tirionInvocationsUsed: z.number().int().nonnegative(),
 });
@@ -961,16 +966,98 @@ function makeCandidateExecutionTool(options: ExecuteRepairWorkflowOptions, task:
           artifactLabel: task.executionMode === 'fixture_test' ? 'fixture' : null,
           engine,
         });
-        return { engine, artifact };
+        const lokiKinds = candidateKinds.filter((kind): kind is LokiCandidateId =>
+          kind.startsWith('loki_')
+        );
+        if (lokiKinds.length === 0) return { engine, artifact };
+        const manifest = readLokiManifest(options.repoRoot);
+        const lokiMatrix = buildLokiDetectionMatrix(
+          manifest,
+          options.run.id,
+          candidateKinds,
+          engine.candidates
+        );
+        const lokiArtifact = writeArtifact(
+          options,
+          task,
+          `loki-detection-matrix-${task.taskId}`,
+          lokiMatrix
+        );
+        const repairMatrixEventRecorded = options.store
+          .listRepairWorkflowEvents(task.taskId)
+          .some(
+            (event) =>
+              event.eventType === 'loki.detection_matrix.recorded' &&
+              event.payload.digestSha256 === lokiArtifact.digestSha256
+          );
+        if (!repairMatrixEventRecorded) {
+          const sequenceNumber =
+            (options.store.listRepairWorkflowEvents(task.taskId).at(-1)?.sequenceNumber ?? -1) + 1;
+          options.store.appendRepairWorkflowEvent({
+            taskId: task.taskId,
+            sequenceNumber,
+            occurredAt: new Date().toISOString(),
+            eventType: 'loki.detection_matrix.recorded',
+            payload: {
+              stepKey: 'candidate.generate_and_verify',
+              artifactId: lokiArtifact.artifactId,
+              digestSha256: lokiArtifact.digestSha256,
+              executionMode: 'FIXTURE_TEST',
+              status: lokiMatrix.status,
+              anyVerifiedMutants: lokiMatrix.mutants.some((mutant) => mutant.reachedVerified),
+            },
+          });
+        }
+        const existingEvent = options.store
+          .listRunEvents(options.run.id)
+          .find(
+            (event) =>
+              event.eventType === 'loki.detection_matrix.recorded' &&
+              event.payload.digestSha256 === lokiArtifact.digestSha256
+          );
+        if (existingEvent === undefined) {
+          const sequenceNumber =
+            (options.store.listRunEvents(options.run.id).at(-1)?.sequenceNumber ?? -1) + 1;
+          options.store.saveRunEvent({
+            id: randomUUID(),
+            schemaVersion: 1,
+            createdAt: new Date().toISOString(),
+            correlationId: options.run.id,
+            runId: options.run.id,
+            sequenceNumber,
+            eventType: 'loki.detection_matrix.recorded',
+            payload: {
+              taskId: task.taskId,
+              artifactId: lokiArtifact.artifactId,
+              digestSha256: lokiArtifact.digestSha256,
+              executionMode: 'FIXTURE_TEST',
+              status: lokiMatrix.status,
+              anyVerifiedMutants: lokiMatrix.mutants.some((mutant) => mutant.reachedVerified),
+            },
+            sourceRevision: options.run.sourceRevision,
+            configurationHash: options.run.configurationHash,
+            executionMode: options.run.executionMode,
+            attemptNumber: options.run.attemptNumber,
+            evidenceReferences: [`sha256:${lokiArtifact.digestSha256}`],
+          });
+        }
+        return { engine, artifact, lokiMatrix, lokiArtifact };
       };
       const validateStep = (value: unknown) => {
         const result = z
           .strictObject({
             engine: z.unknown(),
             artifact: artifactReferenceSchema,
+            lokiMatrix: lokiDetectionMatrixSchema.optional(),
+            lokiArtifact: artifactReferenceSchema.optional(),
           })
           .parse(value);
-        return { engine: validate(result.engine), artifact: result.artifact };
+        return {
+          engine: validate(result.engine),
+          artifact: result.artifact,
+          ...(result.lokiMatrix === undefined ? {} : { lokiMatrix: result.lokiMatrix }),
+          ...(result.lokiArtifact === undefined ? {} : { lokiArtifact: result.lokiArtifact }),
+        };
       };
       const step = await runDurableStep({
         store: options.store,
