@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import evidence from '../../checkout-evidence.json';
-import { fitStage, repairSplit, storyDistance, storyFrame, storyStops } from './night-shift-motion';
+import {
+  fitStage,
+  stageAtProgress,
+  storyDistance,
+  storyFrame,
+  storyStops,
+} from './night-shift-motion';
 import './night-shift-stage.css';
 
 const fixedStage =
@@ -82,6 +88,7 @@ export function NightShiftStage({
   const page = useRef<HTMLDivElement>(null);
   const focusReplay = useRef(false);
   const [frame, setFrame] = useState({ t: navigator.webdriver ? 9 : 0, s: 0 });
+  const [staticStage, setStaticStage] = useState<ReturnType<typeof stageAtProgress> | null>(null);
   useLayoutEffect(() => {
     const box = scroller.current;
     const design = page.current;
@@ -89,6 +96,12 @@ export function NightShiftStage({
     const media = window.matchMedia(fixedStage);
     const still = navigator.webdriver;
     const maxScroll = () => Math.max(1, box.scrollHeight - box.clientHeight);
+    const sections = links
+      .map(({ key }) => ({
+        stage: targets[key],
+        element: document.getElementById(key),
+      }))
+      .reverse();
     let start = performance.now();
     let position = 0;
     let raf = 0;
@@ -97,7 +110,15 @@ export function NightShiftStage({
 
     function tick(now: number) {
       raf = 0;
-      if (!media.matches || !box) return;
+      if (!media.matches) {
+        const readingLine = innerHeight * 0.4;
+        const section = sections.find(
+          ({ element }) => element && element.getBoundingClientRect().top <= readingLine
+        );
+        setStaticStage(section?.stage ?? 'replay');
+        return;
+      }
+      if (!box) return;
       const t = still ? 9 : (now - start) / 1000;
       const target = Math.max(0, Math.min(1, box.scrollTop / maxScroll()));
       position += (target - position) * 0.12;
@@ -107,11 +128,12 @@ export function NightShiftStage({
     }
 
     function wake() {
-      if (!raf && media.matches) raf = requestAnimationFrame(tick);
+      if (!raf) raf = requestAnimationFrame(tick);
     }
 
     function fit() {
       if (!box || !design) return;
+      if (media.matches) setStaticStage(null);
       const { zoom, viewport, inset } = fitStage(box.clientWidth, box.clientHeight);
       design.style.setProperty('--stage-zoom', String(zoom));
       design.style.setProperty('--story-height', `${storyDistance + viewport}px`);
@@ -235,7 +257,8 @@ export function NightShiftStage({
 
   const { t, s } = frame;
   const motion = storyFrame(t, s);
-  const active = s >= 0.96 ? 'morning' : s >= repairSplit ? 'repair' : 'agents';
+  const active = stageAtProgress(s);
+  const activePill = staticStage ?? active;
   useLayoutEffect(() => {
     if (!focusReplay.current || Math.abs(frame.s - storyStops.replay) > 0.001) return;
     focusReplay.current = false;
@@ -263,7 +286,11 @@ export function NightShiftStage({
             </a>
             <div className="shift-pill">
               {links.map(({ key, label }) => (
-                <a key={key} href={`#${key}`}>
+                <a
+                  key={key}
+                  href={`#${key}`}
+                  aria-current={activePill === targets[key] ? 'location' : undefined}
+                >
                   {label}
                 </a>
               ))}

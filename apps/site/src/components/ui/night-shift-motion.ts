@@ -3,6 +3,14 @@ export const stageHeight = 1036;
 export const storyDistance = 2600;
 export const repairSplit = 0.74;
 export const storyStops = { hero: 0, replay: 0.145, agents: 0.68, repair: 0.89, morning: 1 };
+const investigationStart = 0.38;
+
+export function stageAtProgress(s: number) {
+  if (s >= 0.96) return 'morning';
+  if (s >= repairSplit) return 'repair';
+  if (s >= investigationStart) return 'agents';
+  return 'replay';
+}
 
 const clamp = (x: number) => Math.max(0, Math.min(x, 1));
 export const progress = (x: number, a: number, b: number) => clamp((x - a) / (b - a));
@@ -60,7 +68,7 @@ export function storyFrame(t: number, s: number) {
     panel: { opacity: scroll(0.34, 0.4) },
     tabs: { opacity: scroll(0.36, 0.42) },
     bars: [progress(s, 0.4, repairSplit), progress(s, repairSplit, 0.92), progress(s, 0.92, 1)],
-    agents: reveal(scroll(0.38, 0.44), -switchPanel * 14, 1 - switchPanel, 6),
+    agents: reveal(scroll(investigationStart, 0.44), -switchPanel * 14, 1 - switchPanel, 6),
     repair: reveal(switchPanel, 0, 1, 8),
     landscape: {
       opacity: landscape,

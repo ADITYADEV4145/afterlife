@@ -1,7 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { fitStage, stageHeight, storyFrame, storyStops } from './components/ui/night-shift-motion';
+import {
+  fitStage,
+  stageAtProgress,
+  stageHeight,
+  storyFrame,
+  storyStops,
+} from './components/ui/night-shift-motion';
 
 describe('night shift motion', () => {
+  it('selects the matching navigation pill at each stop and when crossing between stages', () => {
+    expect(Object.values(storyStops).map(stageAtProgress)).toEqual([
+      'replay',
+      'replay',
+      'agents',
+      'repair',
+      'morning',
+    ]);
+    expect([0.37, 0.38, 0.73, 0.74, 0.95, 0.96].map(stageAtProgress)).toEqual([
+      'replay',
+      'agents',
+      'agents',
+      'repair',
+      'repair',
+      'morning',
+    ]);
+  });
+
   it('fits the design stage to the limiting axis and centers it on tall screens', () => {
     expect(fitStage(1440, 900)).toEqual({
       zoom: 900 / stageHeight,

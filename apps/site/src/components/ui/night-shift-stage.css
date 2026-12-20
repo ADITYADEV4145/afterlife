@@ -59,12 +59,12 @@
 .shift-pill a:focus-visible {
   background: #edece4;
 }
-.shift-pill a:first-child,
+.shift-pill a[aria-current='location'],
 .shift-button {
   background: #1c211e;
   color: #fffdf6;
 }
-.shift-pill a:first-child:hover {
+.shift-pill a[aria-current='location']:hover {
   background: #3a5043;
 }
 .shift-source {
