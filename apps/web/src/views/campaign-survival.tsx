@@ -1,22 +1,33 @@
 import { useEffect, useState } from 'react';
 import { ApiError } from '../api/client';
-import { observatory, type CampaignPreview } from '../api/observatory';
+import { observatory } from '../api/observatory';
+import type { CampaignKillPreview } from '../api/contract';
 
-export function CampaignSurvival({ enabled }: { enabled: boolean }) {
+export function CampaignSurvival({
+  enabled,
+  recoveryLink,
+}: {
+  enabled: boolean;
+  recoveryLink?: (runId: string) => string;
+}) {
   const [ids, setIds] = useState<string[] | null>(null);
   const [id, setId] = useState('');
-  const [workers, setWorkers] = useState<CampaignPreview | null>(null);
+  const [workers, setWorkers] = useState<CampaignKillPreview | null>(null);
   const [confirmed, setConfirmed] = useState('');
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [affected, setAffected] = useState<string[]>([]);
 
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     void observatory.campaigns(controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setIds(data.map(({ campaign }) => campaign.id));
+        if (!controller.signal.aborted)
+          setIds(
+            data.flatMap(({ campaign }) => (typeof campaign.id === 'string' ? [campaign.id] : []))
+          );
       },
       (error: unknown) => {
         if (!controller.signal.aborted) {
@@ -35,6 +46,7 @@ export function CampaignSurvival({ enabled }: { enabled: boolean }) {
   async function review() {
     setBusy(true);
     setNotice('');
+    setAffected([]);
     setWorkers(null);
     setConfirmed('');
     setAck(false);
@@ -61,6 +73,7 @@ export function CampaignSurvival({ enabled }: { enabled: boolean }) {
       setNotice(
         `Command acknowledged (202): ${result.id} · ${result.status}. This does not confirm recovery.`
       );
+      setAffected([...new Set(workers.map(({ runId }) => runId))]);
     } catch (error) {
       setNotice(
         error instanceof ApiError && error.status === 409
@@ -96,6 +109,7 @@ export function CampaignSurvival({ enabled }: { enabled: boolean }) {
                     setConfirmed('');
                     setAck(false);
                     setNotice('');
+                    setAffected([]);
                   }}
                 >
                   <option value="">Select campaign</option>
@@ -152,6 +166,12 @@ export function CampaignSurvival({ enabled }: { enabled: boolean }) {
             ))}
           {busy && <p role="status">Waiting for the local API…</p>}
           {notice && <p role="status">{notice}</p>}
+          {recoveryLink &&
+            affected.map((runId) => (
+              <a key={runId} href={recoveryLink(runId)}>
+                Inspect recorded recovery for {runId}
+              </a>
+            ))}
         </>
       )}
     </section>

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { z } from 'zod';
-import { ApiError } from '../api/client';
-import { observatory, repairHistory, universes, type Universes } from '../api/observatory';
+import { api, ApiError } from '../api/client';
+import {
+  repairHistorySchema,
+  type RepairHistory as History,
+  type BusinessState,
+} from '../api/contract';
 import { sample } from '../sample';
-import type { BusinessState } from '../api/contract';
+import { PersistedUniverses } from './persisted-universes';
 
 function useEvidence<T>(
   id: string,
@@ -34,7 +37,7 @@ function useEvidence<T>(
   return isSample ? { data: example } : state;
 }
 
-const sampleHistory = repairHistory.parse({
+const sampleHistory = repairHistorySchema.parse({
   runId: sample.run.id,
   workflows: [
     {
@@ -65,7 +68,7 @@ const sampleHistory = repairHistory.parse({
     },
   ],
 });
-type Attempt = z.infer<typeof repairHistory>['workflows'][number]['candidates'][number];
+type Attempt = History['workflows'][number]['candidates'][number];
 
 function AttemptEvidence({ attempt }: { attempt: Attempt }) {
   return (
@@ -118,8 +121,14 @@ function AttemptEvidence({ attempt }: { attempt: Attempt }) {
   );
 }
 
-export function RepairHistory({ id, isSample }: { id: string; isSample: boolean }) {
-  const { data, error } = useEvidence(id, isSample, observatory.repairs, sampleHistory);
+export function RepairHistory({
+  history,
+  isSample,
+}: {
+  history: History | null;
+  isSample: boolean;
+}) {
+  const data = isSample ? sampleHistory : history;
   const attempts = data?.workflows.flatMap(({ candidates }) => candidates);
   const [selected, setSelected] = useState('');
   const [comparison, setComparison] = useState('');
@@ -128,10 +137,11 @@ export function RepairHistory({ id, isSample }: { id: string; isSample: boolean 
   return (
     <section className="panel observatory-panel stack" aria-label="Repair history">
       <h2>Repair history {isSample && <small>· SAMPLE</small>}</h2>
-      {error ? (
-        <p role="status">{error} Sonar status, if recorded, is in the candidate evidence below.</p>
-      ) : !attempts ? (
-        <p role="status">Loading repair history…</p>
+      {!attempts ? (
+        <p role="status">
+          No repair history available yet. Sonar status, if recorded, is in the candidate evidence
+          below.
+        </p>
       ) : !first ? (
         <p>No repair attempts recorded.</p>
       ) : (
@@ -178,7 +188,7 @@ const stageNames = [
   'Recovery boundary',
   'Final observation',
 ];
-const sampleUniverses = universes.parse({
+const sampleUniverses = {
   runId: sample.run.id,
   universes: [
     {
@@ -208,7 +218,7 @@ const sampleUniverses = universes.parse({
       ),
     },
   ],
-});
+} as const;
 const labels = {
   normal: '● Original',
   interrupted: '◆ Interrupted',
@@ -224,13 +234,13 @@ const dimensions: [keyof BusinessState, string][] = [
   ['applicationState', 'Application state'],
 ];
 
-export function alignUniverses(data: Universes) {
+function alignUniverses(data: typeof sampleUniverses) {
   const stages = [
     ...new Set(data.universes.flatMap(({ frames }) => frames.map(({ stage }) => stage))),
   ];
   const columns = data.universes.map((variant) => {
     let state: Partial<BusinessState> = {};
-    const byStage = new Map<string, typeof variant.frames>();
+    const byStage = new Map<string, (typeof variant.frames)[number][]>();
     for (const frame of variant.frames) {
       const bucket = byStage.get(frame.stage);
       if (bucket) bucket.push(frame);
@@ -257,7 +267,23 @@ export function alignUniverses(data: Universes) {
 }
 
 export function ParallelUniverses({ id, isSample }: { id: string; isSample: boolean }) {
-  const { data, error } = useEvidence(id, isSample, observatory.universes, sampleUniverses);
+  const { data, error } = useEvidence(id, isSample, api.universes, undefined);
+  if (isSample) return <SampleUniverses />;
+  return (
+    <section className="panel observatory-panel stack" aria-label="Parallel Universes">
+      <h2>Parallel Universes</h2>
+      {error ? (
+        <p role="status">{error} Individual recorded replays remain separate.</p>
+      ) : !data ? (
+        <p role="status">Loading universe evidence…</p>
+      ) : (
+        <PersistedUniverses data={data} />
+      )}
+    </section>
+  );
+}
+
+function SampleUniverses() {
   const [position, setPosition] = useState(0);
   const [through, setThrough] = useState<number | null>(null);
   const [start, setStart] = useState(0);
@@ -267,9 +293,7 @@ export function ParallelUniverses({ id, isSample }: { id: string; isSample: bool
     const timer = window.setTimeout(() => setPosition(position + 1), 900);
     return () => window.clearTimeout(timer);
   }, [position, through]);
-  const { stages, columns, divergence } = data
-    ? alignUniverses(data)
-    : { stages: [], columns: [], divergence: -1 };
+  const { stages, columns, divergence } = alignUniverses(sampleUniverses);
   const last = stages.length - 1;
   const matching = (kinds: string[]) =>
     stages.findIndex((_, index) =>
@@ -286,12 +310,10 @@ export function ParallelUniverses({ id, isSample }: { id: string; isSample: bool
   );
   return (
     <section className="panel observatory-panel stack" aria-label="Parallel Universes">
-      <h2>Parallel Universes {isSample && <small>· SAMPLE</small>}</h2>
-      {error ? (
-        <p role="status">{error} Individual recorded replays remain separate.</p>
-      ) : !data ? (
-        <p role="status">Loading universe evidence…</p>
-      ) : last < 0 ? (
+      <h2>
+        Parallel Universes <small>· SAMPLE</small>
+      </h2>
+      {last < 0 ? (
         <p>No comparison stages recorded.</p>
       ) : (
         <>

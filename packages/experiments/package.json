@@ -16,6 +16,7 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
+    "@afterlife/dashboard-contract": "*",
     "@afterlife/domain": "*",
     "@afterlife/storage": "*",
     "@afterlife/fixture-checkout": "*",

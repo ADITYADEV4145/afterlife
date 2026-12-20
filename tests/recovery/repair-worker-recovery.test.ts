@@ -423,6 +423,10 @@ describe('repair worker recovery', () => {
     const completedStep = beforeResume.getRepairWorkflowStep(evidence.task.taskId, blockedStep);
     beforeResume.close();
     expect(completedStep).toMatchObject({ status: 'completed' });
+    expect(JSON.stringify(checkpointBeforeResume?.stateData.omegaCheckpoint ?? {})).not.toMatch(
+      /"promptView"\s*:/
+    );
+    expect(JSON.stringify(completedStep?.result ?? {})).not.toMatch(/"promptView"\s*:/);
     await delay(1600);
 
     const resumedWorker = launchWorker({

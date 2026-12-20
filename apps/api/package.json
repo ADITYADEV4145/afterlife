@@ -10,6 +10,8 @@
     "@afterlife/dashboard-contract": "*",
     "@afterlife/domain": "*",
     "@afterlife/experiments": "*",
-    "@afterlife/storage": "*"
+    "@afterlife/repair": "*",
+    "@afterlife/storage": "*",
+    "@afterlife/supervisor": "*"
   }
 }

@@ -61,7 +61,9 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/experiments/:expId`**
   - Retrieve specific experiment details.
 - **`GET /api/v1/runs/:runId/candidates`**
-  - List experiment candidates.
+  - List experiment candidates, with an optional lifecycle state from `PROPOSED`, `GENERATING`, `ANALYZING`, `REPLAYING`, `REJECTED`, `VERIFIED`, `INCONCLUSIVE`, `BLOCKED`, or `NEEDS_HUMAN_REVIEW`.
+- **`GET /api/v1/runs/:runId/repair-history`**
+  - Return ordered repair candidates, timestamped lifecycle transitions, check outcomes, blocking reasons, PHOENIX citation review, Tirion operation status/classification/duration, and bounded prompt section names with SHA-256 digests. Raw prompts and provider responses are not returned.
 - **`GET /api/v1/runs/:runId/candidates/:id`**
   - Retrieve candidate details.
 - **`GET /api/v1/runs/:runId/candidates/:id/quality`**
@@ -76,6 +78,26 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Retrieve incident details.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
   - Access recorded replay data (read-only).
+- **`GET /api/v1/runs/:runId/universes`**
+  - Returns the latest persisted parallel-universe comparison linked to the selected source run (or the comparison run when addressed directly), plus its replay-bundle references.
+  - The comparison identifies its source experiment run, source revision, seed, variant, and interruption boundary. Each row contains the universe, boundary, run status, expected reference outcome, observed measurements and request states, invariant outcomes, and business equivalence to `normal`.
+  - Each bundle reference includes the universe, artifact ID, logical reference, artifact name, and SHA-256 digest. Bundles are fixture-only and contain the source run ID, workspace source revision, fixture revision, initial state, operation events, interruption schedule, explicit `expectedVariant: "reference"` outcome, selected observed variant outcome, verification decisions, and repair identity (or `null`).
+  - Response:
+    ```ts
+    {
+      comparison: {
+        schemaVersion: 1, runId, sourceRunId, sourceRevision, generatedAt,
+        seed, variant, boundaryId,
+        rows: [{
+          universe, boundaryId, status, reason,
+          expected: UniverseObservation,
+          observed: UniverseObservation,
+          businessEquivalent
+        }]
+      },
+      bundles: [{ universe, artifactId, logicalReference, digestSha256, name }]
+    }
+    ```
 
 ### 5. Supervision, Receipts & Reports
 
@@ -88,6 +110,19 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Retrieve the morning report manifest (v1 canonical counts).
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
   - Access scoped and integrity-checked build/run artifacts. A repair patch artifact returns its original envelope unless requested with `?format=diff`.
+
+### 6. Local Demo Campaigns
+
+Campaign routes are available only when `AFTERLIFE_LOCAL_DEMO=true` and the request uses a loopback Host.
+
+- **`GET /api/v1/campaigns`** and **`GET /api/v1/campaigns/:campaignId`**
+  - Return campaign records with workers, interruptions, recovery receipts, and the independent `verifyCampaign` result.
+- **`GET /api/v1/campaigns/:campaignId/kill-preview`**
+  - Return active registered workers as `{ id, role, pid, runId, phase }`.
+- **`POST /api/v1/campaigns/:campaignId/commands`**
+  - Body: `{ command: "kill_all_agents", confirmCampaignId, expectedWorkerIds }`.
+  - Returns `409` if the confirmation or order-insensitive active worker set is stale; otherwise returns `202` with the pending command. The API only enqueues it; the supervisor performs guarded termination and recovery.
+  - All responses are validated against the dashboard contract schemas.
 
 ---
 

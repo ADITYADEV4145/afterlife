@@ -35,6 +35,53 @@ export const healthSchema = z.object({
 });
 export type Health = z.infer<typeof healthSchema>;
 
+export const campaignVerificationSchema = z.object({
+  campaignId: z.string(),
+  ok: z.boolean(),
+  findings: z.array(z.string()),
+});
+export const campaignExportSchema = z.object({
+  campaign: z.record(z.string(), z.unknown()),
+  config: z.record(z.string(), z.unknown()),
+  workers: z.array(z.record(z.string(), z.unknown())),
+  interruptions: z.array(z.record(z.string(), z.unknown())),
+  recoveryReceipts: z.array(z.record(z.string(), z.unknown())),
+  verification: campaignVerificationSchema,
+});
+export type CampaignExport = z.infer<typeof campaignExportSchema>;
+
+export const campaignKillPreviewSchema = z.array(
+  z.object({
+    id: z.string(),
+    role: z.string(),
+    pid: z.number().int().positive(),
+    runId: z.string(),
+    phase: z.string(),
+  })
+);
+export type CampaignKillPreview = z.infer<typeof campaignKillPreviewSchema>;
+
+export const campaignCommandRequestSchema = z
+  .strictObject({
+    command: z.literal('kill_all_agents'),
+    confirmCampaignId: z.string().min(1),
+    expectedWorkerIds: z.array(z.string().min(1)),
+  })
+  .refine(({ expectedWorkerIds }) => new Set(expectedWorkerIds).size === expectedWorkerIds.length);
+export type CampaignCommandRequest = z.infer<typeof campaignCommandRequestSchema>;
+
+export const campaignCommandResponseSchema = z.object({
+  id: z.string(),
+  campaignId: z.string(),
+  command: z.literal('kill_all_agents'),
+  requestedAt: timestamp,
+  requestedBy: z.string(),
+  status: z.enum(['pending', 'applied', 'rejected']),
+  appliedAt: timestamp.nullable(),
+  resultJson: z.record(z.string(), z.unknown()).nullable(),
+});
+export type CampaignCommandResponse = z.infer<typeof campaignCommandResponseSchema>;
+
 export const projectComponentSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -236,6 +283,18 @@ export const replaySchema = z.object({
 });
 export type Replay = z.infer<typeof replaySchema>;
 
+export const repairLifecycleStateSchema = z.enum([
+  'PROPOSED',
+  'GENERATING',
+  'ANALYZING',
+  'REPLAYING',
+  'REJECTED',
+  'VERIFIED',
+  'INCONCLUSIVE',
+  'BLOCKED',
+  'NEEDS_HUMAN_REVIEW',
+]);
+
 export const candidateSchema = z.object({
   id: z.string(),
   incidentId: z.string(),
@@ -259,8 +318,62 @@ export const candidateSchema = z.object({
   reviewBundle: z.string().optional(),
   patch: z.string().optional(),
   vortex: z.string().optional(),
+  lifecycleState: repairLifecycleStateSchema.optional(),
 });
 export type Candidate = z.infer<typeof candidateSchema>;
+
+export const repairHistorySchema = z.object({
+  runId: z.string(),
+  workflows: z.array(
+    z.object({
+      taskId: z.string(),
+      runId: z.string(),
+      origin: z.enum(['live', 'fixture_test', 'recorded_replay', 'unknown']),
+      candidates: z.array(
+        z.object({
+          candidateId: z.string(),
+          origin: z.enum(['live', 'fixture_test', 'recorded_replay', 'unknown']),
+          startedAt: timestamp.nullable(),
+          lifecycleTransitions: z.array(
+            z.object({
+              from: repairLifecycleStateSchema.nullable(),
+              to: repairLifecycleStateSchema,
+              occurredAt: timestamp,
+              reasonCodes: z.array(z.string()),
+            })
+          ),
+          checks: z.array(z.object({ name: z.string(), status: z.string() })),
+          blockingReasons: z.array(z.string()),
+          phoenixCitationReview: z
+            .object({
+              droppedSourceReferences: z.array(z.object({ index: count, code: z.string() })),
+              droppedFacts: z.array(z.object({ index: count, code: z.string() })),
+            })
+            .nullable(),
+          tirionOperations: z.array(
+            z.object({
+              operationName: z.string(),
+              status: z.string(),
+              classification: z.string().nullable(),
+              durationMs: count.nullable(),
+            })
+          ),
+          evidenceReturnedToTirion: z.union([
+            z.array(
+              z.object({
+                operationName: z.string(),
+                name: z.string().max(64),
+                digestSha256: z.string().regex(/^[a-f0-9]{64}$/i),
+              })
+            ),
+            z.literal('none'),
+          ]),
+        })
+      ),
+    })
+  ),
+});
+export type RepairHistory = z.infer<typeof repairHistorySchema>;
 
 export const candidateQualitySchema = z.object({
   candidateId: z.string(),
@@ -376,3 +489,115 @@ export const workerRequestSchema = z.strictObject({
 });
 export const workerRequest = workerRequestSchema;
 export type WorkerRequest = z.infer<typeof workerRequestSchema>;
+
+export const universeNameSchema = z.enum([
+  'normal',
+  'interrupted',
+  'interrupted_retry',
+  'repaired',
+  'held_out',
+]);
+export type UniverseName = z.infer<typeof universeNameSchema>;
+
+export const universeOutcomeStatusSchema = z.enum(['completed', 'interrupted', 'not_run']);
+export const universeInvariantOutcomeSchema = z.enum([
+  'passed',
+  'violated',
+  'inconclusive',
+  'not_applicable',
+]);
+
+export const universeObservationSchema = z.strictObject({
+  status: universeOutcomeStatusSchema,
+  reason: z.string().nullable(),
+  measurements: z.strictObject({
+    successfulPayments: count.nullable(),
+    committedOrders: count.nullable(),
+    inventoryChange: z.number().int().nullable(),
+    committedUnits: count.nullable(),
+    confirmations: count.nullable(),
+  }),
+  persistedRequestStates: z.array(
+    z.strictObject({
+      intentId: z.string().min(1),
+      status: z.string().min(1),
+    })
+  ),
+  invariantResults: z.record(z.string(), universeInvariantOutcomeSchema),
+  businessEquivalent: z.boolean().nullable(),
+});
+export type UniverseObservation = z.infer<typeof universeObservationSchema>;
+
+export const universeComparisonRowSchema = z.strictObject({
+  universe: universeNameSchema,
+  boundaryId: z.string().nullable(),
+  status: z.enum(['completed', 'interrupted', 'not_run']),
+  reason: z.string().nullable(),
+  expected: universeObservationSchema,
+  observed: universeObservationSchema,
+  businessEquivalent: z.boolean().nullable(),
+});
+export type UniverseComparisonRow = z.infer<typeof universeComparisonRowSchema>;
+
+export const universeComparisonSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  runId: z.string().min(1),
+  sourceRunId: z.string().min(1),
+  sourceRevision: z.string().min(1),
+  generatedAt: timestamp,
+  seed: count,
+  variant: z.enum(['reference', 'seeded_teaching']),
+  boundaryId: z.string().min(1),
+  rows: z.array(universeComparisonRowSchema).min(1),
+});
+export type UniverseComparison = z.infer<typeof universeComparisonSchema>;
+
+const universeBoundaryOutcomeSchema = z.strictObject({
+  boundaryId: z.string().nullable(),
+  outcome: universeObservationSchema,
+});
+
+export const universeReplayBundleSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  mode: z.literal('fixture_test'),
+  universe: universeNameSchema,
+  sourceRunId: z.string().min(1),
+  sourceRevision: z.string().min(1),
+  seed: count,
+  fixtureRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  variant: z.enum(['reference', 'seeded_teaching']),
+  expectedVariant: z.literal('reference'),
+  initialState: z.record(z.string(), z.unknown()),
+  events: z.array(z.record(z.string(), z.unknown())),
+  interruptionSchedule: z.array(
+    z.strictObject({
+      boundaryId: z.string().min(1),
+      requestIndex: count,
+    })
+  ),
+  expectedOutcome: z.array(universeBoundaryOutcomeSchema).min(1),
+  observedOutcome: z.array(universeBoundaryOutcomeSchema).min(1),
+  verificationDecisions: z.array(z.record(z.string(), z.unknown())),
+  repairId: z
+    .strictObject({
+      runId: z.string().min(1),
+      candidateId: z.string().min(1),
+    })
+    .nullable(),
+});
+export type UniverseReplayBundle = z.infer<typeof universeReplayBundleSchema>;
+
+export const universeBundleReferenceSchema = z.strictObject({
+  universe: universeNameSchema,
+  artifactId: z.string().min(1),
+  logicalReference: z.string().min(1),
+  digestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  name: z.string().min(1),
+});
+export type UniverseBundleReference = z.infer<typeof universeBundleReferenceSchema>;
+
+export const universeComparisonResponseSchema = z.strictObject({
+  comparison: universeComparisonSchema,
+  bundles: z.array(universeBundleReferenceSchema),
+});
+export type UniverseComparisonResponse = z.infer<typeof universeComparisonResponseSchema>;

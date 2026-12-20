@@ -7,7 +7,9 @@ import {
   experimentSchema,
   incidentSchema,
   replaySchema,
+  universeComparisonResponseSchema,
   candidateSchema,
+  repairHistorySchema,
   supervisorSchema,
   receiptSchema,
   reportSchema,
@@ -21,7 +23,9 @@ import {
   type Experiment,
   type Incident,
   type Replay,
+  type UniverseComparisonResponse,
   type Candidate,
+  type RepairHistory,
   type Supervisor,
   type Receipt,
   type Report,
@@ -161,8 +165,26 @@ export const api = {
     return replay;
   },
 
+  async universes(id: string, signal?: AbortSignal): Promise<UniverseComparisonResponse> {
+    const res = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/universes`, { signal });
+    const response = await handleResponse(res, universeComparisonResponseSchema);
+    if (response.comparison.runId !== id && response.comparison.sourceRunId !== id) {
+      throw new ApiError(200, 'The universe comparison did not match the selected run.');
+    }
+    return response;
+  },
+
   async candidates(id: string, signal?: AbortSignal): Promise<ListOf<Candidate>> {
     return pages(`/api/v1/runs/${encodeURIComponent(id)}/candidates`, candidateSchema, signal);
+  },
+
+  async repairHistory(id: string, signal?: AbortSignal): Promise<RepairHistory> {
+    const res = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/repair-history`, { signal });
+    const history = await handleResponse(res, repairHistorySchema);
+    if (history.runId !== id) {
+      throw new ApiError(200, 'Repair history did not match the selected run.');
+    }
+    return history;
   },
 
   async supervisor(id: string, signal?: AbortSignal): Promise<Supervisor> {

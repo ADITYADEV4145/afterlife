@@ -1,3 +1,3 @@
 # Observatory status
 
-Warm glass and existing persisted evidence views remain intact. Observatory adds elapsed-time evidence inspection, route context, saved incident filters, and opt-in SAMPLE panels for new comparisons. See the [audit](IMPLEMENTATION_AUDIT.md), [integration status](INTEGRATION_STATUS.md) and [verification matrix](VERIFICATION_MATRIX.md) for what is partial or unverified.
+Warm glass and existing evidence views remain intact. Observatory uses the Phase 01 integration contracts for supervised campaigns, repair history and parallel universes. SAMPLE is a separate, read-only workspace. See [integration status](INTEGRATION_STATUS.md) for evidence boundaries.

@@ -6,6 +6,9 @@ import {
   incidentSchema,
   candidateSchema,
   receiptSchema,
+  campaignExportSchema,
+  campaignKillPreviewSchema,
+  campaignCommandResponseSchema,
 } from '../src/api/contract';
 
 const screenshotStyle = `
@@ -128,6 +131,17 @@ for (const viewport of [
       if (view === 'replay') {
         await expect(page.getByText('Candidate not evaluated', { exact: true })).toBeVisible();
         await page.getByRole('slider', { name: 'Timeline scrubber' }).press('End');
+        if (process.env.AFTERLIFE_EXPECT_UNIVERSES) {
+          const comparison = page.getByRole('region', { name: 'Parallel Universes' });
+          await expect(
+            comparison.getByRole('link', { name: 'Download recorded replay bundle' }).first()
+          ).toBeVisible();
+          await expect(comparison.getByRole('button', { name: 'Next event' })).toBeEnabled();
+          await comparison.getByRole('button', { name: 'Compare final states' }).click();
+          await expect(
+            comparison.getByText('Successful payments', { exact: true }).first()
+          ).toBeVisible();
+        }
       }
       if (view === 'experiments' && viewport.width === 1440) {
         const result = page.getByRole('region', { name: 'Experiment results' });
@@ -193,3 +207,132 @@ for (const viewport of [
     if (output) await captureThemes(page, output, `blackout-recovered-${viewport.width}`);
   });
 }
+
+test('local fixture campaign requires confirmation, rejects a stale preview and records recovery', async ({
+  browser,
+  page,
+  request,
+}) => {
+  const id = process.env.AFTERLIFE_KILL_CAMPAIGN_ID;
+  test.skip(!id, 'Requires an isolated running fixture supervisor');
+  if (!id) return;
+  test.setTimeout(150000);
+  const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
+  const base = '/api/v1/campaigns/' + id;
+  const mobile = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'reduce',
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  async function review(target: typeof page, view: string) {
+    await target.goto(
+      page.url().startsWith('http') ? new URL('/?view=' + view, page.url()).href : '/?view=' + view
+    );
+    await target.getByRole('combobox', { name: 'Local supervisor campaign' }).selectOption(id!);
+    await target.getByRole('button', { name: 'Review workers' }).click();
+    await expect(
+      target.getByRole('heading', { name: 'Workers that will be affected' })
+    ).toBeVisible();
+    const kill = target.getByRole('button', { name: 'KILL ALL AGENTS' });
+    await expect(kill).toBeDisabled();
+    await target
+      .getByRole('checkbox', { name: 'I confirm these workers should be interrupted.' })
+      .check();
+    await expect(kill).toBeDisabled();
+    await target.getByRole('textbox', { name: /Type campaign ID/ }).fill(id!);
+    await expect(kill).toBeEnabled();
+    return kill;
+  }
+  try {
+    const workers = campaignKillPreviewSchema.parse(
+      await (await request.get(base + '/kill-preview')).json()
+    );
+    expect(workers.length).toBeGreaterThan(0);
+    const desktopKill = await review(page, 'agents');
+    const mobileKill = await review(mobile, 'blackout');
+    for (const worker of workers) {
+      await expect(page.getByText(worker.id, { exact: true })).toBeVisible();
+      await expect(mobile.getByText(worker.id, { exact: true })).toBeVisible();
+    }
+    if (output) {
+      await page.screenshot({
+        path: join(output, 'kill-confirmation-1440.png'),
+        fullPage: true,
+        style: screenshotStyle,
+      });
+      await mobile.screenshot({
+        path: join(output, 'kill-confirmation-390.png'),
+        fullPage: true,
+        style: screenshotStyle,
+      });
+    }
+    const submitted = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(base + '/commands') && response.request().method() === 'POST'
+    );
+    await desktopKill.click();
+    const acknowledged = await submitted;
+    expect(acknowledged.status()).toBe(202);
+    const command = campaignCommandResponseSchema.parse(await acknowledged.json());
+    expect(command).toMatchObject({ campaignId: id, status: 'pending' });
+    await expect(page.getByText(/Command acknowledged \(202\)/)).toBeVisible();
+    await expect
+      .poll(async () => {
+        const preview = campaignKillPreviewSchema.parse(
+          await (await request.get(base + '/kill-preview')).json()
+        );
+        return preview.some(({ id: current }) =>
+          workers.some(({ id: prior }) => prior === current)
+        );
+      })
+      .toBe(false);
+    const stale = mobile.waitForResponse(
+      (response) =>
+        response.url().endsWith(base + '/commands') && response.request().method() === 'POST'
+    );
+    await mobileKill.click();
+    expect((await stale).status()).toBe(409);
+    await expect(mobile.getByText(/The preview is stale \(409\)/)).toBeVisible();
+
+    const worker = workers[0];
+    await expect
+      .poll(
+        async () => {
+          const campaign = campaignExportSchema.parse(await (await request.get(base)).json());
+          return campaign.interruptions.find(({ workerId }) => workerId === worker.id)?.outcome;
+        },
+        { timeout: 100000 }
+      )
+      .toBe('recovered');
+    const receipts = listOf(receiptSchema).parse(
+      await (await request.get('/api/v1/runs/' + worker.runId + '/receipts')).json()
+    ).items;
+    const receipt = receipts.find((item) => item.outcome === 'completed');
+    expect(receipt?.previousFencingToken).toEqual(expect.any(Number));
+    expect(receipt?.fencingToken).toBe(receipt!.previousFencingToken! + 1);
+    const recovered = new URL('/?view=blackout&run=' + worker.runId, page.url()).href;
+    for (const [target, width] of [
+      [page, 1440],
+      [mobile, 390],
+    ] as const) {
+      await target.goto(recovered);
+      await expect(target.getByRole('article').filter({ hasText: receipt!.id })).toContainText(
+        `${receipt!.previousFencingToken} → ${receipt!.fencingToken}`
+      );
+      if (output)
+        await target.screenshot({
+          path: join(output, 'post-kill-recovery-' + width + '.png'),
+          fullPage: true,
+          style: screenshotStyle,
+        });
+    }
+    console.log('Verified local fixture recovery', {
+      campaign: id,
+      workers,
+      commandId: command.id,
+      receipt,
+    });
+  } finally {
+    await mobile.close();
+  }
+});
