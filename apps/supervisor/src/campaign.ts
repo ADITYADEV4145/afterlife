@@ -975,16 +975,18 @@ function recoverCompletedWorker(input: {
     .map((worker) => worker.startedAt)
     .sort((left, right) => Date.parse(left) - Date.parse(right))
     .at(-1);
-  const restartAt = isWithinRecoveryWindow(input.restartAt)
-    ? input.restartAt
-    : (replacementStartedAt ?? receipt.resumedAt);
+  const restartAtChoice = isWithinRecoveryWindow(input.restartAt)
+    ? { restartAt: input.restartAt, restartAtSource: 'interruption' as const }
+    : replacementStartedAt !== undefined
+      ? { restartAt: replacementStartedAt, restartAtSource: 'replacement_worker' as const }
+      : { restartAt: receipt.resumedAt, restartAtSource: 'receipt_resumed_at' as const };
   const recovered =
     receipt.outcome === 'completed' &&
     (run?.status === 'completed' || run?.status === 'blocked') &&
     work.repeatedCompleted.length === 0 &&
     work.lostWork.length === 0;
   completeInterruption(input.store, input.owner, input.interruption, {
-    restartAt,
+    restartAt: restartAtChoice.restartAt,
     recoveryConfirmedAt: confirmedAt,
     recoveryMs: Math.max(0, Date.parse(confirmedAt) - Date.parse(input.interruption.terminatedAt)),
     repeatedCompleted: work.repeatedCompleted,
@@ -996,6 +998,7 @@ function recoverCompletedWorker(input: {
       previousFencingToken: input.previousFencingToken,
       newFencingToken: receipt.newFencingToken,
       recoveryOutcome: receipt.outcome,
+      restartAtSource: restartAtChoice.restartAtSource,
     },
   });
 }

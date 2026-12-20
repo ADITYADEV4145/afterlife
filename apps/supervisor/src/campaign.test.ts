@@ -832,6 +832,31 @@ describe('campaign model request budgeting', () => {
     });
   }
 
+  function addCompletedRecoveryReceipt(input: {
+    runId: string;
+    terminatedAt: string;
+    resumedAt: string;
+  }): string {
+    const receiptId = randomUUID();
+    store!.createRecoveryReceipt({
+      id: receiptId,
+      runId: input.runId,
+      workflowKind: 'repair',
+      previousOwnerId: 'live-budget-owner',
+      previousFencingToken: 1,
+      previousLeaseExpiresAt: input.terminatedAt,
+      newOwnerId: 'replacement-worker',
+      newFencingToken: 2,
+      resumedFromCheckpointId: null,
+      completedStepsSkipped: [],
+      stepsExecutedAfterResume: [],
+      resumedAt: input.resumedAt,
+      completedAt: input.resumedAt,
+      outcome: 'completed',
+    });
+    return receiptId;
+  }
+
   function addCompletedRecoveryReplacement(input: {
     campaignId: string;
     runId: string;
@@ -871,33 +896,16 @@ describe('campaign model request budgeting', () => {
       exitSignal: null,
       terminatedBySupervisor: false,
     });
-    const receiptId = randomUUID();
-    store!.createRecoveryReceipt({
-      id: receiptId,
-      runId: input.runId,
-      workflowKind: 'repair',
-      previousOwnerId: 'live-budget-owner',
-      previousFencingToken: 1,
-      previousLeaseExpiresAt: input.terminatedAt,
-      newOwnerId: 'replacement-worker',
-      newFencingToken: 2,
-      resumedFromCheckpointId: null,
-      completedStepsSkipped: [],
-      stepsExecutedAfterResume: [],
-      resumedAt: input.resumedAt,
-      completedAt: input.resumedAt,
-      outcome: 'completed',
-    });
-    return receiptId;
+    return addCompletedRecoveryReceipt(input);
   }
 
-  function expectInterruptionVerified(campaignId: string, interruptionId: string): void {
+  function expectInterruptionVerified(campaignId: string, interruptionId: string) {
     artifactsRoot = mkdtempSync(join(tmpdir(), 'afterlife-supervisor-recovery-'));
+    const verification = verifyCampaign(store!, artifactsRoot, campaignId);
     expect(
-      verifyCampaign(store!, artifactsRoot, campaignId).findings.filter((finding) =>
-        finding.endsWith(`:${interruptionId}`)
-      )
+      verification.findings.filter((finding) => finding.endsWith(`:${interruptionId}`))
     ).toEqual([]);
+    return verification;
   }
 
   it('counts live Tirion model steps toward the campaign limit without agent invocations', () => {
@@ -1095,12 +1103,13 @@ describe('campaign model request budgeting', () => {
       outcome: 'recovered',
       recoveryReceiptId: receiptId,
       restartAt: replacementStartedAt,
+      evidence: { restartAtSource: 'replacement_worker' },
     });
     expect(recovered?.evidence).not.toHaveProperty('recoveryNotStarted');
     expect(store!.listRecoveryReceipts(runId)).toContainEqual(
       expect.objectContaining({ id: receiptId, outcome: 'completed' })
     );
-    expectInterruptionVerified(campaignId, interruption.id);
+    expect(expectInterruptionVerified(campaignId, interruption.id).notes).toEqual([]);
   });
 
   it('records a valid restart time for a completed run recovered during takeover', async () => {
@@ -1148,8 +1157,59 @@ describe('campaign model request budgeting', () => {
       outcome: 'recovered',
       recoveryReceiptId: receiptId,
       restartAt: replacementStartedAt,
+      evidence: { restartAtSource: 'replacement_worker' },
     });
-    expectInterruptionVerified(campaignId, interruption.id);
+    expect(expectInterruptionVerified(campaignId, interruption.id).notes).toEqual([]);
+  });
+
+  it('notes when a recovered interruption uses the receipt resume time', async () => {
+    const { campaignId, runId, workerId } = setupLiveCampaign();
+    const originalStartedAt = store!
+      .listCampaignEvidence(campaignId)!
+      .workers.find((worker) => worker.id === workerId)!.startedAt;
+    const terminatedAt = new Date(Date.parse(originalStartedAt) + 1000).toISOString();
+    const interruption = createBudgetInterruption(campaignId, runId, workerId, terminatedAt);
+    expect(interruption.restartAt).toBeNull();
+    finishBudgetWorker(campaignId, workerId, terminatedAt);
+    store!.updateRunStatus(runId, 'completed');
+    const resumedAt = new Date(Date.parse(terminatedAt) + 2000).toISOString();
+    const receiptId = addCompletedRecoveryReceipt({
+      runId,
+      terminatedAt,
+      resumedAt,
+    });
+    const campaign = store!.getSupervisedCampaign(campaignId)!;
+
+    await reconcileOnResume(
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+      },
+      {
+        campaign,
+        ownerId: campaign.supervisorOwnerId,
+        fencingToken: campaign.supervisorFencingToken,
+        config: campaignConfigSchema.parse(campaign.configJson),
+      }
+    );
+
+    const recovered = store!
+      .listCampaignEvidence(campaignId)!
+      .interruptions.find((entry) => entry.id === interruption.id);
+    expect(recovered).toMatchObject({
+      outcome: 'recovered',
+      recoveryReceiptId: receiptId,
+      restartAt: resumedAt,
+      evidence: { restartAtSource: 'receipt_resumed_at' },
+    });
+    const verification = expectInterruptionVerified(campaignId, interruption.id);
+    expect(verification.ok).toBe(true);
+    expect(verification.notes).toContain(
+      `restart time inferred from recovery receipt (replacement launch not registered): ${interruption.id}`
+    );
   });
 
   it('does not treat a blocked run as recoverable during takeover', async () => {
