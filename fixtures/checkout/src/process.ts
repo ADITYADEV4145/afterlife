@@ -47,31 +47,29 @@ export function withDatabaseOperation<T>(
   }
 }
 
-const requestSchema = z
-  .object({
-    operation: z.literal('checkout'),
-    fixtureId: z.literal('checkout'),
-    variant: z.enum(['reference', 'seeded_teaching']),
-    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-    attemptId: z.string().uuid(),
-    ownerToken: z.string().uuid(),
-    attemptDirectory: z.string().min(1),
-    appDatabasePath: z.string().min(1),
-    ledgerDatabasePath: z.string().min(1),
-    intentId: z.string().min(1).max(100),
-    requestId: z.string().min(1).max(100),
-    customerId: z.string().min(1).max(100),
-    sku: z.literal('synthetic-widget'),
-    quantity: z.number().int().positive().max(100),
-    scenario: z.enum([
-      'normal_success',
-      'rejected_insufficient_inventory',
-      'independent_intents',
-      'single_intent_duplicate',
-      'cancel_before_payment',
-    ]),
-  })
-  .strict();
+const requestSchema = z.strictObject({
+  operation: z.literal('checkout'),
+  fixtureId: z.literal('checkout'),
+  variant: z.enum(['reference', 'seeded_teaching']),
+  experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+  attemptId: z.uuid(),
+  ownerToken: z.uuid(),
+  attemptDirectory: z.string().min(1),
+  appDatabasePath: z.string().min(1),
+  ledgerDatabasePath: z.string().min(1),
+  intentId: z.string().min(1).max(100),
+  requestId: z.string().min(1).max(100),
+  customerId: z.string().min(1).max(100),
+  sku: z.literal('synthetic-widget'),
+  quantity: z.number().int().positive().max(100),
+  scenario: z.enum([
+    'normal_success',
+    'rejected_insufficient_inventory',
+    'independent_intents',
+    'single_intent_duplicate',
+    'cancel_before_payment',
+  ]),
+});
 
 type FixtureRequest = z.infer<typeof requestSchema>;
 type FixtureResponse = {

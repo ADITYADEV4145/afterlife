@@ -18,12 +18,11 @@
   "dependencies": {
     "@afterlife/domain": "*",
     "@afterlife/storage": "*",
-    "nodemailer": "^7.0.5",
-    "zod": "^3.24.1"
+    "nodemailer": "^10.6.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",
-    "@types/nodemailer": "^6.4.21",
     "typescript": "^5.7.3"
   }
 }

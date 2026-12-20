@@ -20,44 +20,38 @@ export const checkoutBoundaryIdSchema = z.enum([
 ]);
 export type CheckoutBoundaryId = z.infer<typeof checkoutBoundaryIdSchema>;
 
-export const checkoutBoundarySchema = z
-  .object({
-    id: checkoutBoundaryIdSchema,
-    operation: z.enum(['payment', 'order', 'inventory', 'confirmation', 'response']),
-    phase: z.enum(['before', 'after']),
-    description: z.string().min(1).max(300),
-    reachable: z.literal(true),
-  })
-  .strict();
+export const checkoutBoundarySchema = z.strictObject({
+  id: checkoutBoundaryIdSchema,
+  operation: z.enum(['payment', 'order', 'inventory', 'confirmation', 'response']),
+  phase: z.enum(['before', 'after']),
+  description: z.string().min(1).max(300),
+  reachable: z.literal(true),
+});
 
-const invariantSchema = z
-  .object({
-    id: z.enum(['I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7']),
-    name: z.string().min(1).max(100),
-    explanation: z.string().min(1).max(500),
-  })
-  .strict();
+const invariantSchema = z.strictObject({
+  id: z.enum(['I1', 'I2', 'I3', 'I4', 'I5', 'I6', 'I7']),
+  name: z.string().min(1).max(100),
+  explanation: z.string().min(1).max(500),
+});
 
-const operationSchema = z
-  .object({
-    id: z.enum([
-      'catalog.read',
-      'cart.create',
-      'checkout.submit',
-      'checkout.recover',
-      'checkout.cancel',
-    ]),
-    preconditions: z.array(z.string().min(1).max(300)).min(1).max(5),
-    observationPoints: z.array(z.string().min(1).max(100)).min(1).max(10),
-    terminalOutcomes: z
-      .array(z.enum(['completed', 'rejected', 'cancelled', 'compensated', 'incomplete']))
-      .min(1)
-      .max(5),
-  })
-  .strict();
+const operationSchema = z.strictObject({
+  id: z.enum([
+    'catalog.read',
+    'cart.create',
+    'checkout.submit',
+    'checkout.recover',
+    'checkout.cancel',
+  ]),
+  preconditions: z.array(z.string().min(1).max(300)).min(1).max(5),
+  observationPoints: z.array(z.string().min(1).max(100)).min(1).max(10),
+  terminalOutcomes: z
+    .array(z.enum(['completed', 'rejected', 'cancelled', 'compensated', 'incomplete']))
+    .min(1)
+    .max(5),
+});
 
 export const checkoutContractSchema = z
-  .object({
+  .strictObject({
     contractId: z.literal('afterlife.checkout.behavior'),
     version: z.literal(CHECKOUT_CONTRACT_VERSION),
     fixtureId: z.literal(CHECKOUT_FIXTURE_ID),
@@ -67,26 +61,21 @@ export const checkoutContractSchema = z
     boundaries: z.array(checkoutBoundarySchema).min(1).max(16),
     invariants: z.array(invariantSchema).length(7),
     recoveryProcedure: z.array(z.string().min(1).max(500)).min(1).max(12),
-    expectedTerminalOutcomes: z
-      .object({
-        completed: z.string().min(1).max(500),
-        rejected: z.string().min(1).max(500),
-        cancelled: z.string().min(1).max(500),
-        compensated: z.string().min(1).max(500),
-        incomplete: z.string().min(1).max(500),
-      })
-      .strict(),
-    retryPolicy: z
-      .object({
-        sameIntentAllowed: z.literal(true),
-        maximumRecoveryRequests: z.number().int().min(1).max(3),
-        idempotencyScope: z.literal('logical_intent'),
-      })
-      .strict(),
+    expectedTerminalOutcomes: z.strictObject({
+      completed: z.string().min(1).max(500),
+      rejected: z.string().min(1).max(500),
+      cancelled: z.string().min(1).max(500),
+      compensated: z.string().min(1).max(500),
+      incomplete: z.string().min(1).max(500),
+    }),
+    retryPolicy: z.strictObject({
+      sameIntentAllowed: z.literal(true),
+      maximumRecoveryRequests: z.number().int().min(1).max(3),
+      idempotencyScope: z.literal('logical_intent'),
+    }),
     maximumRecoveryDurationMs: z.number().int().min(100).max(60_000),
     requiredEvidence: z.array(z.string().min(1).max(100)).min(1).max(20),
   })
-  .strict()
   .superRefine((contract, context) => {
     const boundaryIds = contract.boundaries.map((boundary) => boundary.id);
     if (new Set(boundaryIds).size !== boundaryIds.length) {
@@ -109,28 +98,23 @@ export const checkoutContractSchema = z
 export type CheckoutContract = z.infer<typeof checkoutContractSchema>;
 
 export const checkoutFixtureManifestSchema = z
-  .object({
+  .strictObject({
     schemaVersion: z.literal(1),
     fixtureId: z.literal(CHECKOUT_FIXTURE_ID),
     packageName: z.literal(CHECKOUT_FIXTURE_PACKAGE),
     variants: z.tuple([z.literal('reference'), z.literal('seeded_teaching')]),
-    databaseFiles: z
-      .object({
-        application: z.literal('app.sqlite'),
-        paymentLedger: z.literal('ledger.sqlite'),
-      })
-      .strict(),
+    databaseFiles: z.strictObject({
+      application: z.literal('app.sqlite'),
+      paymentLedger: z.literal('ledger.sqlite'),
+    }),
     paymentSimulator: z.literal('sqlite_local_only'),
     networkAccess: z.literal(false),
     boundaries: z.array(checkoutBoundaryIdSchema).length(9),
-    variantNotes: z
-      .object({
-        reference: z.string().min(1).max(300),
-        seeded_teaching: z.string().min(1).max(300),
-      })
-      .strict(),
+    variantNotes: z.strictObject({
+      reference: z.string().min(1).max(300),
+      seeded_teaching: z.string().min(1).max(300),
+    }),
   })
-  .strict()
   .superRefine((manifest, context) => {
     if (new Set(manifest.boundaries).size !== manifest.boundaries.length) {
       context.addIssue({

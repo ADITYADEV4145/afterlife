@@ -22,34 +22,30 @@ export const AFTERLIFE_REPAIR_AGENT_IDS = {
   argus: 'argus_repair',
 } as const;
 
-const repairFactSchema = z
-  .object({
-    claim: z.string().max(500),
-    evidenceReferences: z.array(z.string().max(200)).min(1).max(12),
-  })
-  .strict();
+const repairFactSchema = z.strictObject({
+  claim: z.string().max(500),
+  evidenceReferences: z.array(z.string().max(200)).min(1).max(12),
+});
 
-const repairCheckSchema = z
-  .object({
-    checkId: z.enum([
-      'revision_identity',
-      'scope',
-      'baseline_regression',
-      'candidate_regression',
-      'existing_tests',
-      'original_experiments',
-      'controls',
-      'boundary_cases',
-      'reference_controls',
-      'quality_gate',
-      'evidence_integrity',
-      'evaluator_isolation',
-      'ambiguity',
-    ]),
-    outcome: z.enum(['passed', 'failed', 'inconclusive', 'unavailable']),
-    evidenceReferences: z.array(z.string().max(200)).max(12),
-  })
-  .strict();
+const repairCheckSchema = z.strictObject({
+  checkId: z.enum([
+    'revision_identity',
+    'scope',
+    'baseline_regression',
+    'candidate_regression',
+    'existing_tests',
+    'original_experiments',
+    'controls',
+    'boundary_cases',
+    'reference_controls',
+    'quality_gate',
+    'evidence_integrity',
+    'evaluator_isolation',
+    'ambiguity',
+  ]),
+  outcome: z.enum(['passed', 'failed', 'inconclusive', 'unavailable']),
+  evidenceReferences: z.array(z.string().max(200)).max(12),
+});
 
 const outputSchemas = {
   atlas: {
@@ -249,71 +245,57 @@ const outputSchemas = {
 
 const boundedTextList = z.array(z.string().max(1000)).max(20);
 const agentOutputValidators = {
-  [AFTERLIFE_AGENT_IDS.atlas]: z
-    .object({
-      observedBehavior: z.string().max(1000),
-      invariants: boundedTextList,
-      risks: boundedTextList,
-      selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
-    })
-    .strict(),
-  [AFTERLIFE_AGENT_IDS.chaos]: z
-    .object({
-      interruptions: boundedTextList,
-      expectedRecovery: z.string().max(1000),
-      selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
-    })
-    .strict(),
-  [AFTERLIFE_AGENT_IDS.phoenix]: z
-    .object({
-      repairRequired: z.boolean(),
-      recoveryPlan: boundedTextList,
-      expectedResume: z.string().max(1000),
-    })
-    .strict(),
-  [AFTERLIFE_AGENT_IDS.argus]: z
-    .object({
-      verdict: z.enum(['passed', 'failed', 'inconclusive']),
-      evidence: boundedTextList,
-      completedOperations: z.array(z.string().max(200)).max(20),
-    })
-    .strict(),
-  [AFTERLIFE_REPAIR_AGENT_IDS.phoenix]: z
-    .object({
-      observedFailure: z.string().max(1000),
-      evidenceBackedExplanation: z.string().max(1200),
-      facts: z.array(repairFactSchema).min(1).max(12),
-      sourceReferences: z
-        .array(
-          z
-            .object({
-              path: z.string().max(240),
-              startLine: z.number().int().positive(),
-              endLine: z.number().int().positive(),
-              symbol: z.string().max(160),
-            })
-            .strict()
-        )
-        .min(1)
-        .max(12),
-      strategy: z.string().max(1000),
-      expectedConsequences: z.array(z.string().max(500)).max(12),
-      regressionRequirements: z.array(z.string().max(500)).min(1).max(12),
-      risks: z.array(z.string().max(500)).max(12),
-      confidence: z.number().min(0).max(1),
-      uncertainties: z.array(z.string().max(500)).max(12),
-      verificationRecommendations: z.array(z.string().max(500)).min(1).max(12),
-    })
-    .strict(),
-  [AFTERLIFE_REPAIR_AGENT_IDS.argus]: z
-    .object({
-      behavioralVerdict: z.enum(['passed', 'failed', 'inconclusive']),
-      summary: z.string().max(1000),
-      evidenceReferences: z.array(z.string().max(200)).max(32),
-      checkResults: z.array(repairCheckSchema).max(24),
-      residualRisks: z.array(z.string().max(500)).max(12),
-    })
-    .strict(),
+  [AFTERLIFE_AGENT_IDS.atlas]: z.strictObject({
+    observedBehavior: z.string().max(1000),
+    invariants: boundedTextList,
+    risks: boundedTextList,
+    selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
+  }),
+  [AFTERLIFE_AGENT_IDS.chaos]: z.strictObject({
+    interruptions: boundedTextList,
+    expectedRecovery: z.string().max(1000),
+    selectedCaseIds: z.array(z.string().max(64)).max(64).optional(),
+  }),
+  [AFTERLIFE_AGENT_IDS.phoenix]: z.strictObject({
+    repairRequired: z.boolean(),
+    recoveryPlan: boundedTextList,
+    expectedResume: z.string().max(1000),
+  }),
+  [AFTERLIFE_AGENT_IDS.argus]: z.strictObject({
+    verdict: z.enum(['passed', 'failed', 'inconclusive']),
+    evidence: boundedTextList,
+    completedOperations: z.array(z.string().max(200)).max(20),
+  }),
+  [AFTERLIFE_REPAIR_AGENT_IDS.phoenix]: z.strictObject({
+    observedFailure: z.string().max(1000),
+    evidenceBackedExplanation: z.string().max(1200),
+    facts: z.array(repairFactSchema).min(1).max(12),
+    sourceReferences: z
+      .array(
+        z.strictObject({
+          path: z.string().max(240),
+          startLine: z.number().int().positive(),
+          endLine: z.number().int().positive(),
+          symbol: z.string().max(160),
+        })
+      )
+      .min(1)
+      .max(12),
+    strategy: z.string().max(1000),
+    expectedConsequences: z.array(z.string().max(500)).max(12),
+    regressionRequirements: z.array(z.string().max(500)).min(1).max(12),
+    risks: z.array(z.string().max(500)).max(12),
+    confidence: z.number().min(0).max(1),
+    uncertainties: z.array(z.string().max(500)).max(12),
+    verificationRecommendations: z.array(z.string().max(500)).min(1).max(12),
+  }),
+  [AFTERLIFE_REPAIR_AGENT_IDS.argus]: z.strictObject({
+    behavioralVerdict: z.enum(['passed', 'failed', 'inconclusive']),
+    summary: z.string().max(1000),
+    evidenceReferences: z.array(z.string().max(200)).max(32),
+    checkResults: z.array(repairCheckSchema).max(24),
+    residualRisks: z.array(z.string().max(500)).max(12),
+  }),
 };
 
 function validateAgentOutput(agentId: string, content: ModelResponse['content']): void {
@@ -487,7 +469,7 @@ const fixtureResponses: Readonly<Record<string, string>> = {
     sourceReferences: [
       {
         path: 'fixtures/checkout/src/process.ts',
-        startLine: 542,
+        startLine: 540,
         endLine: 542,
         symbol: 'paymentKey',
       },

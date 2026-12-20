@@ -70,43 +70,37 @@ export interface ExecuteRepairWorkflowOptions {
   readonly afterStep?: (stepKey: string) => Promise<void>;
 }
 
-const phoenixSchema = z
-  .object({
-    observedFailure: z.string().max(1000),
-    evidenceBackedExplanation: z.string().max(1200),
-    facts: z
-      .array(
-        z
-          .object({
-            claim: z.string().max(700),
-            evidenceReferences: z.array(z.string().max(200)).min(1).max(12),
-          })
-          .strict()
-      )
-      .min(1)
-      .max(12),
-    sourceReferences: z
-      .array(
-        z
-          .object({
-            path: z.string().max(240),
-            startLine: z.number().int().positive(),
-            endLine: z.number().int().positive(),
-            symbol: z.string().max(160),
-          })
-          .strict()
-      )
-      .min(1)
-      .max(12),
-    strategy: z.string().max(1000),
-    expectedConsequences: z.array(z.string().max(500)).max(12),
-    regressionRequirements: z.array(z.string().max(500)).min(1).max(12),
-    risks: z.array(z.string().max(500)).max(12),
-    confidence: z.number().min(0).max(1),
-    uncertainties: z.array(z.string().max(500)).max(12),
-    verificationRecommendations: z.array(z.string().max(500)).min(1).max(12),
-  })
-  .strict();
+const phoenixSchema = z.strictObject({
+  observedFailure: z.string().max(1000),
+  evidenceBackedExplanation: z.string().max(1200),
+  facts: z
+    .array(
+      z.strictObject({
+        claim: z.string().max(700),
+        evidenceReferences: z.array(z.string().max(200)).min(1).max(12),
+      })
+    )
+    .min(1)
+    .max(12),
+  sourceReferences: z
+    .array(
+      z.strictObject({
+        path: z.string().max(240),
+        startLine: z.number().int().positive(),
+        endLine: z.number().int().positive(),
+        symbol: z.string().max(160),
+      })
+    )
+    .min(1)
+    .max(12),
+  strategy: z.string().max(1000),
+  expectedConsequences: z.array(z.string().max(500)).max(12),
+  regressionRequirements: z.array(z.string().max(500)).min(1).max(12),
+  risks: z.array(z.string().max(500)).max(12),
+  confidence: z.number().min(0).max(1),
+  uncertainties: z.array(z.string().max(500)).max(12),
+  verificationRecommendations: z.array(z.string().max(500)).min(1).max(12),
+});
 
 const checkIds = [
   'revision_identity',
@@ -124,54 +118,44 @@ const checkIds = [
   'ambiguity',
 ] as const;
 
-const argusSchema = z
-  .object({
-    behavioralVerdict: z.enum(['passed', 'failed', 'inconclusive']),
-    summary: z.string().max(1000),
-    evidenceReferences: z.array(z.string().max(200)).max(32),
-    checkResults: z
-      .array(
-        z
-          .object({
-            checkId: z.enum(checkIds),
-            outcome: z.enum(['passed', 'failed', 'inconclusive', 'unavailable']),
-            evidenceReferences: z.array(z.string().max(200)).max(12),
-          })
-          .strict()
-      )
-      .max(24),
-    residualRisks: z.array(z.string().max(500)).max(12),
-  })
-  .strict();
+const argusSchema = z.strictObject({
+  behavioralVerdict: z.enum(['passed', 'failed', 'inconclusive']),
+  summary: z.string().max(1000),
+  evidenceReferences: z.array(z.string().max(200)).max(32),
+  checkResults: z
+    .array(
+      z.strictObject({
+        checkId: z.enum(checkIds),
+        outcome: z.enum(['passed', 'failed', 'inconclusive', 'unavailable']),
+        evidenceReferences: z.array(z.string().max(200)).max(12),
+      })
+    )
+    .max(24),
+  residualRisks: z.array(z.string().max(500)).max(12),
+});
 
-const artifactReferenceSchema = z
-  .object({
-    artifactId: z.string().min(1),
-    logicalReference: z.string().min(1),
-    name: z.string().min(1),
-    digestSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    sizeBytes: z.number().int().nonnegative(),
-  })
-  .strict();
+const artifactReferenceSchema = z.strictObject({
+  artifactId: z.string().min(1),
+  logicalReference: z.string().min(1),
+  name: z.string().min(1),
+  digestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sizeBytes: z.number().int().nonnegative(),
+});
 
-const persistedEvidenceSchema = z
-  .object({
-    evidencePackage: repairEvidencePackageSchema,
-    artifact: artifactReferenceSchema,
-  })
-  .strict();
+const persistedEvidenceSchema = z.strictObject({
+  evidencePackage: repairEvidencePackageSchema,
+  artifact: artifactReferenceSchema,
+});
 
-const candidateEngineSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    executionMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
-    artifactLabel: z.literal('fixture').nullable(),
-    taskId: z.string().uuid(),
-    candidates: z.array(z.record(z.string(), z.unknown())).max(2),
-    modelCallsUsed: z.number().int().nonnegative(),
-    tirionInvocationsUsed: z.number().int().nonnegative(),
-  })
-  .strict();
+const candidateEngineSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  executionMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
+  artifactLabel: z.literal('fixture').nullable(),
+  taskId: z.uuid(),
+  candidates: z.array(z.record(z.string(), z.unknown())).max(2),
+  modelCallsUsed: z.number().int().nonnegative(),
+  tirionInvocationsUsed: z.number().int().nonnegative(),
+});
 
 const toolInputSchema: JsonObject = {
   type: 'object',
@@ -712,8 +696,7 @@ function makePhoenixValidationTool(options: ExecuteRepairWorkflowOptions, task: 
     async execute(args) {
       options.assertLease?.();
       const input = z
-        .object({ phoenixOutput: z.string().min(1).max(16_000) })
-        .strict()
+        .strictObject({ phoenixOutput: z.string().min(1).max(16_000) })
         .parse(omegaToolArguments(args));
       const evidenceStep = options.store.getRepairWorkflowStep(task.taskId, 'evidence.package');
       if (evidenceStep?.status !== 'completed' || evidenceStep.result === null) {
@@ -722,11 +705,10 @@ function makePhoenixValidationTool(options: ExecuteRepairWorkflowOptions, task: 
       const evidence = persistedEvidenceSchema.parse(evidenceStep.result).evidencePackage;
       const validate = (value: unknown) =>
         z
-          .object({
+          .strictObject({
             analysis: phoenixSchema,
             artifact: artifactReferenceSchema,
           })
-          .strict()
           .parse(value);
       const execute = async () => {
         const analysis = validatePhoenixEvidence(
@@ -769,11 +751,10 @@ function readPhoenixAnalysis(store: AfterlifeStore, taskId: string): z.infer<typ
     throw new Error('Validated PHOENIX analysis is unavailable.');
   }
   return z
-    .object({
+    .strictObject({
       analysis: phoenixSchema,
       artifact: artifactReferenceSchema,
     })
-    .strict()
     .parse(step.result).analysis;
 }
 
@@ -822,11 +803,10 @@ function makeCandidateExecutionTool(options: ExecuteRepairWorkflowOptions, task:
       };
       const validateStep = (value: unknown) => {
         const result = z
-          .object({
+          .strictObject({
             engine: z.unknown(),
             artifact: artifactReferenceSchema,
           })
-          .strict()
           .parse(value);
         return { engine: validate(result.engine), artifact: result.artifact };
       };
@@ -1043,8 +1023,7 @@ function makeFinalizeTool(options: ExecuteRepairWorkflowOptions, task: RepairTas
     async execute(args) {
       options.assertLease?.();
       const parsedInput = z
-        .object({ argusOutput: z.string().min(1).max(16_000) })
-        .strict()
+        .strictObject({ argusOutput: z.string().min(1).max(16_000) })
         .parse(omegaToolArguments(args));
       const evidence = readEvidencePackage(options.store, task.taskId);
       const evidenceIntegrity = repairEvidenceIsIntact(evidence);

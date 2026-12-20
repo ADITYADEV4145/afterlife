@@ -75,13 +75,11 @@ const tirionRepairInputSchema = z.object({
   sourceRevision: z.string().min(1),
 });
 
-const phoenixRepairOutputSchema = z
-  .object({
-    repairRequired: z.boolean(),
-    recoveryPlan: z.array(z.string().max(1000)).max(20),
-    expectedResume: z.string(),
-  })
-  .strict();
+const phoenixRepairOutputSchema = z.strictObject({
+  repairRequired: z.boolean(),
+  recoveryPlan: z.array(z.string().max(1000)).max(20),
+  expectedResume: z.string(),
+});
 
 const tirionInspectionInputSchema = z.object({
   executionMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
@@ -119,24 +117,21 @@ function truncateCodePoints(value: string, limit: number): string {
 const sampleArtifactUrl = new URL('../../../fixtures/sample-app/state.json', import.meta.url);
 
 const sampleArtifactSchema = z
-  .object({
+  .strictObject({
     schemaVersion: z.literal(1),
     fixtureId: z.string().min(1),
     invariant: z.string().min(1),
     events: z
       .array(
-        z
-          .object({
-            sequence: z.number().int().positive(),
-            transactionId: z.string().min(1),
-            kind: z.enum(['payment_captured', 'order_committed']),
-            status: z.literal('completed'),
-          })
-          .strict()
+        z.strictObject({
+          sequence: z.number().int().positive(),
+          transactionId: z.string().min(1),
+          kind: z.enum(['payment_captured', 'order_committed']),
+          status: z.literal('completed'),
+        })
       )
       .min(1),
   })
-  .strict()
   .refine(
     (artifact) =>
       new Set(artifact.events.map((event) => event.sequence)).size === artifact.events.length

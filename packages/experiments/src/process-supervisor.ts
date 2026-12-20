@@ -23,65 +23,55 @@ import {
 } from '@afterlife/storage';
 import { z } from 'zod';
 
-const fixtureResponseSchema = z
-  .object({
-    status: z.enum(['completed', 'rejected', 'cancelled', 'failed']),
-    orderId: z.string().nullable(),
-    paymentOperationId: z.string().nullable(),
-    reason: z.string().nullable(),
-  })
-  .strict();
+const fixtureResponseSchema = z.strictObject({
+  status: z.enum(['completed', 'rejected', 'cancelled', 'failed']),
+  orderId: z.string().nullable(),
+  paymentOperationId: z.string().nullable(),
+  reason: z.string().nullable(),
+});
 
 const fixtureMessageSchema = z.discriminatedUnion('type', [
-  z
-    .object({
-      type: z.literal('hello'),
-      fixtureId: z.literal('checkout'),
-      variant: z.enum(['reference', 'seeded_teaching']),
-      experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-      attemptId: z.string().uuid(),
-      ownerToken: z.string().uuid(),
-      pid: z.number().int().positive(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('boundary'),
-      fixtureId: z.literal('checkout'),
-      variant: z.enum(['reference', 'seeded_teaching']),
-      experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-      attemptId: z.string().uuid(),
-      ownerToken: z.string().uuid(),
-      boundaryId: z.string(),
-      pid: z.number().int().positive(),
-      observedAt: z.string().datetime(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('result'),
-      experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-      attemptId: z.string().uuid(),
-      requestId: z.string().min(1),
-      response: fixtureResponseSchema,
-      completedAt: z.string().datetime(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('error'),
-      experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-      attemptId: z.string().uuid(),
-      message: z.string().min(1).max(300),
-      database: z.enum(['app', 'ledger']).optional(),
-      operation: z
-        .string()
-        .regex(/^[a-z][a-z0-9_]{0,99}$/)
-        .optional(),
-      sqliteErrorCode: z.number().int().optional(),
-      sqliteErrorString: z.string().max(300).optional(),
-    })
-    .strict(),
+  z.strictObject({
+    type: z.literal('hello'),
+    fixtureId: z.literal('checkout'),
+    variant: z.enum(['reference', 'seeded_teaching']),
+    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+    attemptId: z.uuid(),
+    ownerToken: z.uuid(),
+    pid: z.number().int().positive(),
+  }),
+  z.strictObject({
+    type: z.literal('boundary'),
+    fixtureId: z.literal('checkout'),
+    variant: z.enum(['reference', 'seeded_teaching']),
+    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+    attemptId: z.uuid(),
+    ownerToken: z.uuid(),
+    boundaryId: z.string(),
+    pid: z.number().int().positive(),
+    observedAt: z.string().datetime(),
+  }),
+  z.strictObject({
+    type: z.literal('result'),
+    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+    attemptId: z.uuid(),
+    requestId: z.string().min(1),
+    response: fixtureResponseSchema,
+    completedAt: z.string().datetime(),
+  }),
+  z.strictObject({
+    type: z.literal('error'),
+    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+    attemptId: z.uuid(),
+    message: z.string().min(1).max(300),
+    database: z.enum(['app', 'ledger']).optional(),
+    operation: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,99}$/)
+      .optional(),
+    sqliteErrorCode: z.number().int().optional(),
+    sqliteErrorString: z.string().max(300).optional(),
+  }),
 ]);
 
 type FixtureMessage = z.infer<typeof fixtureMessageSchema>;

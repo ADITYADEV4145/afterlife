@@ -54,57 +54,47 @@ export interface ExecuteCheckoutExperimentWorkflowOptions {
   readonly resume?: boolean;
 }
 
-const atlasOutputSchema = z
-  .object({
-    observedBehavior: z.string().max(1000),
-    invariants: z.array(z.string().max(1000)).max(20),
-    risks: z.array(z.string().max(1000)).max(20),
-    selectedCaseIds: z
-      .array(z.string().regex(/^[a-f0-9]{64}$/))
-      .max(64)
-      .optional(),
-  })
-  .strict();
+const atlasOutputSchema = z.strictObject({
+  observedBehavior: z.string().max(1000),
+  invariants: z.array(z.string().max(1000)).max(20),
+  risks: z.array(z.string().max(1000)).max(20),
+  selectedCaseIds: z
+    .array(z.string().regex(/^[a-f0-9]{64}$/))
+    .max(64)
+    .optional(),
+});
 
-const chaosOutputSchema = z
-  .object({
-    interruptions: z.array(z.string().max(1000)).max(20),
-    expectedRecovery: z.string().max(1000),
-    selectedCaseIds: z
-      .array(z.string().regex(/^[a-f0-9]{64}$/))
-      .max(64)
-      .optional(),
-  })
-  .strict();
+const chaosOutputSchema = z.strictObject({
+  interruptions: z.array(z.string().max(1000)).max(20),
+  expectedRecovery: z.string().max(1000),
+  selectedCaseIds: z
+    .array(z.string().regex(/^[a-f0-9]{64}$/))
+    .max(64)
+    .optional(),
+});
 
-const validatePlanInputSchema = z
-  .object({
-    atlasOutput: z.string().min(1).max(16_000),
-    callId: z.string().min(1).optional(),
-  })
-  .strict();
+const validatePlanInputSchema = z.strictObject({
+  atlasOutput: z.string().min(1).max(16_000),
+  callId: z.string().min(1).optional(),
+});
 
-const validatedPlanSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    planId: z.string().min(1),
-    planDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    caseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
-    priorityCaseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
-    restoredMandatoryCaseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
-    reasoningSummaryReference: z.string().min(1),
-    selectedPlanReference: z.string().min(1),
-    validatedPlanReference: z.string().min(1).optional(),
-  })
-  .strict();
+const validatedPlanSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  planId: z.string().min(1),
+  planDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  caseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
+  priorityCaseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
+  restoredMandatoryCaseIds: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(64),
+  reasoningSummaryReference: z.string().min(1),
+  selectedPlanReference: z.string().min(1),
+  validatedPlanReference: z.string().min(1).optional(),
+});
 
-const executePlanInputSchema = z
-  .object({
-    validatedPlan: validatedPlanSchema,
-    chaosOutput: z.string().min(1).max(16_000),
-    callId: z.string().min(1).optional(),
-  })
-  .strict();
+const executePlanInputSchema = z.strictObject({
+  validatedPlan: validatedPlanSchema,
+  chaosOutput: z.string().min(1).max(16_000),
+  callId: z.string().min(1).optional(),
+});
 
 function asJsonValue(value: object): JsonValue {
   return JSON.parse(JSON.stringify(value)) as JsonValue;
