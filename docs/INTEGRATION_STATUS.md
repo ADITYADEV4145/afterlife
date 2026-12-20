@@ -33,7 +33,8 @@ The resolutions retained the supervisor and LOKI behavior together. In particula
 | `devin/1797780000-loki-repair-states`  | `737d217e0c9ca6571f4e7e5ac9e612daf65cbd6a` | LOKI mutant matrix plus repair lifecycle/history.                      |
 | `devin/1797790000-phase01-integration` | `2dfab220e13325cbcf589982a4658d04202f29c6` | Accepted merge integration and parallel-universe feature.              |
 
-The documentation-only changes in this branch are intentionally separate from the accepted feature commit. See [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md) for evidence classifications and [VERIFICATION_MATRIX.md](VERIFICATION_MATRIX.md) for the scope of recorded checks.
+The original documentation-only commit on the Phase 01 integration branch was separate from its accepted feature commit. The later Dispatch and public-launch merges added their own implementation and evidence documentation. See [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md) for evidence classifications and [VERIFICATION_MATRIX.md](VERIFICATION_MATRIX.md) for the scope of recorded checks.
+
 ## Dispatch
 
 | Channel               | Implemented path                                                                | Live verification                                                             |
@@ -53,12 +54,12 @@ Request references: [Slack incoming webhooks](https://api.slack.com/messaging/we
 
 ## Public launch integration boundaries
 
-| Integration | Launch behavior | Verification |
-| --- | --- | --- |
-| [Future AGI Omega](https://github.com/future-agi/omega) | Existing `@future-agi/omega-core`, `omega-sdk`, and `omega-memory` packages remain pinned at 1.3.0. The deterministic fixture workflow uses the repository runner; the public browser does not contact Omega. | Local fixture capture only; no live model session or new worker-recovery measurement. |
-| Tirion | The existing guarded [adapter](sponsor-integrations.md) remains in place. The public replay uses a checked-in fixture patch, not a new Tirion invocation. | Live generation unverified. |
-| [SonarQube](https://sonarcloud.io/project/overview?id=ADITYADEV4145_afterlife) | The public recording reports the status returned by its report. Missing quality evidence is not a pass. | Not checked with credentials; no claim about the main gate. |
-| Share Studio and platform composers | LinkedIn share and X intent are available only after explicit review of a non-SAMPLE draft. Nothing publishes automatically. | No credentials, API publishing, automated sends, or live composer workflow were used. |
+| Integration                                                                    | Launch behavior                                                                                                                                                                                               | Verification                                                                          |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [Future AGI Omega](https://github.com/future-agi/omega)                        | Existing `@future-agi/omega-core`, `omega-sdk`, and `omega-memory` packages remain pinned at 1.3.0. The deterministic fixture workflow uses the repository runner; the public browser does not contact Omega. | Local fixture capture only; no live model session or new worker-recovery measurement. |
+| Tirion                                                                         | The existing guarded [adapter](sponsor-integrations.md) remains in place. The public replay uses a checked-in fixture patch, not a new Tirion invocation.                                                     | Live generation unverified.                                                           |
+| [SonarQube](https://sonarcloud.io/project/overview?id=ADITYADEV4145_afterlife) | The public recording reports the status returned by its report. Missing quality evidence is not a pass.                                                                                                       | Not checked with credentials; no claim about the main gate.                           |
+| Share Studio and platform composers                                            | LinkedIn share and X intent are available only after explicit review of a non-SAMPLE draft. Nothing publishes automatically.                                                                                  | No credentials, API publishing, automated sends, or live composer workflow were used. |
 
 The public site is a static workspace and its replay uses saved fixture records; it makes no live
 model or provider request. Public report text is allowlisted. No generated briefing, voice delivery,

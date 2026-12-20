@@ -6,12 +6,12 @@ This runbook lists commands exposed by `apps/cli/src/bin.ts`. The top-level list
 
 ## Evidence labels
 
-| Label             | Use it for                                                                                      | Do not describe it as                             |
-| ----------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `LIVE`            | Explicit workflows that use configured real model/provider integrations.                        | Fixture or replay evidence.                       |
-| `FIXTURE_TEST`    | Local deterministic checkout fixtures, supervisor fixture workers, and LOKI fixture candidates. | A live application result.                        |
+| Label             | Use it for                                                                                         | Do not describe it as                             |
+| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `LIVE`            | Explicit workflows that use configured real model/provider integrations.                           | Fixture or replay evidence.                       |
+| `FIXTURE_TEST`    | Local deterministic checkout fixtures, supervisor fixture workers, and LOKI fixture candidates.    | A live application result.                        |
 | `RECORDED_REPLAY` | A workflow displaying saved responses or captured fixture observations without a new live request. | A new live provider call.                         |
-| `SAMPLE`          | The illustrative web-only `?sample=1` view.                                                     | A run, experiment, campaign, or recovery receipt. |
+| `SAMPLE`          | The illustrative web-only `?sample=1` view.                                                        | A run, experiment, campaign, or recovery receipt. |
 
 The labels remain distinct in output and reports. A supervisor campaign may have a top-level mode and a role-specific run mode; `experiment_campaign` workers always use `FIXTURE_TEST`. The CLI prints that role-specific mode when it differs from the campaign mode.
 
@@ -70,6 +70,7 @@ Both commands operate on fixture evidence; the comparison run is labeled `FIXTUR
 ## Replay sample
 
 Open the web application's explicit `?sample=1` view for the `SAMPLE` label. It is illustrative UI data only; it must not be cited as a provider operation, `FIXTURE_TEST`, `RECORDED_REPLAY`, or recovery evidence. The sample path does not start work.
+
 ## Dispatch demo
 
 1. Run `npm ci`, `npm run typecheck` and `npm run dev -w @afterlife/web`.
@@ -77,6 +78,7 @@ Open the web application's explicit `?sample=1` view for the `SAMPLE` label. It 
 3. Open Dispatch, change its privacy and device controls, and inspect the output before copying. The send test is preview-only and will not contact a recipient.
 4. Preview and download public SVGs in Social, Square, Portrait or Story layouts. The public image does not contain run IDs, repository or incident descriptions.
 5. For recorded local fixture evidence, use the [dashboard setup in README](../README.md) with an existing fixture database. Do not represent sample screenshots or fixture records as live delivery or sponsor results.
+
 ## Public site replay and Share Studio
 
 ### Public replay

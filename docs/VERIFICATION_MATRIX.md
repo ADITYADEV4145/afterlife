@@ -42,7 +42,7 @@ The following test names were included in the recorded passing root unit run at 
 - Missing candidate SonarQube infrastructure and unavailable model credit remain blockers, not passing checks.
 
 Historical live observations are separately recorded in [SPONSOR_FEEDBACK.md](SPONSOR_FEEDBACK.md), and baseline command results are in `/home/ubuntu/baseline/SUMMARY.md`.
- 
+
 ## Dispatch
 
 The Dispatch device-preview inspection is scoped to the Dispatch views in SAMPLE mode; it does not establish visual verification for Observatory views. No new visual checks were run for this combined branch.

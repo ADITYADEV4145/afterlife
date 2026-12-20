@@ -47,6 +47,7 @@ persisted evidence, executes bounded PHOENIX and ARGUS agents through Omega, ver
 regression before candidate repair, and isolates every candidate in a deterministic Git worktree.
 Deterministic policy evaluates measured evidence; agent claims cannot select a verdict. The workflow
 exports a review bundle and patch but never merges a candidate.
+
 ## Scope and related contracts
 
 This document describes the current Phase 01 integration. For more detailed component and data

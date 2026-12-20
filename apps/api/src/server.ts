@@ -352,7 +352,7 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string, env = 
                 Date.now()
               );
             }
-      }
+          }
       return json(response, { received: true });
     }
     if (method === 'POST' && resource === 'runs') {

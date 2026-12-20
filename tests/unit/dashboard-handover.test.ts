@@ -98,6 +98,7 @@ function fixture() {
           ]
         : [],
     listRepairCandidates: () => [],
+    listRepairWorkflowEvents: () => [],
     listExperimentCases: () => [],
     listRecoveryReceipts: (id: string) => (id === repairRun.id ? [receipt] : []),
     listExternalOperations: () => [],
