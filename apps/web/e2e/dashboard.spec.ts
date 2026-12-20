@@ -371,6 +371,14 @@ test('incident filters survive reload and can be restored locally', async ({ pag
   await filter.fill('');
   await page.getByRole('button', { name: 'Restore filters' }).click();
   await expect(filter).toHaveValue('authorization');
+  await filter.fill('payment & severity=critical');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await page.goto('/?sample=1&view=incidents&q=other');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('payment & severity=critical');
+  const restored = new URL(page.url()).searchParams;
+  expect(restored.get('q')).toBe('payment & severity=critical');
+  expect(restored.has('severity')).toBe(false);
   await filter.fill('');
   await page.getByRole('button', { name: 'Save filters' }).click();
   await filter.fill('no matching incident');

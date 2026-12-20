@@ -434,7 +434,11 @@ export function Incidents({
   function savedFilter(restore: boolean) {
     try {
       if (!restore) {
-        localStorage.setItem('afterlife-incident-filters', withFilters('?'));
+        const saved = new URLSearchParams();
+        for (const [key, value] of Object.entries(filters)) {
+          if (value) saved.set(key, value);
+        }
+        localStorage.setItem('afterlife-incident-filters', saved.toString());
         setFeedback('Incident filters saved.');
       } else {
         const previous = localStorage.getItem('afterlife-incident-filters');
