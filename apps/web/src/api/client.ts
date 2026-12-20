@@ -180,7 +180,10 @@ export const api = {
 
   async repairHistory(id: string, signal?: AbortSignal): Promise<RepairHistory | null> {
     const res = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/repair-history`, { signal });
-    if (res.status === 404) return null;
+    if (res.status === 404) {
+      await res.arrayBuffer();
+      return null;
+    }
     const history = await handleResponse(res, repairHistorySchema);
     if (history.runId !== id) {
       throw new ApiError(200, 'Repair history did not match the selected run.');

@@ -146,7 +146,12 @@ function recordResponse(response, view) {
 async function waitForApiQuiet() {
   const deadline = Date.now() + 15_000;
   while (pendingApiRequests.size > 0 || Date.now() - lastApiRequestAt < 400) {
-    if (Date.now() >= deadline) throw new Error('The dashboard API did not become idle.');
+    if (Date.now() >= deadline) {
+      const pending = [...pendingApiRequests]
+        .map((request) => `${request.method()} ${request.url()} (${request.resourceType()})`)
+        .join(', ');
+      throw new Error(`The dashboard API did not become idle. Pending: ${pending}`);
+    }
     await delay(50);
   }
   while (responseTasks.size > 0) await Promise.all([...responseTasks]);
