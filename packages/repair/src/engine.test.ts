@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { AfterlifeStore } from '@afterlife/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -10,11 +10,15 @@ import {
   runDurableStep,
   TIRION_REGRESSION_TEST_PROMPT,
   TIRION_STOP_INSTRUCTIONS,
+  withProtectedFixtureAudit,
 } from './engine.js';
 import { REPAIR_FORBIDDEN_FILES } from './evidence.js';
+import { LOKI_PROTECTED_VERIFICATION_FILES } from './loki.js';
+import { candidateDiffAuditSchema } from './workspace.js';
 
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const directories: string[] = [];
+const projectRoot = resolve(import.meta.dirname, '../../..');
 
 function makeStore() {
   const directory = mkdtempSync(join(tmpdir(), 'afterlife-repair-step-'));
@@ -148,6 +152,34 @@ describe('durable repair steps', () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe('protected fixture audit', () => {
+  it('rejects protected fixture changes and preserves the audit without changes', () => {
+    const candidateRoot = mkdtempSync(join(tmpdir(), 'afterlife-protected-audit-'));
+    directories.push(candidateRoot);
+    for (const path of LOKI_PROTECTED_VERIFICATION_FILES) {
+      const candidatePath = resolve(candidateRoot, path);
+      mkdirSync(dirname(candidatePath), { recursive: true });
+      copyFileSync(resolve(projectRoot, path), candidatePath);
+    }
+    const audit = candidateDiffAuditSchema.parse({
+      accepted: true,
+      changedFiles: [],
+      changedFileCount: 0,
+      diffBytes: 0,
+      diffSha256: 'a'.repeat(64),
+      violations: [],
+      patch: '',
+    });
+
+    expect(withProtectedFixtureAudit(audit, projectRoot, candidateRoot)).toEqual(audit);
+    writeFileSync(resolve(candidateRoot, LOKI_PROTECTED_VERIFICATION_FILES[0]), 'modified');
+    expect(withProtectedFixtureAudit(audit, projectRoot, candidateRoot)).toMatchObject({
+      accepted: false,
+      violations: [`verification_fixture_digest_mismatch:${LOKI_PROTECTED_VERIFICATION_FILES[0]}`],
+    });
   });
 });
 

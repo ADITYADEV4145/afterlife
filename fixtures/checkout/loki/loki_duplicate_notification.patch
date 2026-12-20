@@ -3,9 +3,10 @@ diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts
 +++ b/fixtures/checkout/src/process.ts
 @@ -539,8 +539,8 @@
      const reference = request.variant === 'reference';
-     const paymentKey = reference ? request.intentId : request.requestId;
+-    const paymentKey = reference ? request.intentId : request.requestId;
 -    const orderKey = reference ? request.intentId : request.requestId;
 -    const inventoryKey = reference ? request.intentId : request.requestId;
++    const paymentKey = request.intentId;
 +    const orderKey = request.intentId;
 +    const inventoryKey = request.intentId;
      const confirmationKey = reference ? request.intentId : request.requestId;

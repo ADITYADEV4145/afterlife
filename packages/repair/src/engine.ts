@@ -73,6 +73,24 @@ import { recordRepairCandidateLifecycleState } from './lifecycle.js';
 export const TIRION_STOP_INSTRUCTIONS =
   'Do not run commands or tests; AFTERLIFE runs verification independently. Edit only the allowed files. When your edits are complete, reply DONE and stop.';
 
+export function withProtectedFixtureAudit(
+  audit: CandidateDiffAudit,
+  repoRoot: string,
+  workspacePath: string
+): CandidateDiffAudit {
+  const protectedDifferences = verificationFixtureDigestDifferences(repoRoot, workspacePath);
+  return protectedDifferences.length === 0
+    ? audit
+    : candidateDiffAuditSchema.parse({
+        ...audit,
+        accepted: false,
+        violations: [
+          ...audit.violations,
+          ...protectedDifferences.map((path) => `verification_fixture_digest_mismatch:${path}`),
+        ],
+      });
+}
+
 export const TIRION_REGRESSION_TEST_PROMPT =
   'Create only fixtures/checkout/src/repair-idempotency.regression.test.ts. The test must replay the two-request same-intent scenario, assert exactly one payment/order/inventory/confirmation effect, and fail specifically when the invariant is violated. ' +
   "Import { replaySameIntentRetry } from './regression-harness.js'. Call it with variant 'seeded_teaching' and assert payments, orders, inventoryCommits and confirmations each equal 1. Do not write placeholder or always-passing assertions. " +
@@ -1269,21 +1287,11 @@ async function auditCandidate(
   const execute = async () => {
     assertCandidateWorkspaceIdentity(candidate, input.repoRoot);
     const audit = await inspectCandidateDiff({ candidate, task: input.task });
-    const protectedDifferences = verificationFixtureDigestDifferences(
+    const protectedAudit = withProtectedFixtureAudit(
+      audit,
       input.repoRoot,
       candidate.workspacePath
     );
-    const protectedAudit =
-      protectedDifferences.length === 0
-        ? audit
-        : candidateDiffAuditSchema.parse({
-            ...audit,
-            accepted: false,
-            violations: [
-              ...audit.violations,
-              ...protectedDifferences.map((path) => `verification_fixture_digest_mismatch:${path}`),
-            ],
-          });
     const testPath = resolve(
       candidate.workspacePath,
       'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1297,7 +1305,7 @@ async function auditCandidate(
         audit: candidateDiffAuditSchema.parse({
           ...protectedAudit,
           accepted: false,
-          violations: [...audit.violations, 'regression_test_modified_or_missing'],
+          violations: [...protectedAudit.violations, 'regression_test_modified_or_missing'],
         }),
       };
     }
@@ -1388,23 +1396,11 @@ async function runCandidateVerification(
     })).parse,
     async () => {
       const rawAudit = await inspectCandidateDiff({ candidate, task: input.task });
-      const protectedDifferences = verificationFixtureDigestDifferences(
+      const finalAudit = withProtectedFixtureAudit(
+        rawAudit,
         input.repoRoot,
         candidate.workspacePath
       );
-      const finalAudit =
-        protectedDifferences.length === 0
-          ? rawAudit
-          : candidateDiffAuditSchema.parse({
-              ...rawAudit,
-              accepted: false,
-              violations: [
-                ...rawAudit.violations,
-                ...protectedDifferences.map(
-                  (path) => `verification_fixture_digest_mismatch:${path}`
-                ),
-              ],
-            });
       const testPath = resolve(
         candidate.workspacePath,
         'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1431,23 +1427,11 @@ async function runCandidateVerification(
     },
     async () => {
       const rawAudit = await inspectCandidateDiff({ candidate, task: input.task });
-      const protectedDifferences = verificationFixtureDigestDifferences(
+      const finalAudit = withProtectedFixtureAudit(
+        rawAudit,
         input.repoRoot,
         candidate.workspacePath
       );
-      const finalAudit =
-        protectedDifferences.length === 0
-          ? rawAudit
-          : candidateDiffAuditSchema.parse({
-              ...rawAudit,
-              accepted: false,
-              violations: [
-                ...rawAudit.violations,
-                ...protectedDifferences.map(
-                  (path) => `verification_fixture_digest_mismatch:${path}`
-                ),
-              ],
-            });
       const testPath = resolve(
         candidate.workspacePath,
         'fixtures/checkout/src/repair-idempotency.regression.test.ts'
@@ -1725,7 +1709,7 @@ export async function executeRepairCandidates(
     if (audit === null) {
       const verdict = decideRepairOutcome({
         originIdentified: false,
-        requiredArtifactsAvailable: true,
+        requiredArtifactsAvailable: false,
         sourceRevisionMatches: false,
         scopeOutcome: 'inconclusive',
         baselineRegression: 'not_run',

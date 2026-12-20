@@ -24,7 +24,7 @@
     {
       "id": "loki_duplicate_notification",
       "patchFile": "loki_duplicate_notification.patch",
-      "description": "Uses request identity for confirmation while other effects use intent identity.",
+      "description": "Deduplicates payment, order, and inventory effects by intent while confirmation remains request-keyed.",
       "hypothesis": "Sequential duplicate and concurrent double-submit cases should expose duplicate confirmations under I5.",
       "expectedCases": ["sequential_duplicate", "concurrent_double_submit"],
       "expectedInvariantIds": ["I5"],

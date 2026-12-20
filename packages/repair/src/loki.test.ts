@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +13,7 @@ import {
   verificationFixtureDigestDifferences,
   type LokiCandidateMeasurement,
 } from './loki.js';
-import { candidateWorkspaceMetadataSchema } from './workspace.js';
+import { applyLokiFixturePatch, candidateWorkspaceMetadataSchema } from './workspace.js';
 
 const projectRoot = resolve(import.meta.dirname, '../../..');
 const temporaryRoots: string[] = [];
@@ -80,6 +81,40 @@ describe('LOKI detection matrix', () => {
     expect(manifest.mutants.every((mutant) => mutant.expectedDetectorsAreHypothesis)).toBe(true);
     expect(manifest.mutants.map((mutant) => mutant.patchFile)).toEqual(
       LOKI_CANDIDATE_IDS.map((id) => `${id}.patch`)
+    );
+  });
+
+  it('applies the duplicate-notification mutant cleanly without duplicating other effects', async () => {
+    const candidateRoot = mkdtempSync(resolve(tmpdir(), 'afterlife-loki-patch-'));
+    temporaryRoots.push(candidateRoot);
+    execFileSync('git', ['init', '--quiet', candidateRoot]);
+    const processPath = resolve(candidateRoot, 'fixtures/checkout/src/process.ts');
+    mkdirSync(dirname(processPath), { recursive: true });
+    copyFileSync(resolve(projectRoot, 'fixtures/checkout/src/process.ts'), processPath);
+    const candidate = candidateWorkspaceMetadataSchema.parse({
+      schemaVersion: 1,
+      candidateId: 'a'.repeat(32),
+      taskId: '7c8cc085-7ce3-5e66-a789-4be4df755eac',
+      candidateKind: 'loki_duplicate_notification',
+      fixtureLabel: 'fixture',
+      baselineCommit: 'b'.repeat(40),
+      sourceRevision: 'c'.repeat(40),
+      sourceDigest: 'd'.repeat(64),
+      workspacePath: candidateRoot,
+      allowedFiles: ['fixtures/checkout/src/process.ts'],
+      forbiddenFiles: [],
+      failureFingerprint: 'e'.repeat(64),
+      createdAt: '2026-12-19T12:00:00.000Z',
+    });
+
+    await applyLokiFixturePatch({ candidate, repoRoot: projectRoot });
+
+    const patched = readFileSync(processPath, 'utf8');
+    expect(patched).toContain('const paymentKey = request.intentId;');
+    expect(patched).toContain('const orderKey = request.intentId;');
+    expect(patched).toContain('const inventoryKey = request.intentId;');
+    expect(patched).toContain(
+      'const confirmationKey = reference ? request.intentId : request.requestId;'
     );
   });
 
