@@ -9,3 +9,4 @@ export * from './verification.js';
 export * from './workspace.js';
 export * from './loki-manifest.js';
 export * from './loki.js';
+export { tirionModelRequestsUsed } from './model-request-budget.js';

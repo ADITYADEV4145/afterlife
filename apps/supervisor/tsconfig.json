@@ -9,6 +9,7 @@
   "references": [
     { "path": "../../packages/domain" },
     { "path": "../../packages/integrations" },
+    { "path": "../../packages/repair" },
     { "path": "../../packages/storage" },
     { "path": "../worker" }
   ]

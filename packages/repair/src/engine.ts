@@ -1,12 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {
-  compareCodeUnits,
-  type ExecutionMode,
-  type ExternalOperation,
-  type Run,
-} from '@afterlife/domain';
+import { compareCodeUnits, type ExecutionMode, type Run } from '@afterlife/domain';
 import {
   CHECKOUT_CONTRACT,
   checkoutCampaignPlanFromJson,
@@ -70,6 +65,11 @@ import {
   type RegressionEvidence,
 } from './verification.js';
 import { recordRepairCandidateLifecycleState } from './lifecycle.js';
+import {
+  createRepairOperation as createOperation,
+  runTirionOperation,
+  tirionInvocationsUsed,
+} from './tirion-operations.js';
 
 export const TIRION_STOP_INSTRUCTIONS =
   'Do not run commands or tests; AFTERLIFE runs verification independently. Edit only the allowed files. When your edits are complete, reply DONE and stop.';
@@ -391,43 +391,7 @@ function repairEvidenceIsIntact(evidence: RepairEvidencePackage): boolean {
   );
 }
 
-function createOperation(input: {
-  readonly run: Run;
-  readonly task: RepairTask;
-  readonly logicalKey: string;
-  readonly serviceName: string;
-  readonly operationName: string;
-  readonly payload: Record<string, unknown>;
-}): ExternalOperation {
-  return {
-    id: randomUUID(),
-    schemaVersion: 1,
-    createdAt: new Date().toISOString(),
-    correlationId: input.task.taskId,
-    runId: input.run.id,
-    logicalKey: input.logicalKey,
-    serviceName: input.serviceName,
-    operationName: input.operationName,
-    status: 'planned',
-    attemptNumber: 1,
-    executionMode: input.run.executionMode,
-    payload: input.payload,
-    evidenceReferences: [],
-    sourceRevision: input.run.sourceRevision,
-    configurationHash: input.run.configurationHash,
-  };
-}
-
 export { parseTirionMaxModelRequests };
-
-function tirionInvocationsUsed(input: RepairCandidateEngineOptions): number {
-  return input.store
-    .listExternalOperations(input.run.id)
-    .filter(
-      (operation) =>
-        operation.serviceName === 'tirion' && operation.status !== 'skipped_with_reason'
-    ).length;
-}
 
 function resolveTirionMaxModelRequests(value: number | undefined): number {
   const maxModelRequests =
@@ -436,107 +400,6 @@ function resolveTirionMaxModelRequests(value: number | undefined): number {
     throw new Error('Tirion model request limit must be an integer from 1 to 32.');
   }
   return maxModelRequests;
-}
-
-async function runTirionOperation(input: {
-  readonly options: RepairCandidateEngineOptions;
-  readonly key: string;
-  readonly operationName: string;
-  readonly candidate: CandidateWorkspaceMetadata;
-  readonly prompt: string;
-  readonly promptSections: readonly { readonly name: string; readonly text: string }[];
-}): Promise<{ readonly status: 'completed' | 'failed' | 'ambiguous' | 'unavailable' }> {
-  const maxModelRequests = input.options.tirionMaxModelRequests ?? 8;
-  const promptSections = input.promptSections.map((section) => ({
-    name: section.name,
-    digestSha256: createHash('sha256').update(section.text).digest('hex'),
-  }));
-  const latest = input.options.store.getLatestExternalOperation(input.options.run.id, input.key);
-  if (latest?.status === 'completed') return { status: 'completed' };
-  if (
-    latest !== null &&
-    latest !== undefined &&
-    ['started', 'interrupted', 'unknown', 'failed', 'reconciled'].includes(latest.status)
-  ) {
-    return { status: latest.status === 'failed' ? 'failed' : 'ambiguous' };
-  }
-  if (
-    tirionInvocationsUsed(input.options) >= input.options.task.candidateBudget.maxTirionInvocations
-  ) {
-    return { status: 'unavailable' };
-  }
-  if (input.options.tirionAdapter === undefined) {
-    const skipped = input.options.store.beginExternalOperation(
-      createOperation({
-        run: input.options.run,
-        task: input.options.task,
-        logicalKey: input.key,
-        serviceName: 'tirion',
-        operationName: input.operationName,
-        payload: {
-          candidateId: input.candidate.candidateId,
-          tirionMaxModelRequests: maxModelRequests,
-        },
-      })
-    );
-    if (skipped.disposition === 'started') {
-      input.options.store.transitionExternalOperation(skipped.operation.id, 'skipped_with_reason', {
-        skipReason: 'tirion_adapter_not_configured',
-      });
-    }
-    return { status: 'unavailable' };
-  }
-  const operation = input.options.store.beginExternalOperation(
-    createOperation({
-      run: input.options.run,
-      task: input.options.task,
-      logicalKey: input.key,
-      serviceName: 'tirion',
-      operationName: input.operationName,
-      payload: {
-        candidateId: input.candidate.candidateId,
-        tirionMaxModelRequests: maxModelRequests,
-        evidenceReturnedToTirion: promptSections,
-      },
-    })
-  );
-  if (operation.disposition === 'ambiguous') return { status: 'ambiguous' };
-  if (operation.disposition === 'already_completed') return { status: 'completed' };
-  if (operation.disposition === 'skipped') return { status: 'unavailable' };
-  input.options.assertLease?.();
-  const startedAt = Date.now();
-  const result = await input.options.tirionAdapter.run({
-    workspace: input.candidate.workspacePath,
-    prompt: input.prompt,
-    mode: 'repair',
-    maxModelRequests,
-    allowedTools: ['read_file', 'write_file', 'edit_file'],
-    timeoutMs: 120_000,
-    maxOutputBytes: 512_000,
-    ...(input.options.signal === undefined ? {} : { signal: input.options.signal }),
-  });
-  input.options.assertLease?.();
-  const tirionResult = {
-    classification: result.classification,
-    durationMs: Math.max(0, Date.now() - startedAt),
-    modelRequests: result.modelRequests,
-  };
-  if (result.classification === 'success') {
-    input.options.store.transitionExternalOperation(operation.operation.id, 'completed', {
-      evidenceReferences:
-        result.sessionId === undefined ? [] : [`tirion-session:${result.sessionId}`],
-      payload: { ...operation.operation.payload, tirionResult },
-    });
-    return { status: 'completed' };
-  }
-  input.options.store.transitionExternalOperation(operation.operation.id, 'failed', {
-    failureDetails: {
-      classification: result.classification,
-      exitCode: result.exitCode,
-    },
-    payload: { ...operation.operation.payload, tirionResult },
-  });
-  return { status: 'failed' };
 }
 
 function fixtureVortexUnavailable(): TirionVortexStatus {

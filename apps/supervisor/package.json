@@ -18,6 +18,7 @@
   "dependencies": {
     "@afterlife/domain": "*",
     "@afterlife/integrations": "*",
+    "@afterlife/repair": "*",
     "@afterlife/storage": "*",
     "@afterlife/worker": "*",
     "zod": "^4.6.7"
