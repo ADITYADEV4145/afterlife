@@ -12,103 +12,88 @@ export const experimentOutcomeSchema = z.enum([
 ]);
 export type ExperimentOutcome = z.infer<typeof experimentOutcomeSchema>;
 
-const checkoutRequestSchema = z
-  .object({
-    requestId: z.string().min(1),
-    intentId: z.string().min(1),
-    customerId: z.string().min(1),
-    sku: z.string().min(1),
-    quantity: z.number().int().positive(),
-    status: z.enum(['started', 'completed', 'rejected', 'cancelled', 'failed']),
-    createdAt: z.string().datetime(),
-    completedAt: z.string().datetime().nullable(),
-    response: z
-      .object({
-        status: z.enum(['completed', 'rejected', 'cancelled', 'failed']),
-        orderId: z.string().nullable(),
-        paymentOperationId: z.string().nullable(),
-        reason: z.string().nullable(),
-      })
-      .strict()
-      .nullable(),
-  })
-  .strict();
+const checkoutRequestSchema = z.strictObject({
+  requestId: z.string().min(1),
+  intentId: z.string().min(1),
+  customerId: z.string().min(1),
+  sku: z.string().min(1),
+  quantity: z.number().int().positive(),
+  status: z.enum(['started', 'completed', 'rejected', 'cancelled', 'failed']),
+  createdAt: z.string().datetime(),
+  completedAt: z.string().datetime().nullable(),
+  response: z
+    .strictObject({
+      status: z.enum(['completed', 'rejected', 'cancelled', 'failed']),
+      orderId: z.string().nullable(),
+      paymentOperationId: z.string().nullable(),
+      reason: z.string().nullable(),
+    })
+    .nullable(),
+});
 
-const checkoutPaymentSchema = z
-  .object({
-    paymentOperationId: z.string().min(1),
-    idempotencyKey: z.string().min(1),
-    intentId: z.string().min(1),
-    requestId: z.string().min(1),
-    customerId: z.string().min(1),
-    amountMinor: z.number().int().nonnegative(),
-    currency: z.literal('USD'),
-    status: z.enum(['succeeded', 'failed']),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+const checkoutPaymentSchema = z.strictObject({
+  paymentOperationId: z.string().min(1),
+  idempotencyKey: z.string().min(1),
+  intentId: z.string().min(1),
+  requestId: z.string().min(1),
+  customerId: z.string().min(1),
+  amountMinor: z.number().int().nonnegative(),
+  currency: z.literal('USD'),
+  status: z.enum(['succeeded', 'failed']),
+  createdAt: z.string().datetime(),
+});
 
-const checkoutOrderSchema = z
-  .object({
-    orderId: z.string().min(1),
-    intentId: z.string().min(1),
-    requestId: z.string().min(1),
-    customerId: z.string().min(1),
-    sku: z.string().min(1),
-    quantity: z.number().int().positive(),
-    amountMinor: z.number().int().nonnegative(),
-    status: z.enum(['committed', 'cancelled']),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+const checkoutOrderSchema = z.strictObject({
+  orderId: z.string().min(1),
+  intentId: z.string().min(1),
+  requestId: z.string().min(1),
+  customerId: z.string().min(1),
+  sku: z.string().min(1),
+  quantity: z.number().int().positive(),
+  amountMinor: z.number().int().nonnegative(),
+  status: z.enum(['committed', 'cancelled']),
+  createdAt: z.string().datetime(),
+});
 
-const checkoutInventorySchema = z
-  .object({
-    sku: z.string().min(1),
-    initialUnits: z.number().int().nonnegative(),
-    availableUnits: z.number().int().nonnegative(),
-    committedUnits: z.number().int().nonnegative(),
-    discardedUnits: z.number().int().nonnegative(),
-    restockedUnits: z.number().int().nonnegative(),
-  })
-  .strict();
+const checkoutInventorySchema = z.strictObject({
+  sku: z.string().min(1),
+  initialUnits: z.number().int().nonnegative(),
+  availableUnits: z.number().int().nonnegative(),
+  committedUnits: z.number().int().nonnegative(),
+  discardedUnits: z.number().int().nonnegative(),
+  restockedUnits: z.number().int().nonnegative(),
+});
 
-const checkoutConfirmationSchema = z
-  .object({
-    confirmationId: z.string().min(1),
-    intentId: z.string().min(1),
-    orderId: z.string().min(1),
-    requestId: z.string().min(1),
-    status: z.enum(['queued', 'sent', 'cancelled']),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+const checkoutConfirmationSchema = z.strictObject({
+  confirmationId: z.string().min(1),
+  intentId: z.string().min(1),
+  orderId: z.string().min(1),
+  requestId: z.string().min(1),
+  status: z.enum(['queued', 'sent', 'cancelled']),
+  createdAt: z.string().datetime(),
+});
 
-const checkoutCompensationSchema = z
-  .object({
-    compensationId: z.string().min(1),
-    intentId: z.string().min(1),
-    paymentOperationId: z.string().min(1),
-    amountMinor: z.number().int().nonnegative(),
-    status: z.literal('succeeded'),
-    reason: z.string().min(1),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+const checkoutCompensationSchema = z.strictObject({
+  compensationId: z.string().min(1),
+  intentId: z.string().min(1),
+  paymentOperationId: z.string().min(1),
+  amountMinor: z.number().int().nonnegative(),
+  status: z.literal('succeeded'),
+  reason: z.string().min(1),
+  createdAt: z.string().datetime(),
+});
 
-const checkoutOperationEventSchema = z
-  .object({
-    sequence: z.number().int().nonnegative(),
-    intentId: z.string().min(1),
-    requestId: z.string().min(1),
-    kind: z.string().min(1),
-    boundaryId: z.string().nullable(),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+const checkoutOperationEventSchema = z.strictObject({
+  sequence: z.number().int().nonnegative(),
+  intentId: z.string().min(1),
+  requestId: z.string().min(1),
+  kind: z.string().min(1),
+  boundaryId: z.string().nullable(),
+  createdAt: z.string().datetime(),
+});
 
 export const checkoutSnapshotSchema = z
-  .object({
+  .strictObject({
     snapshotVersion: z.literal(1),
     fixtureId: z.literal('checkout'),
     variant: z.enum(['reference', 'seeded_teaching']),
@@ -128,7 +113,6 @@ export const checkoutSnapshotSchema = z
     capturedAt: z.string().datetime(),
     complete: z.boolean(),
   })
-  .strict()
   .superRefine((snapshot, context) => {
     if (new Set(snapshot.logicalIntentIds).size !== snapshot.logicalIntentIds.length) {
       context.addIssue({

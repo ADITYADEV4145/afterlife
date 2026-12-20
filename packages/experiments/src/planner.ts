@@ -25,16 +25,14 @@ export const schedulingVariantSchema = z.enum([
   'synchronized_before_payment',
 ]);
 
-export const experimentBudgetSchema = z
-  .object({
-    maxUniqueCases: z.number().int().min(1).max(64),
-    maxRepetitions: z.number().int().min(1).max(10),
-    maxConcurrency: z.number().int().min(1).max(4),
-    maxExperimentDurationMs: z.number().int().min(100).max(60_000),
-    maxTotalRunDurationMs: z.number().int().min(1000).max(1_200_000),
-    maxRetainedArtifacts: z.number().int().min(1).max(2048),
-  })
-  .strict();
+export const experimentBudgetSchema = z.strictObject({
+  maxUniqueCases: z.number().int().min(1).max(64),
+  maxRepetitions: z.number().int().min(1).max(10),
+  maxConcurrency: z.number().int().min(1).max(4),
+  maxExperimentDurationMs: z.number().int().min(100).max(60_000),
+  maxTotalRunDurationMs: z.number().int().min(1000).max(1_200_000),
+  maxRetainedArtifacts: z.number().int().min(1).max(2048),
+});
 export type ExperimentBudget = z.infer<typeof experimentBudgetSchema>;
 
 export const DEFAULT_EXPERIMENT_BUDGET: ExperimentBudget = experimentBudgetSchema.parse({
@@ -46,32 +44,28 @@ export const DEFAULT_EXPERIMENT_BUDGET: ExperimentBudget = experimentBudgetSchem
   maxRetainedArtifacts: 1024,
 });
 
-const retryPolicySchema = z
-  .object({
-    maxRecoveryRequests: z.number().int().min(1).max(3),
-    sameIntentAllowed: z.literal(true),
-  })
-  .strict();
+const retryPolicySchema = z.strictObject({
+  maxRecoveryRequests: z.number().int().min(1).max(3),
+  sameIntentAllowed: z.literal(true),
+});
 export type ExperimentRetryPolicy = z.infer<typeof retryPolicySchema>;
 
-export const plannedCheckoutCaseSchema = z
-  .object({
-    experimentId: z.string().regex(/^[a-f0-9]{64}$/),
-    caseDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    caseClass: experimentClassSchema,
-    boundaryId: z.union([z.literal(null), checkoutBoundaryIdSchema]),
-    scenario: experimentScenarioSchema,
-    schedulingVariant: schedulingVariantSchema,
-    seed: z.number().int().nonnegative(),
-    retryPolicy: retryPolicySchema,
-    requestedConcurrency: z.number().int().min(1).max(2),
-    rationale: z.string().min(1).max(500),
-  })
-  .strict();
+export const plannedCheckoutCaseSchema = z.strictObject({
+  experimentId: z.string().regex(/^[a-f0-9]{64}$/),
+  caseDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  caseClass: experimentClassSchema,
+  boundaryId: z.union([z.literal(null), checkoutBoundaryIdSchema]),
+  scenario: experimentScenarioSchema,
+  schedulingVariant: schedulingVariantSchema,
+  seed: z.number().int().nonnegative(),
+  retryPolicy: retryPolicySchema,
+  requestedConcurrency: z.number().int().min(1).max(2),
+  rationale: z.string().min(1).max(500),
+});
 export type PlannedCheckoutCase = z.infer<typeof plannedCheckoutCaseSchema>;
 
 export const checkoutExperimentPlanSchema = z
-  .object({
+  .strictObject({
     planId: z.string().regex(/^[a-f0-9]{64}$/),
     runId: z.string().min(1),
     fixtureId: z.literal('checkout'),
@@ -85,7 +79,6 @@ export const checkoutExperimentPlanSchema = z
     planDigest: z.string().regex(/^[a-f0-9]{64}$/),
     deterministic: z.literal(true),
   })
-  .strict()
   .superRefine((plan, context) => {
     const caseDigests = plan.cases.map((entry) => entry.caseDigest);
     const experimentIds = plan.cases.map((entry) => entry.experimentId);

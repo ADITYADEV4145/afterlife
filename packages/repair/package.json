@@ -20,7 +20,7 @@
     "@afterlife/experiments": "*",
     "@afterlife/integrations": "*",
     "@afterlife/storage": "*",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

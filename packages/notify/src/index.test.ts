@@ -60,6 +60,18 @@ function seedRun(mode: 'live' | 'fixture_test' | 'recorded_replay' = 'fixture_te
 }
 
 describe('notification configuration and digest', () => {
+  it('preserves nested item limit defaults when the section is omitted', () => {
+    expect(reportOptionsSchema.parse({}).itemLimits).toEqual({
+      topIncident: 1,
+      repairs: 5,
+      recovery: 5,
+      quality: 5,
+      needsYou: 5,
+      evidence: 8,
+      limitations: 5,
+    });
+  });
+
   it('validates channels and rejects secret values where environment variable names are required', () => {
     const config = notifyConfigSchema.parse({
       channels: [

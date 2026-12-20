@@ -1930,16 +1930,14 @@ export class AfterlifeStore {
   }
 
   public listActiveExperimentOwnedProcesses(runId: string): ExperimentOwnedProcessRecord[] {
-    const rowSchema = z
-      .object({
-        attemptId: z.string(),
-        pid: z.number().int().positive(),
-        ownerToken: z.string(),
-        executablePath: z.string(),
-        startedAt: z.string(),
-        stoppedAt: z.string().nullable(),
-      })
-      .strict();
+    const rowSchema = z.strictObject({
+      attemptId: z.string(),
+      pid: z.number().int().positive(),
+      ownerToken: z.string(),
+      executablePath: z.string(),
+      startedAt: z.string(),
+      stoppedAt: z.string().nullable(),
+    });
     return this.db
       .prepare(
         `SELECT processes.attempt_id AS attemptId, processes.pid,

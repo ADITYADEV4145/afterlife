@@ -19,7 +19,7 @@ export const reportSectionSchema = z.enum(REPORT_SECTIONS);
 export type ReportSection = z.infer<typeof reportSectionSchema>;
 
 const itemLimitsSchema = z
-  .object({
+  .strictObject({
     topIncident: z.number().int().min(1).max(10).default(1),
     repairs: z.number().int().min(1).max(20).default(5),
     recovery: z.number().int().min(1).max(20).default(5),
@@ -28,60 +28,56 @@ const itemLimitsSchema = z
     evidence: z.number().int().min(1).max(20).default(8),
     limitations: z.number().int().min(1).max(20).default(5),
   })
-  .strict()
-  .default({});
+  .prefault({});
 
-export const reportOptionsSchema = z
-  .object({
-    sections: z
-      .array(reportSectionSchema)
-      .max(REPORT_SECTIONS.length)
-      .default([...REPORT_SECTIONS])
-      .refine((sections) => new Set(sections).size === sections.length, {
-        message: 'Report sections must not contain duplicates.',
-      }),
-    itemLimits: itemLimitsSchema,
-    sendWhen: z.enum(['always', 'violations', 'needs_human', 'repairs_verified']).default('always'),
-    title: z.string().trim().min(1).max(120).optional(),
-    timezone: z
-      .string()
-      .min(1)
-      .max(80)
-      .default('UTC')
-      .refine((timezone) => {
-        try {
-          new Intl.DateTimeFormat('en', { timeZone: timezone });
-          return true;
-        } catch {
-          return false;
-        }
-      }, 'Timezone must be a supported IANA timezone.'),
-    dashboardUrl: z
-      .string()
-      .url()
-      .refine((value) => {
-        try {
-          const url = new URL(value);
-          return (
-            url.username.length === 0 &&
-            url.password.length === 0 &&
-            url.search.length === 0 &&
-            url.hash.length === 0
-          );
-        } catch {
-          return false;
-        }
-      }, 'Dashboard URL must not contain credentials, query parameters, or fragments.')
-      .optional(),
-  })
-  .strict();
+export const reportOptionsSchema = z.strictObject({
+  sections: z
+    .array(reportSectionSchema)
+    .max(REPORT_SECTIONS.length)
+    .default([...REPORT_SECTIONS])
+    .refine((sections) => new Set(sections).size === sections.length, {
+      message: 'Report sections must not contain duplicates.',
+    }),
+  itemLimits: itemLimitsSchema,
+  sendWhen: z.enum(['always', 'violations', 'needs_human', 'repairs_verified']).default('always'),
+  title: z.string().trim().min(1).max(120).optional(),
+  timezone: z
+    .string()
+    .min(1)
+    .max(80)
+    .default('UTC')
+    .refine((timezone) => {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: timezone });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Timezone must be a supported IANA timezone.'),
+  dashboardUrl: z
+    .url()
+    .refine((value) => {
+      try {
+        const url = new URL(value);
+        return (
+          url.username.length === 0 &&
+          url.password.length === 0 &&
+          url.search.length === 0 &&
+          url.hash.length === 0
+        );
+      } catch {
+        return false;
+      }
+    }, 'Dashboard URL must not contain credentials, query parameters, or fragments.')
+    .optional(),
+});
 export type ReportOptions = z.infer<typeof reportOptionsSchema>;
 
 const envNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
 const channelIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
 const phoneSchema = z.string().regex(/^\+\d{6,15}$/);
 const whatsappPhoneSchema = z.string().regex(/^whatsapp:\+\d{6,15}$/);
-const emailSchema = z.string().email();
+const emailSchema = z.email();
 const reportFieldSchema = reportOptionsSchema.optional();
 
 const channelBaseShape = {
@@ -90,57 +86,47 @@ const channelBaseShape = {
   report: reportFieldSchema,
 };
 
-const slackChannelSchema = z
-  .object({
-    ...channelBaseShape,
-    type: z.literal('slack'),
-    webhookUrlEnv: envNameSchema,
-  })
-  .strict();
+const slackChannelSchema = z.strictObject({
+  ...channelBaseShape,
+  type: z.literal('slack'),
+  webhookUrlEnv: envNameSchema,
+});
 
-const discordChannelSchema = z
-  .object({
-    ...channelBaseShape,
-    type: z.literal('discord'),
-    webhookUrlEnv: envNameSchema,
-    username: z.string().trim().min(1).max(80).optional(),
-  })
-  .strict();
+const discordChannelSchema = z.strictObject({
+  ...channelBaseShape,
+  type: z.literal('discord'),
+  webhookUrlEnv: envNameSchema,
+  username: z.string().trim().min(1).max(80).optional(),
+});
 
-const whatsappChannelSchema = z
-  .object({
-    ...channelBaseShape,
-    type: z.literal('whatsapp'),
-    provider: z.literal('twilio'),
-    accountSidEnv: envNameSchema,
-    authTokenEnv: envNameSchema,
-    from: whatsappPhoneSchema,
-    to: z.array(whatsappPhoneSchema).min(1).max(10),
-    apiBaseUrl: z.string().url().default('https://api.twilio.com'),
-  })
-  .strict();
+const whatsappChannelSchema = z.strictObject({
+  ...channelBaseShape,
+  type: z.literal('whatsapp'),
+  provider: z.literal('twilio'),
+  accountSidEnv: envNameSchema,
+  authTokenEnv: envNameSchema,
+  from: whatsappPhoneSchema,
+  to: z.array(whatsappPhoneSchema).min(1).max(10),
+  apiBaseUrl: z.url().default('https://api.twilio.com'),
+});
 
-const imessageChannelSchema = z
-  .object({
-    ...channelBaseShape,
-    type: z.literal('imessage'),
-    to: z
-      .array(z.union([phoneSchema, emailSchema]))
-      .min(1)
-      .max(10),
-  })
-  .strict();
+const imessageChannelSchema = z.strictObject({
+  ...channelBaseShape,
+  type: z.literal('imessage'),
+  to: z
+    .array(z.union([phoneSchema, emailSchema]))
+    .min(1)
+    .max(10),
+});
 
-const emailChannelSchema = z
-  .object({
-    ...channelBaseShape,
-    type: z.literal('email'),
-    smtpUrlEnv: envNameSchema,
-    from: emailSchema,
-    to: z.array(emailSchema).min(1).max(20),
-    attachFullReport: z.boolean().default(false),
-  })
-  .strict();
+const emailChannelSchema = z.strictObject({
+  ...channelBaseShape,
+  type: z.literal('email'),
+  smtpUrlEnv: envNameSchema,
+  from: emailSchema,
+  to: z.array(emailSchema).min(1).max(20),
+  attachFullReport: z.boolean().default(false),
+});
 
 export const notifyChannelSchema = z.discriminatedUnion('type', [
   slackChannelSchema,
@@ -152,10 +138,9 @@ export const notifyChannelSchema = z.discriminatedUnion('type', [
 export type NotifyChannel = z.infer<typeof notifyChannelSchema>;
 
 export const notifyConfigSchema = z
-  .object({
+  .strictObject({
     channels: z.array(notifyChannelSchema).max(40).default([]),
   })
-  .strict()
   .superRefine((value, context) => {
     const seen = new Set<string>();
     value.channels.forEach((channel, index) => {

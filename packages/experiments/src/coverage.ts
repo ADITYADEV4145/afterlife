@@ -62,68 +62,56 @@ export interface CoverageMatrix {
 
 const coverageCountSchema = z.number().int().nonnegative();
 
-export const coverageMatrixSchema = z
-  .object({
-    formula: z
-      .object({
-        boundaryCoverage: z.literal(
-          'unique observed declared boundaries / declared reachable boundaries'
-        ),
-        experimentCompletion: z.literal('completed unique cases / planned unique cases'),
-        invariantOutcomeCounts: z.literal(
-          'evaluations across persisted attempts, including repetitions'
-        ),
-      })
-      .strict(),
-    boundaries: z
-      .object({
-        declared: z.array(z.string()),
-        reachable: z.array(z.string()),
-        attempted: z.array(z.string()),
-        observed: z.array(z.string()),
-        unreachable: z.array(z.string()),
-        coverage: z.number().min(0).max(1),
-      })
-      .strict(),
-    experiments: z
-      .object({
-        uniqueCases: coverageCountSchema,
-        attempts: coverageCountSchema,
-        completedCases: coverageCountSchema,
-        passedCases: coverageCountSchema,
-        violatedCases: coverageCountSchema,
-        inconclusiveCases: coverageCountSchema,
-        unreachableCases: coverageCountSchema,
-        unattemptedCases: coverageCountSchema,
-        confirmedViolations: coverageCountSchema,
-        completedAttempts: coverageCountSchema,
-        passedAttempts: coverageCountSchema,
-        violatedAttempts: coverageCountSchema,
-        inconclusiveAttempts: coverageCountSchema,
-        infrastructureFailures: coverageCountSchema,
-        repetitions: coverageCountSchema,
-      })
-      .strict(),
-    recovery: z
-      .object({
-        plannedInterruptionCases: coverageCountSchema,
-        attemptedInterruptionCases: coverageCountSchema,
-        recoveredAttempts: coverageCountSchema,
-        unrecoveredAttempts: coverageCountSchema,
-        workerInterruptedAttempts: coverageCountSchema,
-        recoveryViolations: coverageCountSchema,
-      })
-      .strict(),
-    invariants: z
-      .object({
-        passed: coverageCountSchema,
-        violated: coverageCountSchema,
-        inconclusive: coverageCountSchema,
-        notApplicable: coverageCountSchema,
-      })
-      .strict(),
-  })
-  .strict();
+export const coverageMatrixSchema = z.strictObject({
+  formula: z.strictObject({
+    boundaryCoverage: z.literal(
+      'unique observed declared boundaries / declared reachable boundaries'
+    ),
+    experimentCompletion: z.literal('completed unique cases / planned unique cases'),
+    invariantOutcomeCounts: z.literal(
+      'evaluations across persisted attempts, including repetitions'
+    ),
+  }),
+  boundaries: z.strictObject({
+    declared: z.array(z.string()),
+    reachable: z.array(z.string()),
+    attempted: z.array(z.string()),
+    observed: z.array(z.string()),
+    unreachable: z.array(z.string()),
+    coverage: z.number().min(0).max(1),
+  }),
+  experiments: z.strictObject({
+    uniqueCases: coverageCountSchema,
+    attempts: coverageCountSchema,
+    completedCases: coverageCountSchema,
+    passedCases: coverageCountSchema,
+    violatedCases: coverageCountSchema,
+    inconclusiveCases: coverageCountSchema,
+    unreachableCases: coverageCountSchema,
+    unattemptedCases: coverageCountSchema,
+    confirmedViolations: coverageCountSchema,
+    completedAttempts: coverageCountSchema,
+    passedAttempts: coverageCountSchema,
+    violatedAttempts: coverageCountSchema,
+    inconclusiveAttempts: coverageCountSchema,
+    infrastructureFailures: coverageCountSchema,
+    repetitions: coverageCountSchema,
+  }),
+  recovery: z.strictObject({
+    plannedInterruptionCases: coverageCountSchema,
+    attemptedInterruptionCases: coverageCountSchema,
+    recoveredAttempts: coverageCountSchema,
+    unrecoveredAttempts: coverageCountSchema,
+    workerInterruptedAttempts: coverageCountSchema,
+    recoveryViolations: coverageCountSchema,
+  }),
+  invariants: z.strictObject({
+    passed: coverageCountSchema,
+    violated: coverageCountSchema,
+    inconclusive: coverageCountSchema,
+    notApplicable: coverageCountSchema,
+  }),
+});
 
 export function buildCoverageMatrix(input: {
   readonly declaredBoundaries: readonly { id: CheckoutBoundaryId; reachable: boolean }[];

@@ -58,35 +58,31 @@ export interface CandidateCommandResult {
   readonly outputExceeded: boolean;
 }
 
-export const candidateWorkspaceMetadataSchema = z
-  .object({
-    schemaVersion: z.literal(1),
-    candidateId: z.string().regex(/^[a-f0-9]{32}$/),
-    taskId: z.string().uuid(),
-    candidateKind: z.enum(['good', 'bad']),
-    fixtureLabel: z.literal('fixture').nullable(),
-    baselineCommit: z.string().regex(/^[a-f0-9]{40}$/),
-    sourceRevision: z.string().regex(/^[a-f0-9]{40}$/),
-    sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    workspacePath: z.string().min(1),
-    allowedFiles: z.array(z.string().min(1)).max(20),
-    forbiddenFiles: z.array(z.string().min(1)).max(128),
-    failureFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-    createdAt: z.string().datetime(),
-  })
-  .strict();
+export const candidateWorkspaceMetadataSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  candidateId: z.string().regex(/^[a-f0-9]{32}$/),
+  taskId: z.uuid(),
+  candidateKind: z.enum(['good', 'bad']),
+  fixtureLabel: z.literal('fixture').nullable(),
+  baselineCommit: z.string().regex(/^[a-f0-9]{40}$/),
+  sourceRevision: z.string().regex(/^[a-f0-9]{40}$/),
+  sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  workspacePath: z.string().min(1),
+  allowedFiles: z.array(z.string().min(1)).max(20),
+  forbiddenFiles: z.array(z.string().min(1)).max(128),
+  failureFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  createdAt: z.string().datetime(),
+});
 
-export const candidateDiffAuditSchema = z
-  .object({
-    accepted: z.boolean(),
-    changedFiles: z.array(z.string().min(1)).max(20),
-    changedFileCount: z.number().int().nonnegative(),
-    diffBytes: z.number().int().nonnegative(),
-    diffSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    violations: z.array(z.string().min(1)),
-    patch: z.string().max(300_000),
-  })
-  .strict();
+export const candidateDiffAuditSchema = z.strictObject({
+  accepted: z.boolean(),
+  changedFiles: z.array(z.string().min(1)).max(20),
+  changedFileCount: z.number().int().nonnegative(),
+  diffBytes: z.number().int().nonnegative(),
+  diffSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  violations: z.array(z.string().min(1)),
+  patch: z.string().max(300_000),
+});
 
 function candidateIdFor(taskId: string, kind: FixtureCandidateKind): string {
   return createHash('sha256').update(`${taskId}|${kind}`).digest('hex').slice(0, 32);

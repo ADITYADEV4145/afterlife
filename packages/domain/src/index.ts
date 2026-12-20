@@ -66,71 +66,61 @@ const sha256DigestSchema = z
   .regex(/^[a-fA-F0-9]{64}$/, 'Must be a 64-character hex SHA-256 digest');
 
 // Base persisted record schema helper
-const baseRecordSchema = z
-  .object({
-    id: z.string().min(1),
-    schemaVersion: z.literal(1),
-    createdAt: z.string().datetime(), // ISO UTC timestamp
-    updatedAt: z.string().datetime().optional(),
-    correlationId: z.string().min(1),
-  })
-  .strict();
+const baseRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  schemaVersion: z.literal(1),
+  createdAt: z.string().datetime(), // ISO UTC timestamp
+  updatedAt: z.string().datetime().optional(),
+  correlationId: z.string().min(1),
+});
 
 // 1. Project (removed executionMode and attemptNumber)
-export const projectSchema = baseRecordSchema
-  .extend({
-    name: z.string().min(1),
-    description: z.string().optional(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const projectSchema = baseRecordSchema.extend({
+  name: z.string().min(1),
+  description: z.string().optional(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type Project = z.infer<typeof projectSchema>;
 
 // 2. Run
-export const runSchema = baseRecordSchema
-  .extend({
-    projectId: z.string().min(1),
-    status: runStatusSchema,
-    executionMode: executionModeSchema,
-    sequenceNumber: z.number().int().nonnegative(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-    metadata: z.record(z.string(), z.unknown()).default({}),
-  })
-  .strict();
+export const runSchema = baseRecordSchema.extend({
+  projectId: z.string().min(1),
+  status: runStatusSchema,
+  executionMode: executionModeSchema,
+  sequenceNumber: z.number().int().nonnegative(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+});
 export type Run = z.infer<typeof runSchema>;
 
 // 3. WorkflowCheckpoint
-export const workflowCheckpointSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    sequenceNumber: z.number().int().nonnegative(),
-    nodeId: z.string().min(1),
-    stateData: z.record(z.string(), z.unknown()),
-    completedNodes: z.array(z.string()),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const workflowCheckpointSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  sequenceNumber: z.number().int().nonnegative(),
+  nodeId: z.string().min(1),
+  stateData: z.record(z.string(), z.unknown()),
+  completedNodes: z.array(z.string()),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type WorkflowCheckpoint = z.infer<typeof workflowCheckpointSchema>;
 
 // 4. AgentIdentity
-export const agentIdentitySchema = baseRecordSchema
-  .extend({
-    name: z.string().min(1),
-    role: z.string().min(1),
-    provider: z.string().min(1),
-    model: z.string().min(1),
-    capabilities: z.array(z.string()),
-  })
-  .strict();
+export const agentIdentitySchema = baseRecordSchema.extend({
+  name: z.string().min(1),
+  role: z.string().min(1),
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  capabilities: z.array(z.string()),
+});
 export type AgentIdentity = z.infer<typeof agentIdentitySchema>;
 
 // 5. AgentInvocation
@@ -143,62 +133,50 @@ export const agentInvocationStatusSchema = z.enum([
 export type AgentInvocationStatus = z.infer<typeof agentInvocationStatusSchema>;
 
 export const agentInvocationOutcomeSchema = z.discriminatedUnion('outcome', [
-  z
-    .object({
-      outcome: z.literal('initiated'),
-      tokenUsage: z
-        .object({
-          promptTokens: z.number().int().nonnegative(),
-          completionTokens: z.number().int().nonnegative(),
-          totalTokens: z.number().int().nonnegative(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('completed'),
-      outputDigest: sha256DigestSchema.optional(),
-      tokenUsage: z
-        .object({
-          promptTokens: z.number().int().nonnegative(),
-          completionTokens: z.number().int().nonnegative(),
-          totalTokens: z.number().int().nonnegative(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('failed'),
-      errorCode: z.string().min(1).max(80),
-      message: z.string().min(1).max(300),
-      tokenUsage: z
-        .object({
-          promptTokens: z.number().int().nonnegative(),
-          completionTokens: z.number().int().nonnegative(),
-          totalTokens: z.number().int().nonnegative(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('timed_out'),
-      reason: z.string().min(1).max(300),
-      tokenUsage: z
-        .object({
-          promptTokens: z.number().int().nonnegative(),
-          completionTokens: z.number().int().nonnegative(),
-          totalTokens: z.number().int().nonnegative(),
-        })
-        .strict()
-        .optional(),
-    })
-    .strict(),
+  z.strictObject({
+    outcome: z.literal('initiated'),
+    tokenUsage: z
+      .strictObject({
+        promptTokens: z.number().int().nonnegative(),
+        completionTokens: z.number().int().nonnegative(),
+        totalTokens: z.number().int().nonnegative(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    outcome: z.literal('completed'),
+    outputDigest: sha256DigestSchema.optional(),
+    tokenUsage: z
+      .strictObject({
+        promptTokens: z.number().int().nonnegative(),
+        completionTokens: z.number().int().nonnegative(),
+        totalTokens: z.number().int().nonnegative(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    outcome: z.literal('failed'),
+    errorCode: z.string().min(1).max(80),
+    message: z.string().min(1).max(300),
+    tokenUsage: z
+      .strictObject({
+        promptTokens: z.number().int().nonnegative(),
+        completionTokens: z.number().int().nonnegative(),
+        totalTokens: z.number().int().nonnegative(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    outcome: z.literal('timed_out'),
+    reason: z.string().min(1).max(300),
+    tokenUsage: z
+      .strictObject({
+        promptTokens: z.number().int().nonnegative(),
+        completionTokens: z.number().int().nonnegative(),
+        totalTokens: z.number().int().nonnegative(),
+      })
+      .optional(),
+  }),
 ]);
 export type AgentInvocationOutcome = z.infer<typeof agentInvocationOutcomeSchema>;
 
@@ -215,19 +193,17 @@ export const agentInvocationSchema = baseRecordSchema
     inputDigest: sha256DigestSchema,
     outputDigest: sha256DigestSchema.optional(),
     tokenUsage: z
-      .object({
+      .strictObject({
         promptTokens: z.number().int().nonnegative(),
         completionTokens: z.number().int().nonnegative(),
         totalTokens: z.number().int().nonnegative(),
       })
-      .strict()
       .optional(),
     outcome: agentInvocationOutcomeSchema,
     evidenceReferences: z.array(z.string()).default([]),
     prompt: z.never().optional(),
     response: z.never().optional(),
   })
-  .strict()
   .superRefine((data, ctx) => {
     if (data.status !== data.outcome.outcome) {
       ctx.addIssue({
@@ -240,180 +216,152 @@ export const agentInvocationSchema = baseRecordSchema
 export type AgentInvocation = z.infer<typeof agentInvocationSchema>;
 
 // 6. AgentHandoff
-export const agentHandoffSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    fromAgentId: z.string().min(1),
-    toAgentId: z.string().min(1),
-    contextDigest: sha256DigestSchema,
-    contextReferences: z.array(z.string()).default([]),
-    parentInvocationId: z.string().min(1).optional(),
-    reason: z.string().min(1).max(300),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const agentHandoffSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  fromAgentId: z.string().min(1),
+  toAgentId: z.string().min(1),
+  contextDigest: sha256DigestSchema,
+  contextReferences: z.array(z.string()).default([]),
+  parentInvocationId: z.string().min(1).optional(),
+  reason: z.string().min(1).max(300),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type AgentHandoff = z.infer<typeof agentHandoffSchema>;
 
 // 7. ExperimentPlan
-export const experimentPlanSchema = baseRecordSchema
-  .extend({
-    projectId: z.string().min(1),
-    name: z.string().min(1),
-    hypothesis: z.string().min(1),
-    targetSubsystem: z.string().min(1),
-    injectionParameters: z.record(z.string(), z.unknown()),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const experimentPlanSchema = baseRecordSchema.extend({
+  projectId: z.string().min(1),
+  name: z.string().min(1),
+  hypothesis: z.string().min(1),
+  targetSubsystem: z.string().min(1),
+  injectionParameters: z.record(z.string(), z.unknown()),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type ExperimentPlan = z.infer<typeof experimentPlanSchema>;
 
 // 8. Experiment
 export const experimentStatusSchema = z.enum(['planned', 'running', 'completed', 'aborted']);
 export type ExperimentStatus = z.infer<typeof experimentStatusSchema>;
 
-export const experimentSchema = baseRecordSchema
-  .extend({
-    planId: z.string().min(1),
-    runId: z.string().min(1),
-    status: experimentStatusSchema,
-    statusDetails: z.string().optional(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const experimentSchema = baseRecordSchema.extend({
+  planId: z.string().min(1),
+  runId: z.string().min(1),
+  status: experimentStatusSchema,
+  statusDetails: z.string().optional(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type Experiment = z.infer<typeof experimentSchema>;
 
 // 9. ExperimentAttempt
 export const experimentAttemptOutcomeSchema = z.discriminatedUnion('outcome', [
-  z
-    .object({
-      outcome: z.literal('success'),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('failure'),
-      errorCode: z.string().min(1),
-      message: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('interrupted'),
-      reason: z.string().min(1),
-    })
-    .strict(),
+  z.strictObject({
+    outcome: z.literal('success'),
+  }),
+  z.strictObject({
+    outcome: z.literal('failure'),
+    errorCode: z.string().min(1),
+    message: z.string().min(1),
+  }),
+  z.strictObject({
+    outcome: z.literal('interrupted'),
+    reason: z.string().min(1),
+  }),
 ]);
 export type ExperimentAttemptOutcome = z.infer<typeof experimentAttemptOutcomeSchema>;
 
-export const experimentAttemptSchema = baseRecordSchema
-  .extend({
-    experimentId: z.string().min(1),
-    attemptNumber: z.number().int().positive(),
-    outcomeResult: experimentAttemptOutcomeSchema,
-    durationMs: z.number().int().nonnegative(),
-    executionMode: executionModeSchema,
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const experimentAttemptSchema = baseRecordSchema.extend({
+  experimentId: z.string().min(1),
+  attemptNumber: z.number().int().positive(),
+  outcomeResult: experimentAttemptOutcomeSchema,
+  durationMs: z.number().int().nonnegative(),
+  executionMode: executionModeSchema,
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type ExperimentAttempt = z.infer<typeof experimentAttemptSchema>;
 
 // 10. Observation
-export const observationSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    source: z.string().min(1),
-    metricName: z.string().min(1),
-    value: z.number(),
-    dimensions: z.record(z.string(), z.string()).default({}),
-    capturedAt: z.string().datetime(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const observationSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  source: z.string().min(1),
+  metricName: z.string().min(1),
+  value: z.number(),
+  dimensions: z.record(z.string(), z.string()).default({}),
+  capturedAt: z.string().datetime(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type Observation = z.infer<typeof observationSchema>;
 
 // 11. Invariant
-export const invariantSchema = baseRecordSchema
-  .extend({
-    projectId: z.string().min(1),
-    name: z.string().min(1),
-    expression: z.string().min(1),
-    severity: z.enum(['low', 'medium', 'high', 'critical']),
-  })
-  .strict();
+export const invariantSchema = baseRecordSchema.extend({
+  projectId: z.string().min(1),
+  name: z.string().min(1),
+  expression: z.string().min(1),
+  severity: z.enum(['low', 'medium', 'high', 'critical']),
+});
 export type Invariant = z.infer<typeof invariantSchema>;
 
 // 12. InvariantEvaluation
 export const invariantEvaluationOutcomeSchema = z.discriminatedUnion('outcome', [
-  z
-    .object({
-      outcome: z.literal('satisfied'),
-      evidenceReferences: z.array(z.string()),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('violated'),
-      evidenceReferences: z.array(z.string()),
-      violationDetails: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('indeterminate'),
-      reason: z.string().min(1),
-    })
-    .strict(),
+  z.strictObject({
+    outcome: z.literal('satisfied'),
+    evidenceReferences: z.array(z.string()),
+  }),
+  z.strictObject({
+    outcome: z.literal('violated'),
+    evidenceReferences: z.array(z.string()),
+    violationDetails: z.string().min(1),
+  }),
+  z.strictObject({
+    outcome: z.literal('indeterminate'),
+    reason: z.string().min(1),
+  }),
 ]);
 export type InvariantEvaluationOutcome = z.infer<typeof invariantEvaluationOutcomeSchema>;
 
-export const invariantEvaluationSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    invariantId: z.string().min(1),
-    evaluationOutcome: invariantEvaluationOutcomeSchema,
-    sequenceNumber: z.number().int().nonnegative(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const invariantEvaluationSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  invariantId: z.string().min(1),
+  evaluationOutcome: invariantEvaluationOutcomeSchema,
+  sequenceNumber: z.number().int().nonnegative(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type InvariantEvaluation = z.infer<typeof invariantEvaluationSchema>;
 
 // 13. Failure
-export const failureSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    component: z.string().min(1),
-    errorType: z.string().min(1),
-    message: z.string().min(1),
-    stackTrace: z.string().optional(),
-    structuredDetails: z.record(z.string(), z.unknown()),
-    evidenceReferences: z.array(z.string()),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const failureSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  component: z.string().min(1),
+  errorType: z.string().min(1),
+  message: z.string().min(1),
+  stackTrace: z.string().optional(),
+  structuredDetails: z.record(z.string(), z.unknown()),
+  evidenceReferences: z.array(z.string()),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type Failure = z.infer<typeof failureSchema>;
 
 // 14. RepairCandidate
@@ -426,21 +374,19 @@ export const repairCandidateStatusSchema = z.enum([
 ]);
 export type RepairCandidateStatus = z.infer<typeof repairCandidateStatusSchema>;
 
-export const repairCandidateSchema = baseRecordSchema
-  .extend({
-    failureId: z.string().min(1),
-    runId: z.string().min(1),
-    status: repairCandidateStatusSchema,
-    patchContent: z.string(),
-    rationale: z.string().min(1),
-    confidenceScore: z.number().min(0).max(1),
-    agentId: z.string().min(1),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const repairCandidateSchema = baseRecordSchema.extend({
+  failureId: z.string().min(1),
+  runId: z.string().min(1),
+  status: repairCandidateStatusSchema,
+  patchContent: z.string(),
+  rationale: z.string().min(1),
+  confidenceScore: z.number().min(0).max(1),
+  agentId: z.string().min(1),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type RepairCandidate = z.infer<typeof repairCandidateSchema>;
 
 // 15. QualityAnalysis
@@ -458,7 +404,7 @@ export const notificationDeliveryStatusSchema = z.enum(['sending', 'sent', 'fail
 export type NotificationDeliveryStatus = z.infer<typeof notificationDeliveryStatusSchema>;
 
 export const notificationDeliverySchema = z
-  .object({
+  .strictObject({
     runId: z.string().min(1),
     channelId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
     reportDigest: sha256DigestSchema,
@@ -473,7 +419,6 @@ export const notificationDeliverySchema = z
       .regex(/^[a-z0-9_]{1,80}$/)
       .optional(),
   })
-  .strict()
   .superRefine((delivery, context) => {
     if (delivery.status === 'sent' && delivery.sentAt === undefined) {
       context.addIssue({
@@ -506,95 +451,81 @@ export const notificationDeliverySchema = z
   });
 export type NotificationDelivery = z.infer<typeof notificationDeliverySchema>;
 
-export const qualityAnalysisSchema = baseRecordSchema
-  .extend({
-    projectId: z.string().min(1),
-    runId: z.string().min(1),
-    sonarProjectKey: z.string().min(1),
-    applicationStatus: qualityStatusSchema,
-    sonarGateValue: z.string().optional(),
-    metrics: z.record(z.string(), z.number()),
-    issuesCount: z.number().int().nonnegative(),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const qualityAnalysisSchema = baseRecordSchema.extend({
+  projectId: z.string().min(1),
+  runId: z.string().min(1),
+  sonarProjectKey: z.string().min(1),
+  applicationStatus: qualityStatusSchema,
+  sonarGateValue: z.string().optional(),
+  metrics: z.record(z.string(), z.number()),
+  issuesCount: z.number().int().nonnegative(),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type QualityAnalysis = z.infer<typeof qualityAnalysisSchema>;
 
 // 16. VerificationResult
 export const verificationResultOutcomeSchema = z.discriminatedUnion('outcome', [
-  z
-    .object({
-      outcome: z.literal('passed'),
-      verificationStatus: z.literal('passed'),
-      evidenceReferences: z.array(z.string()),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('failed'),
-      verificationStatus: z.literal('failed'),
-      failureReason: z.string().min(1),
-      evidenceReferences: z.array(z.string()),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('inconclusive'),
-      verificationStatus: z.literal('inconclusive'),
-      reason: z.string().min(1),
-    })
-    .strict(),
-  z
-    .object({
-      outcome: z.literal('unavailable'),
-      verificationStatus: z.literal('unavailable'),
-      reason: z.string().min(1),
-    })
-    .strict(),
+  z.strictObject({
+    outcome: z.literal('passed'),
+    verificationStatus: z.literal('passed'),
+    evidenceReferences: z.array(z.string()),
+  }),
+  z.strictObject({
+    outcome: z.literal('failed'),
+    verificationStatus: z.literal('failed'),
+    failureReason: z.string().min(1),
+    evidenceReferences: z.array(z.string()),
+  }),
+  z.strictObject({
+    outcome: z.literal('inconclusive'),
+    verificationStatus: z.literal('inconclusive'),
+    reason: z.string().min(1),
+  }),
+  z.strictObject({
+    outcome: z.literal('unavailable'),
+    verificationStatus: z.literal('unavailable'),
+    reason: z.string().min(1),
+  }),
 ]);
 export type VerificationResultOutcome = z.infer<typeof verificationResultOutcomeSchema>;
 
-export const verificationResultSchema = baseRecordSchema
-  .extend({
-    repairCandidateId: z.string().min(1),
-    runId: z.string().min(1),
-    verificationOutcome: verificationResultOutcomeSchema,
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const verificationResultSchema = baseRecordSchema.extend({
+  repairCandidateId: z.string().min(1),
+  runId: z.string().min(1),
+  verificationOutcome: verificationResultOutcomeSchema,
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type VerificationResult = z.infer<typeof verificationResultSchema>;
 
 // 17. Artifact
-export const artifactSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    version: z.number().int().positive(),
-    name: z
-      .string()
-      .min(1)
-      .max(255)
-      .refine((name) => name !== '.' && name !== '..' && !/[\\/]/.test(name)),
-    contentType: z.string().min(1),
-    sizeBytes: z.number().int().nonnegative(),
-    digestSha256: sha256DigestSchema,
-    logicalReference: z
-      .string()
-      .regex(
-        /^artifact:[a-zA-Z0-9_-]+$/,
-        'Must be an opaque reference like artifact:<safe-id> without path separators'
-      ),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-  })
-  .strict();
+export const artifactSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  version: z.number().int().positive(),
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((name) => name !== '.' && name !== '..' && !/[\\/]/.test(name)),
+  contentType: z.string().min(1),
+  sizeBytes: z.number().int().nonnegative(),
+  digestSha256: sha256DigestSchema,
+  logicalReference: z
+    .string()
+    .regex(
+      /^artifact:[a-zA-Z0-9_-]+$/,
+      'Must be an opaque reference like artifact:<safe-id> without path separators'
+    ),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+});
 export type Artifact = z.infer<typeof artifactSchema>;
 
 // 18. ExternalOperation
@@ -615,7 +546,6 @@ export const externalOperationSchema = baseRecordSchema
     sourceRevision: z.string().min(1),
     configurationHash: sha256DigestSchema,
   })
-  .strict()
   .superRefine((data, ctx) => {
     if (data.status === 'skipped_with_reason') {
       if (
@@ -643,37 +573,33 @@ export const externalOperationSchema = baseRecordSchema
 export type ExternalOperation = z.infer<typeof externalOperationSchema>;
 
 // 19. RunEvent
-export const runEventSchema = baseRecordSchema
-  .extend({
-    runId: z.string().min(1),
-    sequenceNumber: z.number().int().nonnegative(),
-    eventType: z.string().min(1),
-    agentId: z.string().optional(),
-    operationId: z.string().optional(),
-    payload: z.record(z.string(), z.unknown()),
-    sourceRevision: z.string().min(1),
-    configurationHash: sha256DigestSchema,
-    executionMode: executionModeSchema,
-    attemptNumber: z.number().int().positive(),
-    evidenceReferences: z.array(z.string()).default([]),
-  })
-  .strict();
+export const runEventSchema = baseRecordSchema.extend({
+  runId: z.string().min(1),
+  sequenceNumber: z.number().int().nonnegative(),
+  eventType: z.string().min(1),
+  agentId: z.string().optional(),
+  operationId: z.string().optional(),
+  payload: z.record(z.string(), z.unknown()),
+  sourceRevision: z.string().min(1),
+  configurationHash: sha256DigestSchema,
+  executionMode: executionModeSchema,
+  attemptNumber: z.number().int().positive(),
+  evidenceReferences: z.array(z.string()).default([]),
+});
 export type RunEvent = z.infer<typeof runEventSchema>;
 
 // 20. MorningReport
-export const morningReportSchema = baseRecordSchema
-  .extend({
-    projectId: z.string().min(1),
-    reportDate: z.string().min(1), // e.g. YYYY-MM-DD
-    summaryText: z.string().min(1),
-    totalRuns: z.number().int().nonnegative(),
-    successfulRuns: z.number().int().nonnegative(),
-    failedRuns: z.number().int().nonnegative(),
-    activeInvariantsCount: z.number().int().nonnegative(),
-    unresolvedFailuresCount: z.number().int().nonnegative(),
-    recommendations: z.array(z.string()),
-  })
-  .strict();
+export const morningReportSchema = baseRecordSchema.extend({
+  projectId: z.string().min(1),
+  reportDate: z.string().min(1), // e.g. YYYY-MM-DD
+  summaryText: z.string().min(1),
+  totalRuns: z.number().int().nonnegative(),
+  successfulRuns: z.number().int().nonnegative(),
+  failedRuns: z.number().int().nonnegative(),
+  activeInvariantsCount: z.number().int().nonnegative(),
+  unresolvedFailuresCount: z.number().int().nonnegative(),
+  recommendations: z.array(z.string()),
+});
 export type MorningReport = z.infer<typeof morningReportSchema>;
 
 // State Transition Functions
