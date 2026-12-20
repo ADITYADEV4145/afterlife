@@ -157,7 +157,7 @@ describe('PHOENIX evidence citations', () => {
         `artifact:${artifactDigests[1]}`,
       ],
       referenceRules:
-        'Cite code as source:<path>:<start>-<end> using numberedSource line numbers; each sourceReferences symbol must literally appear within those cited lines.',
+        'Cite code as source:<path>:<start>-<end> using numberedSource line numbers; each sourceReferences symbol must be a token within those cited lines or the name of the function enclosing them.',
     });
   });
 
@@ -180,10 +180,53 @@ describe('PHOENIX evidence citations', () => {
     );
   });
 
-  it('rejects a source symbol that is not present in its cited range', () => {
+  it('accepts the enclosing function symbol for a source range', () => {
     const range = paymentKeyRange();
     const analysis = makeAnalysis({
       sourceReferences: [{ path: sourcePath, ...range, symbol: 'runCheckout' }],
+    });
+    expect(validatePhoenixEvidence(analysis, makeEvidence())).toEqual(analysis);
+  });
+
+  it('accepts a literal token in the cited source range', () => {
+    const range = paymentKeyRange();
+    const analysis = makeAnalysis({
+      sourceReferences: [{ path: sourcePath, ...range, symbol: 'paymentKey' }],
+    });
+    expect(validatePhoenixEvidence(analysis, makeEvidence())).toEqual(analysis);
+  });
+
+  it('rejects a function symbol that does not enclose the cited source range', () => {
+    const range = paymentKeyRange();
+    const analysis = makeAnalysis({
+      sourceReferences: [{ path: sourcePath, ...range, symbol: 'ensureConfirmation' }],
+    });
+    expectPhoenixErrorCode(
+      () => validatePhoenixEvidence(analysis, makeEvidence()),
+      'phoenix_symbol_not_in_range'
+    );
+  });
+
+  it('rejects a function symbol when the cited range is inside a different function', () => {
+    const lines = sourceText.split('\n');
+    const ensureConfirmationStart = lines.findIndex((line) =>
+      line.includes('function ensureConfirmation(')
+    );
+    const confirmationToken = lines.findIndex(
+      (line, index) => index > ensureConfirmationStart && line.includes("stableIdentifier('cnf',")
+    );
+    if (ensureConfirmationStart < 0 || confirmationToken < 0) {
+      throw new Error('The seeded confirmation function lines are unavailable.');
+    }
+    const analysis = makeAnalysis({
+      sourceReferences: [
+        {
+          path: sourcePath,
+          startLine: confirmationToken + 1,
+          endLine: confirmationToken + 1,
+          symbol: 'runCheckout',
+        },
+      ],
     });
     expectPhoenixErrorCode(
       () => validatePhoenixEvidence(analysis, makeEvidence()),
