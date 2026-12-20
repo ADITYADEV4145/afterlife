@@ -1,6 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -27,6 +36,7 @@ import { ProviderRegistry } from '@future-agi/omega-core';
 import {
   buildRepairHistory,
   buildRepairEvidencePackage,
+  buildCandidateWorkspace,
   createNotRunLokiMatrix,
   lokiDetectionMatrixSchema,
   LOKI_CANDIDATE_IDS,
@@ -165,41 +175,68 @@ function objectValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+interface AcceptedRepairCandidate {
+  readonly workspacePath?: string;
+  readonly candidateId: string;
+  readonly runId: string;
+  readonly sourceRevision: string | null;
+  readonly patchArtifact: {
+    readonly artifactId: string;
+    readonly digestSha256: string;
+  } | null;
+}
+
+interface UniverseCandidateResolution {
+  readonly candidateWorkspace?: {
+    readonly workspaceRoot: string;
+    readonly sourceRevision: string;
+    readonly repairId: { readonly runId: string; readonly candidateId: string };
+  };
+  readonly unavailableReason?: 'candidate_diff_missing' | 'candidate_build_failed';
+  readonly cleanup: () => void;
+}
+
 function acceptedRepairCandidates(workflow: {
   readonly runId: string;
   readonly payload: Record<string, unknown>;
-}): {
-  readonly workspacePath: string;
-  readonly candidateId: string;
-  readonly runId: string;
-}[] {
+}): AcceptedRepairCandidate[] {
   const finalResult = objectValue(workflow.payload.finalResult);
   const candidates = Array.isArray(finalResult?.candidates) ? finalResult.candidates : [];
+  const task = objectValue(workflow.payload.task);
+  const sourceRevision = typeof task?.sourceRevision === 'string' ? task.sourceRevision : null;
   return candidates.flatMap((value) => {
     const row = objectValue(value);
     const verdict = objectValue(row?.verdict);
     const metadata = objectValue(row?.candidate);
     const candidateId = row?.candidateId ?? metadata?.candidateId;
     const workspacePath = row?.workspacePath ?? metadata?.workspacePath;
-    return verdict?.verdict === 'verified_ready_for_review' &&
-      typeof candidateId === 'string' &&
-      typeof workspacePath === 'string'
-      ? [{ candidateId, workspacePath, runId: workflow.runId }]
+    const patchArtifact = objectValue(row?.patchArtifact);
+    const artifactId = patchArtifact?.artifactId;
+    const digestSha256 = patchArtifact?.digestSha256;
+    return verdict?.verdict === 'verified_ready_for_review' && typeof candidateId === 'string'
+      ? [
+          {
+            candidateId,
+            runId: workflow.runId,
+            sourceRevision,
+            ...(typeof workspacePath === 'string' ? { workspacePath } : {}),
+            patchArtifact:
+              typeof artifactId === 'string' && typeof digestSha256 === 'string'
+                ? { artifactId, digestSha256 }
+                : null,
+          },
+        ]
       : [];
   });
 }
 
-function resolveUniverseCandidate(
+export async function resolveUniverseCandidate(
   store: AfterlifeStore,
   repairRunId: string | undefined,
-  candidateWorkspacePath: string | undefined
-):
-  | {
-      readonly workspaceRoot: string;
-      readonly sourceRevision: string;
-      readonly repairId: { readonly runId: string; readonly candidateId: string };
-    }
-  | undefined {
+  candidateWorkspacePath: string | undefined,
+  repoRoot: string,
+  artifactStore: RunArtifactStore
+): Promise<UniverseCandidateResolution | undefined> {
   if (repairRunId !== undefined && candidateWorkspacePath !== undefined) {
     throw new Error('Use either --repair-run or --candidate-workspace, not both.');
   }
@@ -212,30 +249,134 @@ function resolveUniverseCandidate(
     throw new Error('Repair run was not found.');
   }
   const accepted = workflows.flatMap(acceptedRepairCandidates);
-  if (candidateWorkspacePath === undefined) {
-    if (accepted.length > 1 && repairRunId === undefined) {
-      throw new Error('Multiple accepted candidates exist; select one with --candidate-workspace.');
+  if (candidateWorkspacePath !== undefined) {
+    const workspaceRoot = realpathSync(resolve(candidateWorkspacePath));
+    const matches = accepted.filter(
+      (candidate) =>
+        candidate.workspacePath !== undefined &&
+        realpathSync(resolve(candidate.workspacePath)) === workspaceRoot
+    );
+    if (matches.length !== 1) {
+      throw new Error(
+        '--candidate-workspace must identify one recorded, accepted repair candidate.'
+      );
     }
-    const candidate = accepted[0];
-    if (candidate === undefined) return undefined;
-    const workspaceRoot = realpathSync(resolve(candidate.workspacePath));
     return {
-      workspaceRoot,
-      sourceRevision: currentRevision(workspaceRoot),
-      repairId: { runId: candidate.runId, candidateId: candidate.candidateId },
+      candidateWorkspace: {
+        workspaceRoot,
+        sourceRevision: currentRevision(workspaceRoot),
+        repairId: { runId: matches[0]!.runId, candidateId: matches[0]!.candidateId },
+      },
+      cleanup: () => {},
     };
   }
-  const workspaceRoot = realpathSync(resolve(candidateWorkspacePath));
-  const matches = accepted.filter(
-    (candidate) => realpathSync(resolve(candidate.workspacePath)) === workspaceRoot
-  );
-  if (matches.length !== 1) {
-    throw new Error('--candidate-workspace must identify one recorded, accepted repair candidate.');
+  if (accepted.length > 1) {
+    throw new Error('Multiple accepted candidates exist; select a repair run with --repair-run.');
+  }
+  const candidate = accepted[0];
+  if (candidate === undefined) return undefined;
+  const repairId = { runId: candidate.runId, candidateId: candidate.candidateId };
+  const patchReference = candidate.patchArtifact;
+  if (
+    patchReference === null ||
+    store.getArtifact(patchReference.artifactId)?.runId !== candidate.runId
+  ) {
+    return { unavailableReason: 'candidate_diff_missing', cleanup: () => {} };
+  }
+
+  const patchBytes = artifactStore.read(candidate.runId, patchReference.artifactId);
+  if (
+    createHash('sha256').update(patchBytes).digest('hex') !==
+    patchReference.digestSha256.toLowerCase()
+  ) {
+    throw new Error('The accepted candidate diff artifact digest does not match its reference.');
+  }
+  const patchRecord = objectValue(JSON.parse(patchBytes.toString('utf8')) as unknown);
+  const baselineCommit = patchRecord?.baselineCommit;
+  const diffSha256 = patchRecord?.diffSha256;
+  const storedPatch = patchRecord?.patch;
+  if (
+    patchRecord?.candidateId !== candidate.candidateId ||
+    typeof baselineCommit !== 'string' ||
+    !/^[a-f0-9]{40}$/i.test(baselineCommit) ||
+    (candidate.sourceRevision !== null && candidate.sourceRevision !== baselineCommit) ||
+    typeof diffSha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/i.test(diffSha256) ||
+    typeof storedPatch !== 'string' ||
+    createHash('sha256').update(storedPatch).digest('hex') !== diffSha256.toLowerCase()
+  ) {
+    throw new Error('The accepted candidate diff artifact is invalid or has a mismatched source.');
+  }
+  const patch = storedPatch.endsWith('\n') ? storedPatch : `${storedPatch}\n`;
+
+  const git = resolveExecutable('git');
+  if (git === undefined) throw new Error('Git is required to materialize an accepted candidate.');
+  const environment = gitEnvironment(git);
+  const temporaryRoot = mkdtempSync(join(tmpdir(), 'afterlife-universe-candidate-'));
+  const workspaceRoot = join(temporaryRoot, 'workspace');
+  const cleanup = () => {
+    try {
+      execFileSync(git, ['-C', repoRoot, 'worktree', 'remove', '--force', workspaceRoot], {
+        cwd: repoRoot,
+        env: environment,
+        shell: false,
+        timeout: 10_000,
+        stdio: 'ignore',
+      });
+    } catch {
+      // The worktree may not have been registered if checkout failed.
+    } finally {
+      rmSync(temporaryRoot, { recursive: true, force: true });
+    }
+  };
+  try {
+    execFileSync(
+      git,
+      ['-C', repoRoot, 'worktree', 'add', '--quiet', '--detach', workspaceRoot, baselineCommit],
+      {
+        cwd: repoRoot,
+        env: environment,
+        maxBuffer: 1024 * 1024,
+        shell: false,
+        timeout: 30_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    execFileSync(git, ['-C', workspaceRoot, 'apply', '--binary', '--whitespace=nowarn'], {
+      cwd: workspaceRoot,
+      env: environment,
+      input: patch,
+      maxBuffer: 1024 * 1024,
+      shell: false,
+      timeout: 30_000,
+      stdio: ['pipe', 'ignore', 'pipe'],
+    });
+  } catch (error) {
+    cleanup();
+    throw new Error('The accepted candidate diff could not be applied to its source revision.', {
+      cause: error,
+    });
+  }
+  try {
+    const build = await buildCandidateWorkspace({
+      candidateRoot: workspaceRoot,
+      candidateDependencyRoot: repoRoot,
+    });
+    if (build.status !== 'passed') {
+      cleanup();
+      return { unavailableReason: 'candidate_build_failed', cleanup: () => {} };
+    }
+  } catch {
+    cleanup();
+    return { unavailableReason: 'candidate_build_failed', cleanup: () => {} };
   }
   return {
-    workspaceRoot,
-    sourceRevision: currentRevision(workspaceRoot),
-    repairId: { runId: matches[0]!.runId, candidateId: matches[0]!.candidateId },
+    candidateWorkspace: {
+      workspaceRoot,
+      sourceRevision: baselineCommit,
+      repairId,
+    },
+    cleanup,
   };
 }
 
@@ -977,7 +1118,6 @@ async function handleUniverseCommand(
   const variant = checkoutVariantSchema.parse(optionValue(args, '--variant') ?? 'seeded_teaching');
   const repairRunId = optionValue(args, '--repair-run');
   const candidateWorkspacePath = optionValue(args, '--candidate-workspace');
-  const candidateWorkspace = resolveUniverseCandidate(store, repairRunId, candidateWorkspacePath);
   if (repairRunId !== undefined) {
     const repairRun = store.getRun(repairRunId);
     if (repairRun === null || repairRun.metadata.workflowType !== 'repair') {
@@ -997,7 +1137,15 @@ async function handleUniverseCommand(
     },
   });
   store.updateRunStatus(runId, 'running');
+  let candidateResolution: UniverseCandidateResolution | undefined;
   try {
+    candidateResolution = await resolveUniverseCandidate(
+      store,
+      repairRunId,
+      candidateWorkspacePath,
+      root,
+      artifactStore
+    );
     const response = await runUniverseComparison({
       store,
       artifactStore,
@@ -1009,7 +1157,12 @@ async function handleUniverseCommand(
       variant,
       seed,
       boundary,
-      ...(candidateWorkspace === undefined ? {} : { candidateWorkspace }),
+      ...(candidateResolution?.candidateWorkspace === undefined
+        ? {}
+        : { candidateWorkspace: candidateResolution.candidateWorkspace }),
+      ...(candidateResolution?.unavailableReason === undefined
+        ? {}
+        : { candidateUnavailableReason: candidateResolution.unavailableReason }),
     });
     store.updateRunStatus(runId, 'completed');
     writeOutput(
@@ -1022,6 +1175,8 @@ async function handleUniverseCommand(
     }
     store.updateRunStatus(runId, 'failed');
     throw error;
+  } finally {
+    candidateResolution?.cleanup();
   }
 }
 

@@ -620,8 +620,45 @@ async function runCandidateReplay(
   }
   const fixtureRoot = resolve(candidate.workspacePath, 'fixtures/checkout');
   const fixtureRevision = checkoutFixtureRevision(fixtureRoot);
+  const replayRunId = candidateReplayRunId(input.run.id, candidate.candidateKind);
+  const replayRun = input.store.getRun(replayRunId);
+  const replayMetadata = {
+    workflowType: 'repair-candidate-replay',
+    repairRunId: input.run.id,
+    candidateId: candidate.candidateId,
+    candidateKind: candidate.candidateKind,
+  };
+  if (replayRun === null) {
+    input.store.saveRun({
+      id: replayRunId,
+      schemaVersion: 1,
+      createdAt: new Date().toISOString(),
+      correlationId: replayRunId,
+      projectId: input.run.projectId,
+      status: 'running',
+      executionMode: 'fixture_test',
+      sequenceNumber: 0,
+      sourceRevision: input.run.sourceRevision,
+      configurationHash: input.run.configurationHash,
+      attemptNumber: input.run.attemptNumber,
+      evidenceReferences: [],
+      metadata: replayMetadata,
+    });
+  } else if (
+    replayRun.projectId !== input.run.projectId ||
+    replayRun.sourceRevision !== input.run.sourceRevision ||
+    replayRun.configurationHash !== input.run.configurationHash ||
+    replayRun.executionMode !== 'fixture_test' ||
+    replayRun.metadata.repairRunId !== input.run.id ||
+    replayRun.metadata.candidateId !== candidate.candidateId ||
+    replayRun.metadata.candidateKind !== candidate.candidateKind
+  ) {
+    throw new Error('Persisted candidate replay run identity does not match its repair candidate.');
+  } else if (replayRun.status === 'created' || replayRun.status === 'queued') {
+    input.store.updateRunStatus(replayRunId, 'running');
+  }
   const replayPlan = createCheckoutExperimentPlan({
-    runId: input.run.id,
+    runId: replayRunId,
     variant: sourcePlan.variant,
     fixtureRevision,
     seed: sourcePlan.seed,
@@ -659,6 +696,13 @@ async function runCandidateReplay(
     ...(input.signal === undefined ? {} : { signal: input.signal }),
     ...(input.assertLease === undefined ? {} : { assertLease: input.assertLease }),
   });
+  const persistedReplayRun = input.store.getRun(replayRunId);
+  if (
+    persistedReplayRun?.status === 'running' &&
+    (report.status === 'completed' || report.status === 'failed')
+  ) {
+    input.store.updateRunStatus(replayRunId, report.status);
+  }
   const replayCounts = {
     originalFailureCases: (() => {
       const configurations = input.task.experimentConfigurations
@@ -725,6 +769,14 @@ async function runCandidateReplay(
     ...replayCounts,
     artifact,
   };
+}
+
+export function candidateReplayRunId(
+  repairRunId: string,
+  candidateKind: FixtureCandidateKind
+): string {
+  const digest = createHash('sha256').update(`${repairRunId}:${candidateKind}`).digest('hex');
+  return `repair-replay-${digest}`;
 }
 
 async function collectQualityEvidence(

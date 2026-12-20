@@ -59,6 +59,7 @@ import {
 } from '@afterlife/repair';
 import { decideRepairOutcome } from '@afterlife/repair';
 import { z } from 'zod';
+import { nextRunEventSequence } from './run-event-sequence.js';
 
 export interface ExecuteRepairWorkflowOptions {
   readonly store: AfterlifeStore;
@@ -1650,13 +1651,14 @@ function persistRunResult(
     `repair-workflow-result-${options.taskId}`,
     result.output
   );
+  const sequenceNumber = nextRunEventSequence(options.store, options.run.id, eventSequence);
   options.store.saveRunEvent({
     id: randomUUID(),
     schemaVersion: 1,
     createdAt: new Date().toISOString(),
     correlationId: options.run.id,
     runId: options.run.id,
-    sequenceNumber: eventSequence.value,
+    sequenceNumber,
     eventType: 'repair.workflow_result_created',
     operationId: artifact.artifactId,
     payload: { logicalReference: artifact.logicalReference, digestSha256: artifact.digestSha256 },
@@ -1666,7 +1668,6 @@ function persistRunResult(
     attemptNumber: options.run.attemptNumber,
     evidenceReferences: [artifact.logicalReference],
   });
-  eventSequence.value += 1;
 }
 
 export async function executeRepairWorkflow(
@@ -1835,7 +1836,7 @@ export async function executeRepairWorkflow(
             createdAt: event.timestamp,
             correlationId: options.run.id,
             runId: options.run.id,
-            sequenceNumber: eventSequence.value,
+            sequenceNumber: nextRunEventSequence(options.store, options.run.id, eventSequence),
             eventType: event.kind,
             ...(event.nodeId === undefined ? {} : { agentId: event.nodeId }),
             payload: {
@@ -1850,7 +1851,6 @@ export async function executeRepairWorkflow(
             attemptNumber: options.run.attemptNumber,
             evidenceReferences: [],
           });
-          eventSequence.value += 1;
         },
       });
       if (!options.resume) return runner.run(workflow, workflowInput);

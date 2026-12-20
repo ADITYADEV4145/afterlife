@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { compareCodeUnits } from '@afterlife/domain';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { buildCampaignExport, listSignalableCampaignWorkers } from '@afterlife/supervisor';
 import { readUniverseComparisonForRun } from '@afterlife/experiments';
@@ -135,8 +136,8 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
         const campaign = found(store.getSupervisedCampaign(id), 'Campaign not found');
         found(store.listCampaignEvidence(id), 'Campaign not found');
         const activeWorkers = listSignalableCampaignWorkers(store, id);
-        const actualIds = activeWorkers.map((worker) => worker.id).sort();
-        const expectedIds = [...input.data.expectedWorkerIds].sort();
+        const actualIds = activeWorkers.map((worker) => worker.id).sort(compareCodeUnits);
+        const expectedIds = [...input.data.expectedWorkerIds].sort(compareCodeUnits);
         if (
           actualIds.length !== expectedIds.length ||
           actualIds.some((workerId, index) => workerId !== expectedIds[index])
@@ -148,8 +149,8 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
           ownerId: campaign.supervisorOwnerId,
           fencingToken: campaign.supervisorFencingToken,
           command: input.data.command,
-          requestedBy: 'local-dashboard',
           expectedWorkerIds: expectedIds,
+          requestedBy: 'local-dashboard',
         });
         return json(response, campaignCommandResponseSchema.parse(command), 202);
       }

@@ -62,6 +62,7 @@ export interface CampaignRuntimeOptions {
   readonly artifactsRoot: string;
   readonly signal?: AbortSignal;
   readonly onCampaignCreated?: (campaignId: string) => void;
+  readonly processControl?: CampaignProcessControl;
 }
 
 export interface CampaignProcessControl {
@@ -467,25 +468,26 @@ export function applyKillAllAgentsCommand(input: {
     input.campaignId,
     processControl.readStartTicks
   );
-  if (input.command.requestedBy === 'local-dashboard') {
-    const expected = input.command.resultJson?.expectedWorkerIds;
-    const expectedIds = Array.isArray(expected) ? new Set<unknown>(expected) : null;
-    if (
-      expectedIds === null ||
-      expectedIds.size !== activeWorkers.length ||
-      activeWorkers.some(({ id }) => !expectedIds.has(id))
-    ) {
-      input.store.applyCampaignCommand({
-        campaignId: input.campaignId,
-        ownerId: input.ownerId,
-        fencingToken: input.fencingToken,
-        commandId: input.command.id,
-        status: 'rejected',
-        resultJson: { reason: 'stale_worker_set', affectedWorkers: [] },
-      });
-      return { affectedWorkers: [], recoveries: [], status: 'rejected' };
-    }
+  const expectedWorkerIds = input.command.expectedWorkerIds;
+  const expectedWorkerIdSet = new Set(expectedWorkerIds ?? []);
+  const activeWorkerIdSet = new Set(activeWorkers.map((worker) => worker.id));
+  if (
+    expectedWorkerIds === undefined ||
+    expectedWorkerIdSet.size !== expectedWorkerIds.length ||
+    expectedWorkerIdSet.size !== activeWorkerIdSet.size ||
+    [...expectedWorkerIdSet].some((workerId) => !activeWorkerIdSet.has(workerId))
+  ) {
+    input.store.applyCampaignCommand({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      commandId: input.command.id,
+      status: 'rejected',
+      resultJson: { reason: 'stale_confirmation', affectedWorkers: [] },
+    });
+    return { affectedWorkers: [], recoveries: [], status: 'rejected' };
   }
+
   const affectedWorkers: {
     workerId: string;
     role: SupervisedCampaignRole;
@@ -880,7 +882,21 @@ function chooseRole(
   return { role: null, nextRoleIndex };
 }
 
-function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
+function tirionModelRequestsUsed(payload: Record<string, unknown>): number {
+  const tirionResult = payload.tirionResult;
+  const tirionResultRecord =
+    tirionResult !== null && typeof tirionResult === 'object' && !Array.isArray(tirionResult)
+      ? (tirionResult as Record<string, unknown>)
+      : undefined;
+  const modelSteps =
+    payload.model_steps ?? tirionResultRecord?.model_steps ?? tirionResultRecord?.modelRequests;
+  if (Array.isArray(modelSteps)) return modelSteps.length;
+  return typeof modelSteps === 'number' && Number.isInteger(modelSteps) && modelSteps >= 0
+    ? modelSteps
+    : 1;
+}
+
+export function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
   const bundle = store.listCampaignEvidence(campaignId);
   const runIds = new Set(
     (bundle?.workers ?? [])
@@ -891,7 +907,15 @@ function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
     (total, runId) =>
       total +
       store.listAgentInvocations(runId).filter((invocation) => invocation.executionMode === 'live')
-        .length,
+        .length +
+      store
+        .listExternalOperations(runId)
+        .filter(
+          (operation) => operation.serviceName === 'tirion' && operation.executionMode === 'live'
+        )
+        .reduce((operationTotal, operation) => {
+          return operationTotal + tirionModelRequestsUsed(operation.payload);
+        }, 0),
     0
   );
 }
@@ -978,7 +1002,7 @@ function finishWorker(
   });
 }
 
-async function reconcileOnResume(
+export async function reconcileOnResume(
   options: CampaignRuntimeOptions,
   owner: CampaignOwner
 ): Promise<ActiveWorker | null> {
@@ -991,9 +1015,66 @@ async function reconcileOnResume(
     bundle?.interruptions ?? [],
     activeWorker ?? null
   );
-  if (activeWorker === undefined) return null;
+  if (activeWorker === undefined) {
+    const pendingInterruption =
+      bundle?.interruptions.find((candidate) => candidate.outcome === 'pending') ?? null;
+    const interruptedWorker =
+      pendingInterruption === null
+        ? null
+        : (bundle?.workers.find((worker) => worker.id === pendingInterruption.workerId) ?? null);
+    const interruptedRun =
+      pendingInterruption === null ? null : options.store.getRun(pendingInterruption.runId);
+    if (pendingInterruption === null || interruptedWorker === null || interruptedRun === null) {
+      return null;
+    }
+    if (isTerminalRun(interruptedRun)) {
+      const lease = options.store.getWorkerLease(interruptedRun.id);
+      recoverCompletedWorker({
+        store: options.store,
+        owner,
+        interruption: pendingInterruption,
+        previousFencingToken:
+          typeof pendingInterruption.evidence.previousFencingToken === 'number'
+            ? pendingInterruption.evidence.previousFencingToken
+            : (lease?.fencingToken ?? null),
+        restartAt: pendingInterruption.restartAt ?? interruptedWorker.startedAt,
+        maxAttemptsReached:
+          recoveryAttemptsForRun(options.store, owner.campaign.id, interruptedRun.id) >=
+          owner.config.maxRecoveryAttempts,
+      });
+      return null;
+    }
+    const lease = options.store.getWorkerLease(interruptedRun.id);
+    return {
+      runId: interruptedRun.id,
+      role: interruptedWorker.role,
+      phase: 'awaiting_lease',
+      child: null,
+      adopted: false,
+      startedAt: interruptedWorker.startedAt,
+      closeResult: null,
+      output: '',
+      worker: interruptedWorker,
+      scheduleEvidence: null,
+      interruptAt: null,
+      interruption: pendingInterruption,
+      previousFencingToken:
+        typeof pendingInterruption.evidence.previousFencingToken === 'number'
+          ? pendingInterruption.evidence.previousFencingToken
+          : (lease?.fencingToken ?? null),
+      restartAt: null,
+      recoveryDeadline: null,
+      leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+      terminationKind: null,
+      terminationDeadline: null,
+      terminationInterruption: null,
+      signalAccepted: false,
+    };
+  }
   const run = options.store.getRun(activeWorker.runId);
-  const currentTicks = readProcessStartTicks(activeWorker.pid);
+  const currentTicks = (options.processControl ?? systemProcessControl).readStartTicks(
+    activeWorker.pid
+  );
   const alive = currentTicks !== null && currentTicks === activeWorker.processStartTicks;
   const pendingInterruption =
     bundle?.interruptions.find(
@@ -1006,9 +1087,9 @@ async function reconcileOnResume(
         ? pendingInterruption.evidence.previousFencingToken
         : null;
     const signalAccepted =
-      pendingInterruption === null
-        ? false
-        : signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL');
+      pendingInterruption?.workerId === activeWorker.id
+        ? signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL')
+        : false;
     return {
       runId: activeWorker.runId,
       role: activeWorker.role,
@@ -1381,7 +1462,9 @@ async function runCampaignLoop(
 
     let closeResult: ProcessCloseResult | null = null;
     if (active?.adopted) {
-      const currentTicks = readProcessStartTicks(active.worker.pid);
+      const currentTicks = (options.processControl ?? systemProcessControl).readStartTicks(
+        active.worker.pid
+      );
       if (currentTicks !== active.worker.processStartTicks) {
         closeResult = {
           exitCode: null,
@@ -1496,16 +1579,33 @@ async function runCampaignLoop(
       } else if (active.adopted) {
         const run = store.getRun(active.runId);
         if (active.interruption !== null) {
-          const lease = store.getWorkerLease(active.runId);
-          active = updateActive(active, {
-            worker: finishedWorker,
-            phase: 'awaiting_lease',
-            child: null,
-            adopted: false,
-            closeResult: null,
-            leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
-            previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
-          });
+          if (run !== null && isTerminalRun(run)) {
+            const attemptsBeforeCompletion = recoveryAttemptsForRun(
+              store,
+              owner.campaign.id,
+              active.runId
+            );
+            recoverCompletedWorker({
+              store,
+              owner,
+              interruption: active.interruption,
+              previousFencingToken: active.previousFencingToken,
+              restartAt: active.restartAt ?? active.startedAt,
+              maxAttemptsReached: attemptsBeforeCompletion >= config.maxRecoveryAttempts,
+            });
+            active = null;
+          } else {
+            const lease = store.getWorkerLease(active.runId);
+            active = updateActive(active, {
+              worker: finishedWorker,
+              phase: 'awaiting_lease',
+              child: null,
+              adopted: false,
+              closeResult: null,
+              leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+              previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
+            });
+          }
         } else if (run !== null && !isTerminalRun(run)) {
           const unexpectedTermination =
             closeResult.exitSignal !== null ||

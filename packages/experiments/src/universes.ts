@@ -12,6 +12,7 @@ import {
   type UniverseName,
   type UniverseObservation,
 } from '@afterlife/dashboard-contract';
+import { compareCodeUnits } from '@afterlife/domain';
 import type {
   AfterlifeStore,
   ExperimentInvariantEvaluationRecord,
@@ -25,11 +26,10 @@ import {
   type CheckoutBoundaryId,
   type CheckoutVariant,
 } from './contract.js';
-import { digestJson } from './canonical.js';
+import { canonicalJson, digestJson } from './canonical.js';
 import {
   checkoutSnapshotSchema,
   checkoutStateProjection,
-  compareCheckoutSnapshots,
   evaluateCheckoutInvariants,
   type CheckoutSnapshot,
   type InvariantEvaluationRecord,
@@ -53,6 +53,7 @@ export interface RunUniverseComparisonOptions {
   readonly variant: CheckoutVariant;
   readonly seed: number;
   readonly boundary: CheckoutBoundaryId;
+  readonly candidateUnavailableReason?: 'candidate_diff_missing' | 'candidate_build_failed';
   readonly candidateWorkspace?: UniverseWorkspace & {
     readonly repairId: { readonly runId: string; readonly candidateId: string };
   };
@@ -615,12 +616,63 @@ export function buildUniverseComparisonTable(
   if (normal?.observedSnapshot === null || normal === undefined) {
     throw new Error('The normal universe snapshot is required for business equivalence.');
   }
+  const businessEffectsProjection = (snapshot: CheckoutSnapshot) => {
+    const sorted = <T>(values: readonly T[]) =>
+      [...values].sort((left, right) =>
+        compareCodeUnits(canonicalJson(left), canonicalJson(right))
+      );
+    return {
+      payments: sorted(
+        snapshot.payments.map(({ intentId, customerId, amountMinor, currency, status }) => ({
+          intentId,
+          customerId,
+          amountMinor,
+          currency,
+          status,
+        }))
+      ),
+      orders: sorted(
+        snapshot.orders.map(({ intentId, customerId, sku, quantity, amountMinor, status }) => ({
+          intentId,
+          customerId,
+          sku,
+          quantity,
+          amountMinor,
+          status,
+        }))
+      ),
+      inventory: sorted(
+        snapshot.inventory.map(
+          ({
+            sku,
+            initialUnits,
+            availableUnits,
+            committedUnits,
+            discardedUnits,
+            restockedUnits,
+          }) => ({
+            sku,
+            availableUnitsChange: availableUnits - initialUnits,
+            committedUnits,
+            discardedUnits,
+            restockedUnits,
+          })
+        )
+      ),
+      confirmations: sorted(
+        snapshot.confirmations.map(({ intentId, status }) => ({ intentId, status }))
+      ),
+    };
+  };
+  const normalEffects = digestJson(businessEffectsProjection(normal.observedSnapshot!));
   return entries.map((entry) => {
     const businessEquivalent =
       entry.observedSnapshot === null
         ? null
-        : compareCheckoutSnapshots(normal.observedSnapshot!, entry.observedSnapshot)
-            .businessEquivalent;
+        : normalEffects ===
+          digestJson(
+            businessEffectsProjection(checkoutSnapshotSchema.parse(entry.observedSnapshot))
+          );
     const observed = universeObservationSchema.parse({
       ...entry.observed,
       businessEquivalent,
@@ -747,15 +799,19 @@ export async function runUniverseComparison(
       const expectedResult = expectedResults[index]!;
       const observedResult = observedResults[index] ?? null;
       const expected = observationFromScenario(expectedResult);
+      const unavailableReason =
+        universe === 'repaired'
+          ? (input.candidateUnavailableReason ?? 'no_repaired_candidate')
+          : 'no_repaired_candidate';
       const observed =
         observedResult === null
-          ? notRunUniverseObservation('no_repaired_candidate')
+          ? notRunUniverseObservation(unavailableReason)
           : observationFromScenario(observedResult);
       entries.push({
         universe,
         boundaryId: schedule,
         status: observedResult?.status ?? 'not_run',
-        reason: observedResult === null ? 'no_repaired_candidate' : null,
+        reason: observedResult === null ? unavailableReason : null,
         expected,
         observed,
         observedSnapshot: observedResult?.snapshot ?? null,

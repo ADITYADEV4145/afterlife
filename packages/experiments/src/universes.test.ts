@@ -66,6 +66,136 @@ function observation(
 }
 
 describe('parallel universe comparison', () => {
+  it('treats an idempotent successful retry as the same business outcome', () => {
+    const normalSnapshot = checkoutSnapshotSchema.parse({
+      ...snapshot(19, 1),
+      logicalIntentIds: ['intent-1'],
+      requests: [
+        {
+          requestId: 'request-1',
+          intentId: 'intent-1',
+          customerId: 'customer-1',
+          sku: 'synthetic-widget',
+          quantity: 1,
+          status: 'completed',
+          createdAt: capturedAt,
+          completedAt: capturedAt,
+          response: {
+            status: 'completed',
+            orderId: 'order-1',
+            paymentOperationId: 'payment-1',
+            reason: null,
+          },
+        },
+      ],
+      payments: [
+        {
+          paymentOperationId: 'payment-1',
+          idempotencyKey: 'intent-1',
+          intentId: 'intent-1',
+          requestId: 'request-1',
+          customerId: 'customer-1',
+          amountMinor: 1250,
+          currency: 'USD',
+          status: 'succeeded',
+          createdAt: capturedAt,
+        },
+      ],
+      orders: [
+        {
+          orderId: 'order-1',
+          intentId: 'intent-1',
+          requestId: 'request-1',
+          customerId: 'customer-1',
+          sku: 'synthetic-widget',
+          quantity: 1,
+          amountMinor: 1250,
+          status: 'committed',
+          createdAt: capturedAt,
+        },
+      ],
+      confirmations: [
+        {
+          confirmationId: 'confirmation-1',
+          intentId: 'intent-1',
+          orderId: 'order-1',
+          requestId: 'request-1',
+          status: 'sent',
+          createdAt: capturedAt,
+        },
+      ],
+      operationSequence: [
+        {
+          sequence: 0,
+          intentId: 'intent-1',
+          requestId: 'request-1',
+          kind: 'checkout_completed',
+          boundaryId: null,
+          createdAt: capturedAt,
+        },
+      ],
+    });
+    const retrySnapshot = checkoutSnapshotSchema.parse({
+      ...normalSnapshot,
+      variant: 'seeded_teaching',
+      fixtureRevision: 'b'.repeat(64),
+      attemptId: 'attempt-2',
+      requests: [
+        ...normalSnapshot.requests,
+        {
+          requestId: 'request-2',
+          intentId: 'intent-1',
+          customerId: 'customer-1',
+          sku: 'synthetic-widget',
+          quantity: 1,
+          status: 'completed',
+          createdAt: '2026-12-20T12:01:00.000Z',
+          completedAt: '2026-12-20T12:01:00.000Z',
+          response: {
+            status: 'completed',
+            orderId: 'order-1',
+            paymentOperationId: 'payment-1',
+            reason: null,
+          },
+        },
+      ],
+      operationSequence: [
+        ...normalSnapshot.operationSequence,
+        {
+          sequence: 1,
+          intentId: 'intent-1',
+          requestId: 'request-2',
+          kind: 'checkout_retry_returned_existing',
+          boundaryId: null,
+          createdAt: '2026-12-20T12:01:00.000Z',
+        },
+      ],
+    });
+
+    const rows = buildUniverseComparisonTable([
+      {
+        universe: 'normal',
+        boundaryId: null,
+        status: 'completed',
+        reason: null,
+        expected: observation(1, 1),
+        observed: observation(1, 1),
+        observedSnapshot: normalSnapshot,
+      },
+      {
+        universe: 'interrupted_retry',
+        boundaryId: 'after_payment_commit',
+        status: 'completed',
+        reason: null,
+        expected: observation(1, 1),
+        observed: observation(1, 1),
+        observedSnapshot: retrySnapshot,
+      },
+    ]);
+
+    expect(rows[1]?.businessEquivalent).toBe(true);
+  });
+
   it('compares measured business state with the normal universe snapshot', () => {
     const normalSnapshot = snapshot(19, 1);
     const equivalentSnapshot = checkoutSnapshotSchema.parse({
@@ -152,6 +282,21 @@ describe('parallel universe comparison', () => {
     expect(notRunUniverseObservation('no_repaired_candidate')).toMatchObject({
       status: 'not_run',
       reason: 'no_repaired_candidate',
+      measurements: {
+        successfulPayments: null,
+        committedOrders: null,
+        inventoryChange: null,
+        committedUnits: null,
+        confirmations: null,
+      },
+    });
+  });
+
+  it('preserves missing candidate diff evidence as a not-run reason', () => {
+    const missingDiff = notRunUniverseObservation('candidate_diff_missing');
+    expect(missingDiff).toMatchObject({
+      status: 'not_run',
+      reason: 'candidate_diff_missing',
       measurements: {
         successfulPayments: null,
         committedOrders: null,
