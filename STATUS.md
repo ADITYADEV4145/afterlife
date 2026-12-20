@@ -62,3 +62,11 @@ Phase 04 report connectors assemble persisted run, experiment, repair, recovery,
 evidence data. Every rendered report prominently labels its execution mode. Delivery is disabled
 until channels are explicitly enabled and configured; ambiguous `sending` records are held for
 human review rather than retried.
+
+## Phase 04 — Launch experience
+
+The separate public site plays two recorded checkout fixture attempts without keys or external
+requests. Share Studio exports explicitly reviewed public drafts from a completed dashboard
+report. See the [launch status](docs/STATUS.md), [demo runbook](docs/DEMO_RUNBOOK.md), and
+[verification matrix](docs/VERIFICATION_MATRIX.md). This is not a new live integration run,
+six-hour campaign, or passing quality-gate claim.

@@ -1,6 +1,20 @@
-# AFTERLIFE Phase 01 Architecture
+# AFTERLIFE Architecture
 
 > **Implementation status:** Phase 01 domain, storage, integrations, agents, orchestration, worker, and CLI behavior is implemented. Execution and test results remain subject to the checklist in `docs/acceptance.md`.
+
+## Public site and Share Studio
+
+`apps/site` is a separate static Vite/React workspace. It consumes a public, allowlisted export
+of two checkout attempts and an extract of the original campaign's Morning Report. It has no
+API endpoint, credential flow, or experiment execution. The site plays a small set of beats
+mapped to ordered captured events, while its evidence view shows the underlying event order.
+See the [demo runbook](DEMO_RUNBOOK.md).
+
+Share Studio is a dashboard view, backed by the existing run index, Morning Report, and incident
+replay read paths. Its public projection rejects cross-run or incomplete reports, accepts only
+validated aggregate counts and fixed labels, and gates downloads and platform composers on
+explicit review of the current preview. It does not publish or modify a campaign. The existing
+case-sensitive URL `docs/architecture.md` remains canonical.
 
 ## Purpose
 

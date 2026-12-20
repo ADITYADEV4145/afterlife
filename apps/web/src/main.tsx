@@ -26,6 +26,7 @@ import { sample } from './sample';
 import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
 import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
+import { ShareStudio } from './views/share-studio';
 import { Activity } from './views/activity';
 import { Campaigns } from './views/campaigns';
 import { Agents } from './views/agents';
@@ -62,13 +63,14 @@ const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'blackout', label: 'Blackout Mode' },
   { id: 'report', label: 'Morning Report' },
   { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
+  { id: 'share-studio', label: 'Share Studio', icon: 'arrow' },
   { id: 'integrations', label: 'Integrations', icon: 'plug' },
   { id: 'settings', label: 'Settings' },
 ];
 const navGroups = [
   ['Workspace', ['overview', 'incidents', 'campaigns', 'repairs', 'replay', 'agents', 'topology']],
   ['Observability', ['events', 'experiments', 'verification', 'blackout']],
-  ['Reporting', ['report', 'dispatch']],
+  ['Reporting', ['report', 'dispatch', 'share-studio']],
   ['Administration', ['integrations', 'settings']],
 ] as const;
 const navigationShortcuts: Record<string, string> = {
@@ -848,6 +850,21 @@ function App() {
                 report={data?.report ?? null}
                 isSample={isSample}
                 mode={run?.mode ?? 'live'}
+              />
+            )}
+            {view === 'share-studio' && (
+              <ShareStudio
+                key={run?.id}
+                run={run}
+                runs={isSample ? [sample.run] : (index?.runs ?? [])}
+                report={data?.report ?? null}
+                isSample={isSample}
+                sampleReplay={
+                  isSample
+                    ? sample.replay.find((item) => item.incidentId === data?.report?.incident?.id)
+                    : undefined
+                }
+                campaignLink={(id) => link('share-studio', undefined, id)}
               />
             )}
             {view === 'settings' && (

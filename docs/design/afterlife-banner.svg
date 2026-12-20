@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 310" role="img" aria-labelledby="title description">
+  <title id="title">AFTERLIFE — Reliability after dark</title>
+  <desc id="description">A peach execution trace breaks at interruption and returns in mint at recovery.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#291b18"/>
+      <stop offset="1" stop-color="#624437"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="310" rx="28" fill="url(#background)"/>
+  <rect x="20" y="20" width="1060" height="270" rx="16" stroke="#be9379" fill="none"/>
+  <text x="60" y="102" fill="#fff2e5" font-family="sans-serif" font-size="63" font-weight="800" letter-spacing="6">AFTERLIFE</text>
+  <text x="65" y="142" fill="#ffc8aa" font-family="monospace" font-size="18" letter-spacing="3">RELIABILITY AFTER DARK</text>
+  <path d="M64 224h150l29-28 32 49 33-21h220" fill="none" stroke="#ffbd99" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  <path d="M588 224h104l22-16 19 28 23-12h278" fill="none" stroke="#b8efd5" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  <path d="m553 224 8-8 8 8-8 8z" fill="#ffbd99"/>
+  <text x="65" y="269" fill="#f0cfc0" font-family="monospace" font-size="14" letter-spacing="2">CONTROLLED INTERRUPTION</text>
+  <text x="1033" y="269" text-anchor="end" fill="#b8efd5" font-family="monospace" font-size="14" letter-spacing="2">INDEPENDENT VERIFICATION</text>
+</svg>
