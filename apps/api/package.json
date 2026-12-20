@@ -3,6 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./dispatch": {
+      "types": "./dist/dispatch-scheduler.d.ts",
+      "import": "./dist/dispatch-scheduler.js"
+    }
+  },
   "scripts": {
     "start": "node dist/main.js"
   },
@@ -10,6 +16,9 @@
     "@afterlife/dashboard-contract": "*",
     "@afterlife/domain": "*",
     "@afterlife/experiments": "*",
-    "@afterlife/storage": "*"
+    "@afterlife/notify": "*",
+    "@afterlife/repair": "*",
+    "@afterlife/storage": "*",
+    "@afterlife/supervisor": "*"
   }
 }

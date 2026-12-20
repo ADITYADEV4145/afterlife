@@ -14,14 +14,15 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { compareCodeUnits, trustedChildPath } from '@afterlife/domain';
 import { resolveExecutable } from '@afterlife/integrations';
-import type { RepairTask } from './contracts.js';
 import { z } from 'zod';
+import type { RepairTask } from './contracts.js';
+import { LOKI_CANDIDATE_IDS, readLokiManifest, type LokiCandidateId } from './loki-manifest.js';
 
 const MAX_COMMAND_OUTPUT_BYTES = 1_000_000;
 const MAX_DIFF_BYTES = 300_000;
 const APPROVED_REGRESSION_TEST = 'fixtures/checkout/src/repair-idempotency.regression.test.ts';
 
-export type FixtureCandidateKind = 'good' | 'bad';
+export type FixtureCandidateKind = 'good' | 'bad' | LokiCandidateId;
 
 export interface CandidateWorkspaceMetadata {
   readonly schemaVersion: 1;
@@ -62,7 +63,7 @@ export const candidateWorkspaceMetadataSchema = z.strictObject({
   schemaVersion: z.literal(1),
   candidateId: z.string().regex(/^[a-f0-9]{32}$/),
   taskId: z.uuid(),
-  candidateKind: z.enum(['good', 'bad']),
+  candidateKind: z.enum(['good', 'bad', ...LOKI_CANDIDATE_IDS]),
   fixtureLabel: z.literal('fixture').nullable(),
   baselineCommit: z.string().regex(/^[a-f0-9]{40}$/),
   sourceRevision: z.string().regex(/^[a-f0-9]{40}$/),
@@ -228,7 +229,8 @@ async function git(
   gitExecutable: string,
   cwd: string,
   args: readonly string[],
-  input?: string
+  input?: string,
+  preserveOutput = false
 ): Promise<string> {
   const result = await boundedCommand({
     executable: gitExecutable,
@@ -242,7 +244,7 @@ async function git(
       `Git operation failed (${args[0] ?? 'command'}): ${result.stderr.slice(0, 300)}`
     );
   }
-  return result.stdout.trimEnd();
+  return preserveOutput ? result.stdout : result.stdout.trimEnd();
 }
 
 function safeRepoPath(repoRoot: string, file: string): string {
@@ -367,6 +369,28 @@ export async function applyRecordedFixturePatch(input: {
   await git(gitExecutable, input.candidate.workspacePath, ['apply', '-'], patch);
 }
 
+export async function applyLokiFixturePatch(input: {
+  readonly candidate: CandidateWorkspaceMetadata;
+  readonly repoRoot: string;
+}): Promise<void> {
+  if (!LOKI_CANDIDATE_IDS.includes(input.candidate.candidateKind as LokiCandidateId)) {
+    throw new Error('A LOKI fixture patch requires a LOKI candidate kind.');
+  }
+  const repoRoot = realpathSync(input.repoRoot);
+  const entry = readLokiManifest(repoRoot).mutants.find(
+    (mutant) => mutant.id === input.candidate.candidateKind
+  );
+  if (entry === undefined) throw new Error('The LOKI candidate is missing from its manifest.');
+  const gitExecutable = resolveExecutable('git');
+  if (gitExecutable === undefined) throw new Error('Git executable is unavailable.');
+  const patch = readFileSync(
+    safeRepoPath(repoRoot, `fixtures/checkout/loki/${entry.patchFile}`),
+    'utf8'
+  );
+  await git(gitExecutable, input.candidate.workspacePath, ['apply', '--check', '-'], patch);
+  await git(gitExecutable, input.candidate.workspacePath, ['apply', '-'], patch);
+}
+
 export function applyDeliberatelyBadFixtureCandidate(candidate: CandidateWorkspaceMetadata): void {
   if (candidate.candidateKind !== 'bad') {
     throw new Error('The deliberately bad fixture candidate requires its own isolated worktree.');
@@ -474,7 +498,13 @@ export async function inspectCandidateDiff(input: {
     ...new Set([...changed.split('\0'), ...untrackedFiles].filter(Boolean)),
   ].sort(compareCodeUnits);
   const diffParts = [
-    await git(gitExecutable, workspacePath, ['diff', '--no-ext-diff', '--binary', 'HEAD', '--']),
+    await git(
+      gitExecutable,
+      workspacePath,
+      ['diff', '--no-ext-diff', '--binary', 'HEAD', '--'],
+      undefined,
+      true
+    ),
   ];
   for (const file of untrackedFiles) {
     const result = await boundedCommand({
@@ -487,9 +517,12 @@ export async function inspectCandidateDiff(input: {
     if (result.exitCode !== 1 || result.timedOut || result.outputExceeded) {
       throw new Error(`Could not include new candidate file in patch: ${file}`);
     }
-    diffParts.push(result.stdout.trimEnd());
+    diffParts.push(result.stdout);
   }
-  const diff = diffParts.filter((part) => part.length > 0).join('\n');
+  const diff = diffParts
+    .filter((part) => part.length > 0)
+    .map((part) => `${part.replace(/\n+$/, '')}\n`)
+    .join('');
   const violations: string[] = [];
   violations.push(...addedBehaviorViolations(diff));
   for (const file of changedFiles) {

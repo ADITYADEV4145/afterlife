@@ -19,6 +19,7 @@
     "@afterlife/domain": "*",
     "@afterlife/storage": "*",
     "@afterlife/experiments": "*",
+    "@afterlife/repair": "*",
     "@afterlife/integrations": "*",
     "@afterlife/agents": "*",
     "@afterlife/orchestration": "*",

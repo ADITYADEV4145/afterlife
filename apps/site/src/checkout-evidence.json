@@ -1,0 +1,747 @@
+{
+  "mode": "RECORDED_REPLAY",
+  "sourceMode": "FIXTURE_TEST",
+  "original": {
+    "runId": "5631b720-9e9d-4dc4-a3aa-eac8914f1b7e",
+    "campaignId": "5631b720-9e9d-4dc4-a3aa-eac8914f1b7e",
+    "experimentId": "325567193517551abc905e553dbcce8ddfde061be44b2a7fe331b34380bfeb66",
+    "attemptId": "b3ac34b0-0969-46a6-ae1d-e2649de5e8ef",
+    "boundary": "after_payment_commit",
+    "outcome": "violated",
+    "sourceRevision": "49855989d83c32b7a05552e557343470a6777175",
+    "fixtureRevision": "66fee07033951932b3751af75a187c31ef5e6bb73e5d0d0acd03cf392602c127",
+    "evidenceDigest": "cfd6f50a07d416852eb0a8a3e664faccdee8f3a4559bca595c60ed5f03c73968",
+    "events": [
+      {
+        "sequence": 0,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:42.896Z",
+        "snapshot": "initial",
+        "digest": "8dd8f5ad4587e26faeda52c6cf9e2f38d79c3c85bcf85ad34a1fef832416a86d"
+      },
+      {
+        "sequence": 1,
+        "type": "fixture_process_started",
+        "occurredAt": "2026-12-20T13:48:42.903Z"
+      },
+      {
+        "sequence": 2,
+        "type": "fixture_process_authenticated",
+        "occurredAt": "2026-12-20T13:48:43.015Z"
+      },
+      {
+        "sequence": 3,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.020Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 4,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.024Z",
+        "snapshot": "boundary:0:before_payment_commit",
+        "digest": "0bde02047ea844f9691037bcdf9333e893b1a865b0f8f00d3b6f7068e0eebae5"
+      },
+      {
+        "sequence": 5,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.020Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 6,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.028Z",
+        "boundary": "after_payment_commit"
+      },
+      {
+        "sequence": 7,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.033Z",
+        "snapshot": "boundary:0:after_payment_commit",
+        "digest": "b4e4d29091b40a2159cec213372579fd9597f9a88ec025705b382059b608fcf4"
+      },
+      {
+        "sequence": 8,
+        "type": "fixture_process_interrupted",
+        "occurredAt": "2026-12-20T13:48:43.028Z",
+        "boundary": "after_payment_commit",
+        "signal": "SIGKILL"
+      },
+      {
+        "sequence": 9,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.042Z",
+        "snapshot": "after_interruption",
+        "digest": "c3550379161a86a813759190f57c5d7c7166c4299a19e00844272ca10934e574"
+      },
+      {
+        "sequence": 10,
+        "type": "fixture_process_started",
+        "occurredAt": "2026-12-20T13:48:43.049Z"
+      },
+      {
+        "sequence": 11,
+        "type": "fixture_process_authenticated",
+        "occurredAt": "2026-12-20T13:48:43.150Z"
+      },
+      {
+        "sequence": 12,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.154Z",
+        "snapshot": "after_restart",
+        "digest": "88816be7be96580fa2a9d69e057485dd6be4baffa97290e90a073d412c2f390d"
+      },
+      {
+        "sequence": 13,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.156Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 14,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.159Z",
+        "snapshot": "boundary:1:before_payment_commit",
+        "digest": "76a4ea9a7ee1fa0241b32db512c92a574df65c4dac301d1f78239b11ef0527e3"
+      },
+      {
+        "sequence": 15,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.156Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 16,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.177Z",
+        "boundary": "after_payment_commit"
+      },
+      {
+        "sequence": 17,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.180Z",
+        "snapshot": "boundary:1:after_payment_commit",
+        "digest": "936b4bd4c3b49233a32fa760676f5db5faa9bcb5ebd560cceefad2f39cb25e1d"
+      },
+      {
+        "sequence": 18,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.177Z",
+        "boundary": "after_payment_commit"
+      },
+      {
+        "sequence": 19,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.185Z",
+        "boundary": "before_order_persist"
+      },
+      {
+        "sequence": 20,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.188Z",
+        "snapshot": "boundary:1:before_order_persist",
+        "digest": "087568d39784ebc09879e1947de550ea6f53577b21930c26b3f2c5f67ff51b6f"
+      },
+      {
+        "sequence": 21,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.185Z",
+        "boundary": "before_order_persist"
+      },
+      {
+        "sequence": 22,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.192Z",
+        "boundary": "after_order_persist"
+      },
+      {
+        "sequence": 23,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.195Z",
+        "snapshot": "boundary:1:after_order_persist",
+        "digest": "1612d4b00a9b636299d23a983a2117ee4601a9ffab32d5e846aed3fac84ca52c"
+      },
+      {
+        "sequence": 24,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.192Z",
+        "boundary": "after_order_persist"
+      },
+      {
+        "sequence": 25,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.199Z",
+        "boundary": "before_inventory_commit"
+      },
+      {
+        "sequence": 26,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.201Z",
+        "snapshot": "boundary:1:before_inventory_commit",
+        "digest": "6a7af17f5e2091be8f0567561a04e49215904ba9485a83c41c07d5adc9edd850"
+      },
+      {
+        "sequence": 27,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.199Z",
+        "boundary": "before_inventory_commit"
+      },
+      {
+        "sequence": 28,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.205Z",
+        "boundary": "after_inventory_commit"
+      },
+      {
+        "sequence": 29,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.208Z",
+        "snapshot": "boundary:1:after_inventory_commit",
+        "digest": "bd57fdb64d513848257244a6b098b89d6e3636658e1984d8a3f5b764cf0a4cc7"
+      },
+      {
+        "sequence": 30,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.205Z",
+        "boundary": "after_inventory_commit"
+      },
+      {
+        "sequence": 31,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.212Z",
+        "boundary": "before_confirmation_enqueue"
+      },
+      {
+        "sequence": 32,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.215Z",
+        "snapshot": "boundary:1:before_confirmation_enqueue",
+        "digest": "4309a2e050e1f9ef776854e550d9092c9f2f665032ce88c0ebdc5b45a052bf07"
+      },
+      {
+        "sequence": 33,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.212Z",
+        "boundary": "before_confirmation_enqueue"
+      },
+      {
+        "sequence": 34,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.220Z",
+        "boundary": "after_confirmation_enqueue"
+      },
+      {
+        "sequence": 35,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.222Z",
+        "snapshot": "boundary:1:after_confirmation_enqueue",
+        "digest": "709aca4ff6fbfcfd65784f072104a8e8e0d1d5858394abee2439fdb196e285a4"
+      },
+      {
+        "sequence": 36,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.220Z",
+        "boundary": "after_confirmation_enqueue"
+      },
+      {
+        "sequence": 37,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:48:43.226Z",
+        "boundary": "before_final_response"
+      },
+      {
+        "sequence": 38,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.229Z",
+        "snapshot": "boundary:1:before_final_response",
+        "digest": "dfa39e75956f30a5bca0b5dec915d8fb988f9a01179706039738ff3e24e776dc"
+      },
+      {
+        "sequence": 39,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:48:43.226Z",
+        "boundary": "before_final_response"
+      },
+      {
+        "sequence": 40,
+        "type": "fixture_request_completed",
+        "occurredAt": "2026-12-20T13:48:43.235Z"
+      },
+      {
+        "sequence": 41,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.242Z",
+        "snapshot": "after_retry",
+        "digest": "1d6db729cd68cb2d8fd6a628991e1aed9cd60bcc6f4acd44c4c58a4ba6403c9a"
+      },
+      {
+        "sequence": 42,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:48:43.247Z",
+        "snapshot": "settled",
+        "digest": "d4359caccc898b9d378777d56a948aab9ca8178c9f22c4827409b212789eeb2b"
+      },
+      {
+        "sequence": 43,
+        "type": "experiment_attempt_evaluated",
+        "occurredAt": "2026-12-20T13:48:43.250Z",
+        "outcome": "violated"
+      }
+    ],
+    "snapshots": [
+      {
+        "label": "initial",
+        "intents": 0,
+        "successfulPayments": 0,
+        "orders": 0
+      },
+      {
+        "label": "boundary:0:before_payment_commit",
+        "intents": 1,
+        "successfulPayments": 0,
+        "orders": 0
+      },
+      {
+        "label": "boundary:0:after_payment_commit",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "after_interruption",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "after_restart",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:before_payment_commit",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:after_payment_commit",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:before_order_persist",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:after_order_persist",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_inventory_commit",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:after_inventory_commit",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_confirmation_enqueue",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:after_confirmation_enqueue",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_final_response",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "after_retry",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      },
+      {
+        "label": "settled",
+        "intents": 1,
+        "successfulPayments": 2,
+        "orders": 1
+      }
+    ]
+  },
+  "candidate": {
+    "runId": "a9b393b3-0d71-4857-818c-8b7faa11490a",
+    "campaignId": "a9b393b3-0d71-4857-818c-8b7faa11490a",
+    "experimentId": "43d947d4d7a10acfb2e112e6134768f48e7b82c80d283e6955f9fce6eb7fbf4f",
+    "attemptId": "e18262f5-09cf-4109-9953-8def9c9f5f1c",
+    "boundary": "after_payment_commit",
+    "outcome": "passed",
+    "sourceRevision": "49855989d83c32b7a05552e557343470a6777175",
+    "fixtureRevision": "4a663ce076ab3320f76535e64cf45b6f3ef177741bdcf7806a206f9f20ac8c54",
+    "evidenceDigest": "1fe3afb15b0dad3192388f40dd42219950e75ef95a1d3d644174e875ef9263ac",
+    "events": [
+      {
+        "sequence": 0,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.501Z",
+        "snapshot": "initial",
+        "digest": "81fb569dbf0b03759319a8f94f7e38c48ae2b91fa07b14f283cb4051172d1689"
+      },
+      {
+        "sequence": 1,
+        "type": "fixture_process_started",
+        "occurredAt": "2026-12-20T13:49:07.508Z"
+      },
+      {
+        "sequence": 2,
+        "type": "fixture_process_authenticated",
+        "occurredAt": "2026-12-20T13:49:07.601Z"
+      },
+      {
+        "sequence": 3,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.604Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 4,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.607Z",
+        "snapshot": "boundary:0:before_payment_commit",
+        "digest": "b631ddcb3fd86df0bfc94caebce4115afb226225d48eb9b7497d501d5c8c013a"
+      },
+      {
+        "sequence": 5,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.604Z",
+        "boundary": "before_payment_commit"
+      },
+      {
+        "sequence": 6,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.611Z",
+        "boundary": "after_payment_commit"
+      },
+      {
+        "sequence": 7,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.614Z",
+        "snapshot": "boundary:0:after_payment_commit",
+        "digest": "39ae04766bf5727463fa440bd79a19a99f45d2b96aab2439ff3e5a1994d2fe78"
+      },
+      {
+        "sequence": 8,
+        "type": "fixture_process_interrupted",
+        "occurredAt": "2026-12-20T13:49:07.611Z",
+        "boundary": "after_payment_commit",
+        "signal": "SIGKILL"
+      },
+      {
+        "sequence": 9,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.622Z",
+        "snapshot": "after_interruption",
+        "digest": "f4e104a14bf2322390cd27ac6861d50410c0e934780a09c179167728c6cb0455"
+      },
+      {
+        "sequence": 10,
+        "type": "fixture_process_started",
+        "occurredAt": "2026-12-20T13:49:07.628Z"
+      },
+      {
+        "sequence": 11,
+        "type": "fixture_process_authenticated",
+        "occurredAt": "2026-12-20T13:49:07.722Z"
+      },
+      {
+        "sequence": 12,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.725Z",
+        "snapshot": "after_restart",
+        "digest": "d397d6bb3eb03bab934b8cfd7bf26faff5e96f5b601e8c36008dc8d98505be8b"
+      },
+      {
+        "sequence": 13,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.726Z",
+        "boundary": "before_order_persist"
+      },
+      {
+        "sequence": 14,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.730Z",
+        "snapshot": "boundary:1:before_order_persist",
+        "digest": "5dbde5c36e8dfb3fba8c0c67e2ddb01699ae2d68df728ec4ce062858055d0d13"
+      },
+      {
+        "sequence": 15,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.726Z",
+        "boundary": "before_order_persist"
+      },
+      {
+        "sequence": 16,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.734Z",
+        "boundary": "after_order_persist"
+      },
+      {
+        "sequence": 17,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.736Z",
+        "snapshot": "boundary:1:after_order_persist",
+        "digest": "0cf0acd2f51d101045bd11da12fdfa8529b4e970278288e1a95705b4d24ae2c3"
+      },
+      {
+        "sequence": 18,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.734Z",
+        "boundary": "after_order_persist"
+      },
+      {
+        "sequence": 19,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.740Z",
+        "boundary": "before_inventory_commit"
+      },
+      {
+        "sequence": 20,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.751Z",
+        "snapshot": "boundary:1:before_inventory_commit",
+        "digest": "95e14a56bf4dc293dea6b84e4d26aad14ab40d881e3a3aec25f1a91fe583b579"
+      },
+      {
+        "sequence": 21,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.740Z",
+        "boundary": "before_inventory_commit"
+      },
+      {
+        "sequence": 22,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.755Z",
+        "boundary": "after_inventory_commit"
+      },
+      {
+        "sequence": 23,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.757Z",
+        "snapshot": "boundary:1:after_inventory_commit",
+        "digest": "8d9c4a3a7938a7285041b0a850bb468dd9dd6e39b3a065c6a33b29e74faf2737"
+      },
+      {
+        "sequence": 24,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.755Z",
+        "boundary": "after_inventory_commit"
+      },
+      {
+        "sequence": 25,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.761Z",
+        "boundary": "before_confirmation_enqueue"
+      },
+      {
+        "sequence": 26,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.764Z",
+        "snapshot": "boundary:1:before_confirmation_enqueue",
+        "digest": "4663632782836f66059279e4045c94893db1a369c68584f49f8569e9fe82b43c"
+      },
+      {
+        "sequence": 27,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.761Z",
+        "boundary": "before_confirmation_enqueue"
+      },
+      {
+        "sequence": 28,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.768Z",
+        "boundary": "after_confirmation_enqueue"
+      },
+      {
+        "sequence": 29,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.770Z",
+        "snapshot": "boundary:1:after_confirmation_enqueue",
+        "digest": "5aa9494aeecbe4e413238994c06a57578b4317b5259dae29a4a3e545afd566e2"
+      },
+      {
+        "sequence": 30,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.768Z",
+        "boundary": "after_confirmation_enqueue"
+      },
+      {
+        "sequence": 31,
+        "type": "fixture_boundary_observed",
+        "occurredAt": "2026-12-20T13:49:07.775Z",
+        "boundary": "before_final_response"
+      },
+      {
+        "sequence": 32,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.777Z",
+        "snapshot": "boundary:1:before_final_response",
+        "digest": "8e9e6e723a4e13b113fe4c2fddcf150f572dbe3ff668e9b6f908f688d2772fd6"
+      },
+      {
+        "sequence": 33,
+        "type": "supervisor_continued_fixture",
+        "occurredAt": "2026-12-20T13:49:07.775Z",
+        "boundary": "before_final_response"
+      },
+      {
+        "sequence": 34,
+        "type": "fixture_request_completed",
+        "occurredAt": "2026-12-20T13:49:07.782Z"
+      },
+      {
+        "sequence": 35,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.788Z",
+        "snapshot": "after_retry",
+        "digest": "407cc30e2b72063e8681865058b5367e849250922d44cc3897329b9eeefddd97"
+      },
+      {
+        "sequence": 36,
+        "type": "snapshot_captured",
+        "occurredAt": "2026-12-20T13:49:07.793Z",
+        "snapshot": "settled",
+        "digest": "56fb4f9fd60e67d31396d89e0db7743d46e6dafb8b62d61255480d9d0ee97c8d"
+      },
+      {
+        "sequence": 37,
+        "type": "experiment_attempt_evaluated",
+        "occurredAt": "2026-12-20T13:49:07.795Z",
+        "outcome": "passed"
+      }
+    ],
+    "snapshots": [
+      {
+        "label": "initial",
+        "intents": 0,
+        "successfulPayments": 0,
+        "orders": 0
+      },
+      {
+        "label": "boundary:0:before_payment_commit",
+        "intents": 1,
+        "successfulPayments": 0,
+        "orders": 0
+      },
+      {
+        "label": "boundary:0:after_payment_commit",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "after_interruption",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "after_restart",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:before_order_persist",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 0
+      },
+      {
+        "label": "boundary:1:after_order_persist",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_inventory_commit",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:after_inventory_commit",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_confirmation_enqueue",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:after_confirmation_enqueue",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "boundary:1:before_final_response",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "after_retry",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      },
+      {
+        "label": "settled",
+        "intents": 1,
+        "successfulPayments": 1,
+        "orders": 1
+      }
+    ]
+  },
+  "morningReport": {
+    "version": 1,
+    "runId": "5631b720-9e9d-4dc4-a3aa-eac8914f1b7e",
+    "generatedAt": "2026-12-20T13:48:51.255Z",
+    "headline": "Checkout campaign evidence",
+    "summary": "Recorded seeded_teaching checkout campaign with 28 application failure groups.",
+    "stats": {
+      "applicationInterruptions": 18,
+      "workerInterruptions": null,
+      "uniqueDefects": 28,
+      "repeatedFailures": 28,
+      "candidates": null,
+      "acceptedForReview": null
+    },
+    "sonar": "unknown",
+    "limitations": [
+      "Derived from persisted campaign, repair, and available worker recovery evidence. Deliveries are not reported by this API."
+    ]
+  }
+}

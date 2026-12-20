@@ -61,7 +61,9 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/experiments/:expId`**
   - Retrieve specific experiment details.
 - **`GET /api/v1/runs/:runId/candidates`**
-  - List experiment candidates.
+  - List experiment candidates, with an optional lifecycle state from `PROPOSED`, `GENERATING`, `ANALYZING`, `REPLAYING`, `REJECTED`, `VERIFIED`, `INCONCLUSIVE`, `BLOCKED`, or `NEEDS_HUMAN_REVIEW`.
+- **`GET /api/v1/runs/:runId/repair-history`**
+  - Return ordered repair candidates, timestamped lifecycle transitions, check outcomes, blocking reasons, PHOENIX citation review, Tirion operation status/classification/duration, and bounded prompt section names with SHA-256 digests. Raw prompts and provider responses are not returned.
 - **`GET /api/v1/runs/:runId/candidates/:id`**
   - Retrieve candidate details.
 - **`GET /api/v1/runs/:runId/candidates/:id/quality`**
@@ -76,6 +78,26 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Retrieve incident details.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
   - Access recorded replay data (read-only).
+- **`GET /api/v1/runs/:runId/universes`**
+  - Returns the latest persisted parallel-universe comparison linked to the selected source run (or the comparison run when addressed directly), plus its replay-bundle references.
+  - The comparison identifies its source experiment run, source revision, seed, variant, and interruption boundary. Each row contains the universe, boundary, run status, expected reference outcome, observed measurements and request states, invariant outcomes, and business equivalence to `normal`.
+  - Each bundle reference includes the universe, artifact ID, logical reference, artifact name, and SHA-256 digest. Bundles are fixture-only and contain the source run ID, workspace source revision, fixture revision, initial state, operation events, interruption schedule, explicit `expectedVariant: "reference"` outcome, selected observed variant outcome, verification decisions, and repair identity (or `null`).
+  - Response:
+    ```ts
+    {
+      comparison: {
+        schemaVersion: 1, runId, sourceRunId, sourceRevision, generatedAt,
+        seed, variant, boundaryId,
+        rows: [{
+          universe, boundaryId, status, reason,
+          expected: UniverseObservation,
+          observed: UniverseObservation,
+          businessEquivalent
+        }]
+      },
+      bundles: [{ universe, artifactId, logicalReference, digestSha256, name }]
+    }
+    ```
 
 ### 5. Supervision, Receipts & Reports
 
@@ -85,9 +107,23 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/receipts`**
   - Retrieve persisted worker recovery receipts. Replacement fencing tokens, checkpoint, steps skipped or executed after resume, and outcome come from the receipt. Resume and completion events reference the receipt. Lease expiry does not by itself identify what stopped the old worker.
 - **`GET /api/v1/runs/:runId/morning-report`**
-  - Retrieve the morning report manifest (v1 canonical counts).
+  - Retrieve the morning report manifest. The optional `handover` object contains the v1 Dispatch schema: source mode, outcome and outcome references, nullable measurements with confidence and originating record IDs, timeline, evidence, and explicit limitations. Legacy fields remain available.
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
   - Access scoped and integrity-checked build/run artifacts. A repair patch artifact returns its original envelope unless requested with `?format=diff`.
+
+### 6. Local Demo Campaigns
+
+Campaign routes are available only when `AFTERLIFE_LOCAL_DEMO=true` and the request uses a loopback Host.
+
+- **`GET /api/v1/campaigns`** and **`GET /api/v1/campaigns/:campaignId`**
+  - Return campaign records with workers, interruptions, recovery receipts, and the independent `verifyCampaign` result.
+  - The verification result includes `ok`, blocking `findings`, and non-failing informational `notes`. A note may report that a restart time was inferred from the recovery receipt because the replacement launch was not registered.
+- **`GET /api/v1/campaigns/:campaignId/kill-preview`**
+  - Return active registered workers as `{ id, role, pid, runId, phase }`.
+- **`POST /api/v1/campaigns/:campaignId/commands`**
+  - Body: `{ command: "kill_all_agents", confirmCampaignId, expectedWorkerIds }`.
+  - Returns `409` if the confirmation or order-insensitive active worker set is stale; otherwise returns `202` with the pending command. The API only enqueues it; the supervisor performs guarded termination and recovery.
+  - All responses are validated against the dashboard contract schemas.
 
 ---
 
@@ -98,11 +134,11 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **Testing & Fixtures:** Fixtures represent actual testing scenarios, whereas application sample snapshots are maintained separately, clearly labeled, and mutation-free.
 - **Artifacts:** Verify the run owns the artifact and return it with a safe attachment disposition and nosniff; exclude binary and large content from events. Do not return executable model output as HTML.
 - **Evidence:** Null metrics are not measured. In particular a duplicate effect count of zero requires a measured reconciliation. Report counters are distinct and derive from the versioned manifest, not generated prose.
-- **Backend Status:** The local API reads the same SQLite database and artifacts as the CLI. Run creation and Blackout commands return `503` until an approved launch configuration and a worker supervisor are available, respectively. Recovery receipts are empty when no authoritative receipt is stored. Notification routes are not mounted.
+- **Backend Status:** The local API reads the same SQLite database and artifacts as the CLI. Run creation and Blackout commands return `503` until an approved launch configuration and a worker supervisor are available, respectively. Recovery receipts are empty when no authoritative receipt is stored. Legacy `notify` routes are not mounted; Dispatch routes are documented in [dispatch.md](dispatch.md).
 
 ## Dispatch previews and exports
 
-Dispatch uses the selected run’s persisted Morning Report. There is no send, publish, or delivery endpoint. Engineering, chat and HTML email previews are internal. Public summaries, social drafts and story cards contain only allowlisted aggregate counts and fixed labels; they exclude report text, run IDs, timestamps, evidence and artifact references. Unmeasured counts remain unavailable. Fixture and replay exports identify their source. Voice and WhatsApp are not configured.
+Dispatch uses the selected run’s persisted Morning Report. The API exposes voice preview, revocable share snapshots, and WhatsApp status callbacks; the one-shot scheduler is CLI-driven, and there is no direct send, publish, or provider-delivery endpoint. Engineering, chat, and HTML email previews are internal. Public summaries, social drafts, and story cards contain only allowlisted aggregate counts and fixed labels; they exclude report text, run IDs, timestamps, evidence, and artifact references. Unmeasured counts remain unavailable. Fixture and replay exports identify their source. Voice and WhatsApp are not configured.
 
 Optional experiment fields are `agentRunId`, `reproductionFrequency: { reproduced, attempted }` (nonnegative counts, with reproduced no greater than attempted), and `snapshotDifferences` (recorded descriptions). If omitted, the dashboard does not infer them.
 

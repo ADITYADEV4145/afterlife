@@ -1,12 +1,40 @@
 # AFTERLIFE
 
-AFTERLIFE is an autonomous software resilience engineering platform. It evaluates whether applications preserve expected business behavior during interruptions, records reproducible evidence, delegates candidate repairs to Tirion, verifies repairs independently, and produces engineering reports.
+![AFTERLIFE — reliability after dark; one checkout, interrupted and reconciled](docs/design/afterlife-banner.svg)
+
+> Your software dies a thousand times tonight, so it survives tomorrow.
+
+**AFTERLIFE is an autonomous reliability engineer.** It interrupts a controlled application, checks
+whether the business operation still holds, prepares candidate repairs, and verifies recovery
+independently. The morning handover tells you what happened, what changed, and what still needs review.
+
+Built for [WeMakeDevs Night Shift](https://www.wemakedevs.org/hackathons/nightshift).
+
+## Try the no-key replay
+
+The replay shows a payment that survives a checkout crash. The original fixture charges the
+customer twice for one order; the patched fixture reuses the original payment. Both sides come
+from actual local recordings of a synthetic checkout. No payment provider or model is called.
+
+```bash
+git clone https://github.com/ADITYADEV4145/afterlife.git
+cd afterlife
+npm ci --ignore-scripts
+npm run dev -w @afterlife/site
+```
+
+Open the URL Vite prints. Pick **Try the demo**, then **Jump to interruption**. Resume to compare
+the settled outcomes, or use **Inspect evidence** to see the captured execution order.
+See the [demo runbook](docs/DEMO_RUNBOOK.md) for provenance and reproduction.
 
 ## Requirements
 
 - Node.js `>=22.18.0`
 
-## Quick start
+## Run a local fixture
+
+These are existing CLI commands; this launch pass did not rerun the generic agent fixture chain
+below. The bounded checkout capture used for the landing page is documented separately.
 
 ```bash
 npm ci --ignore-scripts
@@ -21,7 +49,46 @@ The registered checkout fixture at `fixtures/checkout/` is a local-only syntheti
 with separate application and payment-ledger databases. Phase 02 interrupts only this fixture at
 declared boundaries; it does not execute arbitrary application code.
 
+## Run the dashboard locally
+
+Requires Node.js `>=22.18.0`. Clone the repository and install the locked dependencies:
+
+```bash
+git clone https://github.com/ADITYADEV4145/afterlife.git
+cd afterlife
+npm ci
+```
+
+Start the persistent local dashboard and API:
+
+```bash
+npm run dashboard
+```
+
+Open the dashboard at http://127.0.0.1:3000; the API health endpoint is
+http://127.0.0.1:8787/api/v1/health. Local campaigns are enabled, but API run creation remains
+disabled.
+
+To inspect the recorded recovery without live providers or supervisor controls, start a fresh copy
+of the checked-in evidence:
+
+```bash
+npm run dashboard:replay
+```
+
+It opens the recorded run at http://127.0.0.1:3000/?view=overview&run=7b87d804-d29e-4bd8-96f5-c26676313b6b
+with local demo controls disabled. The read-only [hosted snapshot](https://afterlife-observatory.netlify.app/)
+is available separately from the [public landing site](https://afterlife-lab.netlify.app).
+
+Local fixture inspection needs no external credentials. Live model/Tirion use and quality scans
+require configured access or credits; Slack, Discord, WhatsApp, SMTP, and ElevenLabs features need
+their respective provider configuration. External delivery is not enabled by these local commands.
+
 ## Local dashboard
+
+The full repair-to-dashboard sequence below was not repeated for this launch. The launch check
+opened Share Studio against the dashboard's clearly marked **SAMPLE** mode and checked the
+local read-only report endpoint for the recorded checkout.
 
 From the repository root, seed a fixture campaign and use the printed campaign run ID to record a
 repair review:
@@ -37,6 +104,11 @@ node apps/api/dist/main.js
 In another terminal, run `npm run dev -w @afterlife/web` and open http://127.0.0.1:3000. Vite
 proxies to the loopback API on port 8787. The dashboard reads persisted evidence; use the CLI to
 launch runs. Worker interruption and restore are unavailable without a local supervisor.
+
+Choose **Reporting → Share Studio** to select a completed campaign and make an approved public
+draft. The [sample view](http://127.0.0.1:3000/?view=share-studio&sample=1) requires no API. SAMPLE,
+FIXTURE_TEST, RECORDED_REPLAY, and LIVE never stand in for each other. Drafts have no raw report
+text, identifiers, or logs, and nothing posts automatically.
 
 Run `npm run test:browser:real -w @afterlife/web` with the same absolute `AFTERLIFE_DB_PATH`.
 Set `AFTERLIFE_SCREENSHOT_DIR` to capture desktop and mobile views.
@@ -93,6 +165,21 @@ unavailable SonarQube/Vortex evidence require human review.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  CLI[CLI / worker] --> O[Omega workflow]
+  O --> A[ATLAS / map]
+  A --> C[CHAOS / select interruption]
+  C --> F[Owned checkout fixture]
+  F --> S[(Durable SQLite + artifacts)]
+  S --> P[PHOENIX / propose repair]
+  P --> G[ARGUS / verify]
+  G --> S
+  S --> API[Loopback API]
+  API --> W[Dashboard + Share Studio]
+  S -. sanitized recording .-> Web[Static public replay]
+```
+
 The strict TypeScript npm workspaces separate domain contracts, durable SQLite storage, sponsor integrations, Omega agents and orchestration, and the worker/CLI applications. SQLite uses WAL, `synchronous=FULL`, foreign keys, versioned migrations, durable leases, and operation journaling. Interrupted external operations remain ambiguous until reconciled rather than being automatically retried.
 
 The `fixture_test` and `recorded_replay` execution modes use deterministic providers; only `live`
@@ -102,3 +189,18 @@ attempt from pinned configuration. Process-level SIGKILL tests cover worker chec
 experiment recovery.
 
 Run `npm test`, `npm run test:integration`, and `npm run test:recovery` for the test suites.
+
+### Sponsor technology
+
+- **Future AGI Omega** drives the agent workflow, checkpoints, and resume. The public browser
+  replay is static and does not call Omega or external model providers.
+- **Tirion** is the live candidate-generation adapter. This replay uses a checked-in fixture
+  patch; it was not generated by Tirion during this launch pass.
+- **SonarQube** quality status is distinct from application-level verification. See the
+  [project](https://sonarcloud.io/project/overview?id=ADITYADEV4145_afterlife); a passing main
+  quality gate was not verified for this launch.
+
+See [implementation audit](docs/IMPLEMENTATION_AUDIT.md),
+[verification matrix](docs/VERIFICATION_MATRIX.md), and [known limitations](docs/KNOWN_LIMITATIONS.md).
+To contribute, read the [development guide](docs/development.md), reproduce the issue on the
+local fixture if possible, and open an issue or a PR. See [LICENSE](LICENSE).

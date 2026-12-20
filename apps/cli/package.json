@@ -16,6 +16,7 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
+    "@afterlife/api": "*",
     "@afterlife/domain": "*",
     "@afterlife/storage": "*",
     "@afterlife/notify": "*",
@@ -24,6 +25,7 @@
     "@afterlife/integrations": "*",
     "@afterlife/agents": "*",
     "@afterlife/orchestration": "*",
+    "@afterlife/supervisor": "*",
     "@afterlife/worker": "*",
     "@future-agi/omega-core": "1.3.0",
     "zod": "^4.6.7"

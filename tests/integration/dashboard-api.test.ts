@@ -195,7 +195,11 @@ describe('dashboard API with persisted worker evidence', () => {
           runCreationEnabled: false,
         });
         expect((await read('/projects')).items).not.toHaveLength(0);
-        expect((await read('/runs')).items).toHaveLength(2);
+        const runs = (await read('/runs')).items;
+        expect(runs).toHaveLength(3);
+        expect(runs.map((run: { id: string }) => run.id)).toEqual(
+          expect.arrayContaining([campaign.runId, repair.runId])
+        );
         const summary = await read(campaignPath + '/summary');
         expect(summary).toMatchObject({
           mode: 'fixture_test',

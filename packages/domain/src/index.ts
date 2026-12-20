@@ -684,7 +684,7 @@ const validExternalOperationTransitions: Record<
   ExternalOperationStatus[]
 > = {
   planned: ['started', 'skipped_with_reason', 'failed', 'interrupted'],
-  started: ['completed', 'failed', 'interrupted', 'unknown', 'reconciled'],
+  started: ['completed', 'failed', 'interrupted', 'unknown', 'reconciled', 'skipped_with_reason'],
   completed: ['reconciled'],
   failed: ['reconciled', 'planned'],
   interrupted: ['reconciled', 'started', 'unknown', 'failed'],

@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@afterlife/dashboard-contract": "*",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@fontsource-variable/manrope": "^5.3.2",
     "@gsap/react": "^2.1.2",
     "@react-email/render": "^2.3.2",
@@ -28,6 +29,7 @@
     "lucide-react": "^1.94.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "simple-icons": "^16.41.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,12 +1,23 @@
-import { useRef, useState } from 'react';
-import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import { Fragment, useRef, useState } from 'react';
+import type {
+  Candidate,
+  Experiment,
+  Run,
+  Supervisor,
+  Receipt,
+  Report,
+  RunEvent,
+} from '../api/contract';
 import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
+import { CanonicalReport } from './morning-report';
 
 export interface BlackoutProps {
   run?: Run;
   events: RunEvent[];
+  experiments: Experiment[];
+  terminalCampaignStatus?: 'completed' | 'cancelled' | 'failed';
   supervisor: Supervisor | null;
   receipts: Receipt[];
   canMutate: boolean;
@@ -15,9 +26,57 @@ export interface BlackoutProps {
   pending: boolean;
 }
 
+function ReceiptStep({ step, name }: { step: string; name?: string }) {
+  const [copyStatus, setCopyStatus] = useState('');
+  if (!/^[a-f0-9]{64}$/i.test(step)) return <li>{step}</li>;
+  const digest = step.slice(0, 12);
+  const labelParts = name?.split('_');
+  return (
+    <li>
+      <div className="receipt-step">
+        {labelParts && (
+          <span className="receipt-step-label">
+            {labelParts.map((part, index) => (
+              <Fragment key={index}>
+                {part}
+                {index < labelParts.length - 1 && (
+                  <>
+                    {'_'}
+                    <wbr />
+                  </>
+                )}
+              </Fragment>
+            ))}
+          </span>
+        )}
+        <span className="receipt-step-digest">
+          <code title={step}>{digest}</code>
+          <button
+            type="button"
+            aria-label={`Copy digest ${digest}`}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(step);
+                setCopyStatus('Copied');
+              } catch {
+                setCopyStatus('Copy unavailable');
+              }
+            }}
+          >
+            Copy
+          </button>
+        </span>
+        {copyStatus && <span role="status">{copyStatus}</span>}
+      </div>
+    </li>
+  );
+}
+
 export function Blackout({
   run,
   events,
+  experiments,
+  terminalCampaignStatus,
   supervisor,
   receipts,
   canMutate,
@@ -26,6 +85,7 @@ export function Blackout({
   pending,
 }: BlackoutProps) {
   const [confirmingPlug, setConfirmingPlug] = useState(false);
+  const displayedStatus = terminalCampaignStatus ?? supervisor?.status;
 
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
@@ -33,6 +93,9 @@ export function Blackout({
   const latestReceipt = receipts
     .filter((receipt) => receipt.resumedAt && receipt.runId === run?.id)
     .at(-1);
+  const experimentNames = new Map(
+    experiments.map(({ id, class: category, boundary }) => [id, `${category} · ${boundary}`])
+  );
   const stages = useRef<HTMLOListElement>(null);
   useWorkspaceMotion(stages, [latestReceipt?.id, latestReceipt?.outcome], (element) => {
     element.dataset.stageMotion = 'enabled';
@@ -40,8 +103,8 @@ export function Blackout({
     for (const stage of element.querySelectorAll('li')) {
       sequence.fromTo(
         stage,
-        { opacity: 0.22, clipPath: 'inset(0 65% 0 0)' },
-        { opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.22, clearProps: 'opacity,clipPath' }
+        { opacity: 0.22 },
+        { opacity: 1, duration: 0.22, clearProps: 'opacity' }
       );
     }
     return () => {
@@ -79,12 +142,12 @@ export function Blackout({
             Interrupt the owned Omega worker. Keep the control plane available.
           </p>
         </div>
-        {supervisor && (
+        {displayedStatus && (
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase text-muted-foreground">
-              Supervisor Status:
+              {terminalCampaignStatus ? 'Campaign Status:' : 'Supervisor Status:'}
             </span>
-            <Status value={supervisor.status} />
+            <Status value={displayedStatus} />
           </div>
         )}
       </div>
@@ -269,10 +332,13 @@ export function Blackout({
         </Panel>
 
         <Panel title="Checkpoint & Before Snapshot" className="space-y-4">
+          {latestReceipt?.reexecutedSteps && (
+            <p>Steps executed after resume: {latestReceipt.reexecutedSteps.length} recorded</p>
+          )}
           {supervisor?.checkpoint ? (
             <div className="recorder-snapshot">
               <div className="text-xs text-muted-foreground">
-                Completed Operations: {supervisor.completedOperations.length} recorded
+                Completed external operations: {supervisor.completedOperations.length} recorded
               </div>
               <details>
                 <summary>
@@ -349,7 +415,11 @@ export function Blackout({
                       {steps?.length ? (
                         <ul>
                           {steps.map((step, index) => (
-                            <li key={`${index}:${step}`}>{step}</li>
+                            <ReceiptStep
+                              key={`${index}:${step}`}
+                              step={step}
+                              name={experimentNames.get(step)}
+                            />
                           ))}
                         </ul>
                       ) : (
@@ -428,18 +498,32 @@ export function Blackout({
 
 export interface MorningReportProps {
   report: Report | null;
-  artifact: (id: string) => string | undefined;
+  artifact: (id: string, runId?: string) => string | undefined;
   source: string;
   events: RunEvent[];
-  link: (view: string, id?: string) => string;
+  candidates: Candidate[];
+  link: (view: string, id?: string, runId?: string) => string;
 }
 
-export function MorningReport({ report, artifact, source, events, link }: MorningReportProps) {
+export function MorningReport({ report, ...props }: MorningReportProps) {
+  const { artifact, source, events, link, candidates } = props;
   if (!report) {
     return (
       <div className="paper p-8 max-w-4xl mx-auto my-6 bg-amber-50/30 border shadow-sm rounded-lg">
         <Empty title="No Morning Report" description="No operational report generated yet." />
       </div>
+    );
+  }
+  if (report.handover) {
+    return (
+      <CanonicalReport
+        handover={report.handover}
+        report={report}
+        artifact={artifact}
+        events={events}
+        candidates={candidates}
+        link={link}
+      />
     );
   }
 

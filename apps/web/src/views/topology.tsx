@@ -10,7 +10,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { Run } from '../api/contract';
-import { Icon, Panel, Status } from '../ui';
+import { AgentMark } from '../brand';
+import { Panel, Status } from '../ui';
 
 const roles = [
   ['ATLAS', 'Map', 'logo'],
@@ -40,7 +41,7 @@ function ObservationTime({ value }: { value?: string }) {
 
 function AgentCard({
   data: {
-    role: [id, role, icon],
+    role: [id, role],
     record,
   },
 }: NodeProps<AgentNode>) {
@@ -56,7 +57,7 @@ function AgentCard({
         />
       )}
       <div className="agent-node-title">
-        <Icon name={icon} size={20} />
+        <AgentMark id={id} size={34} />
         <div>
           <strong>{id}</strong>
           <span>{role}</span>

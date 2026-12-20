@@ -1,15 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/manrope';
+import '@fontsource-variable/bricolage-grotesque';
 import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import './glass.css';
+import './brand.css';
+import './observatory.css';
+import './dispatch.css';
 import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
-import { api, subscribeEvents, mergeEvents } from './api/client';
+import { BrandMark } from './brand';
+import { api, ApiError, subscribeEvents, mergeEvents } from './api/client';
+import { observatory } from './api/observatory';
+import { installSnapshotFetch, type SnapshotManifest } from './api/snapshot';
 import type {
+  CampaignExport,
   Candidate,
   Experiment,
   Health,
@@ -18,24 +26,67 @@ import type {
   Receipt,
   Replay,
   Report,
+  RepairHistory,
   Run,
   RunEvent,
   Supervisor,
+  UniverseComparisonResponse,
 } from './api/contract';
 import { sample } from './sample';
-import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
-import { Blackout, MorningReport } from './views/handovers';
-import { Dispatch } from './views/dispatch';
-import { Activity } from './views/activity';
-import { Campaigns } from './views/campaigns';
-import { Agents } from './views/agents';
-import { Integrations } from './views/integrations';
 import { Attention, NightSummary } from './views/overview';
 
+const Activity = lazy(() =>
+  import('./views/activity').then(({ Activity }) => ({ default: Activity }))
+);
+const Agents = lazy(() => import('./views/agents').then(({ Agents }) => ({ default: Agents })));
+const Blackout = lazy(() =>
+  import('./views/handovers').then(({ Blackout }) => ({ default: Blackout }))
+);
+const Campaigns = lazy(() =>
+  import('./views/campaigns').then(({ Campaigns }) => ({ default: Campaigns }))
+);
+const CampaignEvidence = lazy(() =>
+  import('./views/operations').then(({ CampaignEvidence }) => ({ default: CampaignEvidence }))
+);
+const Dispatch = lazy(() =>
+  import('./views/dispatch').then(({ Dispatch }) => ({ default: Dispatch }))
+);
+const ShareStudio = lazy(() =>
+  import('./views/share-studio').then(({ ShareStudio }) => ({ default: ShareStudio }))
+);
+const Experiments = lazy(() =>
+  import('./views/operations').then(({ Experiments }) => ({ default: Experiments }))
+);
+const Incidents = lazy(() =>
+  import('./views/operations').then(({ Incidents }) => ({ default: Incidents }))
+);
+const Integrations = lazy(() =>
+  import('./views/integrations').then(({ Integrations }) => ({ default: Integrations }))
+);
+const MorningReport = lazy(() =>
+  import('./views/handovers').then(({ MorningReport }) => ({ default: MorningReport }))
+);
+const Repairs = lazy(() =>
+  import('./views/operations').then(({ Repairs }) => ({ default: Repairs }))
+);
 const AgentTopology = lazy(() => import('./views/topology'));
 const ReplayView = lazy(() =>
   import('./views/replay').then(({ ReplayView }) => ({ default: ReplayView }))
 );
+const ParallelUniverses = lazy(() =>
+  import('./views/observatory-evidence').then(({ ParallelUniverses }) => ({
+    default: ParallelUniverses,
+  }))
+);
+const RepairHistoryPanel = lazy(() =>
+  import('./views/observatory-evidence').then(({ RepairHistory }) => ({ default: RepairHistory }))
+);
+const CampaignSurvival = lazy(() =>
+  import('./views/campaign-survival').then(({ CampaignSurvival }) => ({
+    default: CampaignSurvival,
+  }))
+);
+const loadingView = <p role="status">Loading dashboard view…</p>;
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -43,6 +94,7 @@ type Data = {
   experiments: Experiment[];
   incidents: Incident[];
   candidates: Candidate[];
+  repairHistory: RepairHistory | null;
   supervisor: Supervisor | null;
   receipts: Receipt[];
   report: Report | null;
@@ -53,22 +105,23 @@ const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'incidents', label: 'Incidents' },
   { id: 'campaigns', label: 'Campaigns', icon: 'clock' },
   { id: 'repairs', label: 'Repairs' },
-  { id: 'replay', label: 'Replay' },
-  { id: 'agents', label: 'Agents', icon: 'activity' },
+  { id: 'replay', label: 'Execution Replay' },
+  { id: 'agents', label: 'Agent Survival', icon: 'activity' },
   { id: 'topology', label: 'Agent Topology', icon: 'activity' },
   { id: 'experiments', label: 'Experiments' },
-  { id: 'events', label: 'Event log', icon: 'terminal' },
+  { id: 'events', label: 'Black Box', icon: 'terminal' },
   { id: 'verification', label: 'Verification', icon: 'shield' },
   { id: 'blackout', label: 'Blackout Mode' },
-  { id: 'report', label: 'Morning Report' },
+  { id: 'report', label: 'Morning Reports' },
   { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
+  { id: 'share-studio', label: 'Share Studio', icon: 'arrow' },
   { id: 'integrations', label: 'Integrations', icon: 'plug' },
   { id: 'settings', label: 'Settings' },
 ];
 const navGroups = [
   ['Workspace', ['overview', 'incidents', 'campaigns', 'repairs', 'replay', 'agents', 'topology']],
   ['Observability', ['events', 'experiments', 'verification', 'blackout']],
-  ['Reporting', ['report', 'dispatch']],
+  ['Reporting', ['report', 'dispatch', 'share-studio']],
   ['Administration', ['integrations', 'settings']],
 ] as const;
 const navigationShortcuts: Record<string, string> = {
@@ -81,12 +134,30 @@ const navigationShortcuts: Record<string, string> = {
 };
 const details = (error: unknown) =>
   error instanceof Error ? error.message : 'The request failed.';
+
+function LocalClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <time className="workspace-clock" dateTime={now.toISOString()}>
+      {now.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      })}
+    </time>
+  );
+}
 const emptyData = (run: Run): Data => ({
   run,
   events: [],
   experiments: [],
   incidents: [],
   candidates: [],
+  repairHistory: null,
   supervisor: null,
   receipts: [],
   report: null,
@@ -126,17 +197,27 @@ function LiveRun({
           return fallback;
         }
       }
-      const [run, events, experiments, incidents, candidates, supervisor, receipts, report] =
-        await Promise.all([
-          attempt('Summary', api.summary(id, signal), initial),
-          attempt('Events', api.events(id, undefined, signal), null),
-          attempt('Experiments', api.experiments(id, signal), null),
-          attempt('Incidents', api.incidents(id, signal), null),
-          attempt('Repairs', api.candidates(id, signal), null),
-          attempt('Worker', api.supervisor(id, signal), null),
-          attempt('Recovery receipts', api.receipts(id, signal), null),
-          attempt('Morning report', api.report(id, signal), null),
-        ]);
+      const [
+        run,
+        events,
+        experiments,
+        incidents,
+        candidates,
+        repairHistory,
+        supervisor,
+        receipts,
+        report,
+      ] = await Promise.all([
+        attempt('Summary', api.summary(id, signal), initial),
+        attempt('Events', api.events(id, undefined, signal), null),
+        attempt('Experiments', api.experiments(id, signal), null),
+        attempt('Incidents', api.incidents(id, signal), null),
+        attempt('Repairs', api.candidates(id, signal), null),
+        attempt('Repair history', api.repairHistory(id, signal), null),
+        attempt('Worker', api.supervisor(id, signal), null),
+        attempt('Recovery receipts', api.receipts(id, signal), null),
+        attempt('Morning report', api.report(id, signal), null),
+      ]);
       inFlight = false;
       if (signal.aborted) return;
       setData((previous) => ({
@@ -145,12 +226,18 @@ function LiveRun({
         experiments: experiments?.items ?? [],
         incidents: incidents?.items ?? [],
         candidates: candidates?.items ?? [],
+        repairHistory,
         supervisor,
         receipts: receipts?.items ?? [],
         report,
         issues,
       }));
-      if (!unsubscribe && run.mode !== 'recorded_replay') {
+      if (
+        import.meta.env.VITE_AFTERLIFE_SNAPSHOT !== '1' &&
+        import.meta.env.VITE_AFTERLIFE_CAPTURE !== '1' &&
+        !unsubscribe &&
+        run.mode !== 'recorded_replay'
+      ) {
         unsubscribe = subscribeEvents(id, events?.items.at(-1)?.id, {
           status: setConnection,
           onEvent: (event) => {
@@ -175,12 +262,16 @@ function LiveRun({
       unsubscribe?.();
     };
   }, [initial, refreshCount]);
-  return children(data, data.run.mode === 'recorded_replay' ? 'read only' : connection, () =>
-    refresh((previous) => previous + 1)
+  return children(
+    data,
+    import.meta.env.VITE_AFTERLIFE_SNAPSHOT === '1' || data.run.mode === 'recorded_replay'
+      ? 'read only'
+      : connection,
+    () => refresh((previous) => previous + 1)
   );
 }
 
-function App() {
+function App({ snapshot }: { snapshot?: SnapshotManifest['capture'] }) {
   const params = new URLSearchParams(window.location.search);
   const selectedView = params.get('view');
   const view =
@@ -208,7 +299,10 @@ function App() {
     };
   });
   const [index, setIndex] = useState<Index | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignExport[] | null>(null);
+  const [campaignError, setCampaignError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [snapshotLinkError, setSnapshotLinkError] = useState('');
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -250,6 +344,67 @@ function App() {
   }, [theme, appearance, compact, groups]);
 
   useEffect(() => {
+    if (!snapshot) return;
+    const handleSnapshotLink = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+      const anchor = event.target.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) return;
+
+      event.preventDefault();
+      const openedWindow = anchor.hasAttribute('download') ? null : window.open('', '_blank');
+      if (openedWindow) openedWindow.opener = null;
+      void fetch(url.pathname + url.search)
+        .then(async (response) => {
+          if (!response.ok) {
+            const data: unknown = await response.json().catch(() => undefined);
+            const code =
+              typeof data === 'object' && data !== null && 'error' in data
+                ? String((data as { error: unknown }).error)
+                : undefined;
+            throw new Error(`HTTP ${response.status}${code === undefined ? '' : `: ${code}`}`);
+          }
+          return response.blob();
+        })
+        .then((body) => {
+          const objectUrl = URL.createObjectURL(body);
+          if (anchor.hasAttribute('download')) {
+            const download = document.createElement('a');
+            download.href = objectUrl;
+            download.download =
+              anchor.download || url.pathname.split('/').at(-1) || 'snapshot-artifact';
+            document.body.append(download);
+            download.click();
+            download.remove();
+          } else if (openedWindow) {
+            openedWindow.location.href = objectUrl;
+          } else {
+            window.location.assign(objectUrl);
+          }
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+          setSnapshotLinkError('');
+        })
+        .catch((error: unknown) => {
+          openedWindow?.close();
+          setSnapshotLinkError(details(error));
+        });
+    };
+    document.addEventListener('click', handleSnapshotLink);
+    return () => document.removeEventListener('click', handleSnapshotLink);
+  }, [snapshot]);
+
+  useEffect(() => {
     if (isSample) return;
     const controller = new AbortController();
     const signal = controller.signal;
@@ -281,6 +436,30 @@ function App() {
     (!explicitRun && !isSample
       ? index?.runs.find((run) => run.projectId === projectId)
       : undefined);
+  const loadCampaigns =
+    !isSample &&
+    index?.health.localDemoEnabled === true &&
+    (view === 'blackout' || view === 'agents');
+  useEffect(() => {
+    if (!loadCampaigns) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void observatory.campaigns(signal).then(
+      (data) => {
+        if (!signal.aborted) setCampaigns(data);
+      },
+      (error: unknown) => {
+        if (signal.aborted) return;
+        setCampaigns([]);
+        setCampaignError(
+          error instanceof ApiError && error.status === 404
+            ? 'The supervised campaign endpoint is unavailable.'
+            : 'Could not load supervised campaigns.'
+        );
+      }
+    );
+    return () => controller.abort();
+  }, [loadCampaigns]);
   const incidentId = params.get('id');
   const eventId = params.get('event') ?? undefined;
   const setEvent = useCallback((id: string) => {
@@ -350,6 +529,17 @@ function App() {
   }
   function render(data: Data | null, connection: string, refresh: () => void) {
     const run = data?.run;
+    const runCampaign =
+      run && campaigns?.find(({ workers }) => workers.some(({ runId }) => runId === run.id));
+    const runCampaignId =
+      typeof runCampaign?.campaign.id === 'string' ? runCampaign.campaign.id : undefined;
+    const campaignStatus = runCampaign?.campaign.status;
+    const terminalCampaignStatus =
+      campaignStatus === 'completed' ||
+      campaignStatus === 'cancelled' ||
+      campaignStatus === 'failed'
+        ? campaignStatus
+        : undefined;
     const mode = isSample
       ? 'SAMPLE FIXTURE'
       : view === 'replay' || run?.mode === 'recorded_replay'
@@ -361,13 +551,13 @@ function App() {
             : index && !loadError
               ? 'LIVE'
               : 'UNAVAILABLE';
-    const artifact = (id: string) =>
+    const artifact = (id: string, runId = run?.id) =>
       isSample
         ? sample.artifacts[id]
           ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(sample.artifacts[id])
           : undefined
-        : run
-          ? api.artifactUrl(run.id, id)
+        : runId
+          ? api.artifactUrl(runId, id)
           : undefined;
     const readArtifact = async (id: string) => {
       if (isSample && sample.artifacts[id]) return sample.artifacts[id];
@@ -469,8 +659,8 @@ function App() {
         </a>
         <aside className="sidebar">
           <a className="brand" href={link('overview')}>
-            <Icon name="logo" size={26} />
-            <span className="nav-label">AFTERLIFE</span>
+            <BrandMark size={30} />
+            <span className="nav-label brand-wordmark">AFTERLIFE</span>
             <small className="nav-label recorder-brand-caption">Recovery workspace</small>
           </a>
           <a className="sidebar-context" href={link('settings')}>
@@ -541,7 +731,7 @@ function App() {
               >
                 <Icon name="menu" />
               </button>
-              <div className="topbar-context">
+              <div className="topbar-context" aria-label="Workspace breadcrumb">
                 {project?.name ?? 'Workspace'} /{' '}
                 <strong>
                   {view === 'incident'
@@ -595,11 +785,86 @@ function App() {
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
+          <div className="observatory-context row">
+            {!isSample && !!index?.projects.length && (
+              <label>
+                Repository{' '}
+                <select
+                  value={projectId ?? ''}
+                  onChange={(event) => {
+                    window.location.assign(
+                      '?' + new URLSearchParams({ view: 'overview', project: event.target.value })
+                    );
+                  }}
+                >
+                  {index.projects.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Campaign{' '}
+              <select
+                value={run?.id ?? ''}
+                disabled={isSample || !index?.runs.length}
+                onChange={(event) => {
+                  window.location.assign(
+                    link(
+                      view === 'incident' ? 'incidents' : (view ?? 'overview'),
+                      undefined,
+                      event.target.value
+                    )
+                  );
+                }}
+              >
+                {isSample ? (
+                  <option value={sample.run.id}>Sample checkout</option>
+                ) : (
+                  <>
+                    {!run && <option value="">No campaign selected</option>}
+                    {index?.runs
+                      .filter((item) => item.projectId === projectId)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.status} · {item.mode.toUpperCase()} · {item.id}
+                        </option>
+                      ))}
+                  </>
+                )}
+              </select>
+            </label>
+            <LocalClock />
+          </div>
           <main id="content" className="content" data-recorder-view={view} ref={content}>
             {isSample && (
               <div className="notice">
                 <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,
                 supervisor or sponsor connection.
+              </div>
+            )}
+            {snapshot && (
+              <div className="notice" role="note">
+                <strong>Read-only snapshot</strong> · FIXTURE_TEST · recorded local KILL ALL AGENTS
+                run 7b87d804, captured{' '}
+                <time dateTime={snapshot.capturedAt}>
+                  {new Date(snapshot.capturedAt).toLocaleString()}
+                </time>
+                . Live campaigns and KILL ALL AGENTS are disabled here.{' '}
+                <a href="https://github.com/ADITYADEV4145/afterlife#run-the-dashboard-locally">
+                  Run it locally
+                </a>{' '}
+                ·{' '}
+                <a href={`?view=blackout&run=${encodeURIComponent(snapshot.runId)}`}>
+                  View recovery
+                </a>
+              </div>
+            )}
+            {snapshot && snapshotLinkError && (
+              <div className="notice" role="alert">
+                <strong>Snapshot artifact unavailable.</strong> {snapshotLinkError}
               </div>
             )}
             {!isSample && loadError && (
@@ -708,7 +973,16 @@ function App() {
                   </Empty>
                 ) : (
                   <>
-                    <Activity compact events={data.events} artifact={artifact} />
+                    <Suspense fallback={<p role="status">Loading Execution Signal…</p>}>
+                      <Activity
+                        key={run?.id}
+                        compact
+                        events={data.events}
+                        artifact={artifact}
+                        startedAt={run?.startedAt}
+                        initialId={eventId}
+                      />
+                    </Suspense>
                     <Attention
                       incidents={data.incidents}
                       experiments={data.experiments}
@@ -740,10 +1014,12 @@ function App() {
               </details>
             ) : null}
             {view === 'experiments' && (
-              <Experiments experiments={data?.experiments ?? []} link={link} />
+              <Suspense fallback={loadingView}>
+                <Experiments experiments={data?.experiments ?? []} link={link} />
+              </Suspense>
             )}
             {view === 'campaigns' && (
-              <>
+              <Suspense fallback={loadingView}>
                 <Campaigns
                   runs={isSample ? [sample.run] : (index?.runs ?? [])}
                   projects={isSample ? [sample.project] : (index?.projects ?? [])}
@@ -760,37 +1036,65 @@ function App() {
                 {run && project && incidentId !== 'new' && (
                   <CampaignEvidence run={run} project={project} link={link} />
                 )}
-              </>
+              </Suspense>
             )}
             {view === 'events' && (
               <>
                 <header className="page-head">
                   <div>
-                    <h1>Event log</h1>
+                    <h1>Black Box</h1>
                     <p>Inspect the retained evidence stream and export a sanitized event index.</p>
                   </div>
                 </header>
-                <Activity events={data?.events ?? []} initialId={incidentId} artifact={artifact} />
+                <Suspense fallback={loadingView}>
+                  <Activity
+                    key={run?.id}
+                    events={data?.events ?? []}
+                    initialId={eventId ?? incidentId}
+                    artifact={artifact}
+                    startedAt={run?.startedAt}
+                  />
+                </Suspense>
               </>
             )}
             {(view === 'incidents' || view === 'incident') && (
-              <Incidents
-                incidents={data?.incidents ?? []}
-                link={link}
-                selectedId={incidentId}
-                artifact={artifact}
-                fullPage={view === 'incident'}
-                events={data?.events ?? []}
-              />
+              <Suspense fallback={loadingView}>
+                <Incidents
+                  incidents={data?.incidents ?? []}
+                  link={link}
+                  selectedId={incidentId}
+                  artifact={artifact}
+                  fullPage={view === 'incident'}
+                  events={data?.events ?? []}
+                />
+              </Suspense>
             )}
             {(view === 'repairs' || view === 'verification') && (
-              <Repairs
-                candidates={data?.candidates ?? []}
-                selectedId={incidentId}
-                link={link}
-                artifact={artifact}
-                readArtifact={readArtifact}
-              />
+              <>
+                {view === 'repairs' && run && (
+                  <Suspense fallback={<p role="status">Loading repair history view…</p>}>
+                    <RepairHistoryPanel
+                      key={run.id}
+                      history={data?.repairHistory ?? null}
+                      isSample={isSample}
+                    />
+                  </Suspense>
+                )}
+                <Suspense fallback={loadingView}>
+                  <Repairs
+                    candidates={data?.candidates ?? []}
+                    selectedId={incidentId}
+                    link={link}
+                    artifact={artifact}
+                    readArtifact={readArtifact}
+                  />
+                </Suspense>
+              </>
+            )}
+            {view === 'replay' && run && (
+              <Suspense fallback={<p role="status">Loading universe comparison…</p>}>
+                <ParallelUniverses key={run.id} id={run.id} isSample={isSample} />
+              </Suspense>
             )}
             {view === 'replay' &&
               (run && incident ? (
@@ -810,24 +1114,45 @@ function App() {
                 </Empty>
               ))}
             {view === 'blackout' && (
-              <WorkerControl
-                key={run?.id ?? 'none'}
-                run={run}
-                supervisor={data?.supervisor ?? null}
-                receipts={data?.receipts ?? []}
-                events={isSample ? [] : (data?.events ?? [])}
-                allowed={!isSample && !!index?.health.localDemoEnabled}
-                refresh={refresh}
-              />
+              <>
+                {!isSample && index?.health.localDemoEnabled && (
+                  <Suspense fallback={<p role="status">Loading campaign controls…</p>}>
+                    <CampaignSurvival
+                      key={run?.id}
+                      enabled
+                      campaigns={campaigns}
+                      campaignError={campaignError}
+                      runCampaignId={runCampaignId}
+                      recoveryLink={(runId) => link('blackout', undefined, runId)}
+                    />
+                  </Suspense>
+                )}
+                <Suspense fallback={loadingView}>
+                  <WorkerControl
+                    key={run?.id ?? 'none'}
+                    run={run}
+                    supervisor={data?.supervisor ?? null}
+                    receipts={data?.receipts ?? []}
+                    events={isSample ? [] : (data?.events ?? [])}
+                    experiments={data?.experiments ?? []}
+                    terminalCampaignStatus={terminalCampaignStatus}
+                    allowed={!isSample && !!index?.health.localDemoEnabled}
+                    refresh={refresh}
+                  />
+                </Suspense>
+              </>
             )}
             {view === 'report' && (
-              <MorningReport
-                report={data?.report ?? null}
-                artifact={artifact}
-                source={mode}
-                events={data?.events ?? []}
-                link={link}
-              />
+              <Suspense fallback={loadingView}>
+                <MorningReport
+                  report={data?.report ?? null}
+                  artifact={artifact}
+                  source={mode}
+                  events={data?.events ?? []}
+                  candidates={data?.candidates ?? []}
+                  link={link}
+                />
+              </Suspense>
             )}
             {view === 'topology' && (
               <Suspense fallback={<p role="status">Loading agent topology…</p>}>
@@ -835,20 +1160,57 @@ function App() {
               </Suspense>
             )}
             {view === 'agents' && (
-              <Agents
-                run={run}
-                supervisor={data?.supervisor ?? null}
-                selectedId={incidentId}
-                link={link}
-              />
+              <>
+                <Suspense fallback={<p role="status">Loading campaign controls…</p>}>
+                  <CampaignSurvival
+                    key={run?.id}
+                    enabled={!isSample && index?.health.localDemoEnabled === true}
+                    campaigns={campaigns}
+                    campaignError={campaignError}
+                    runCampaignId={runCampaignId}
+                    recoveryLink={(runId) => link('blackout', undefined, runId)}
+                  />
+                </Suspense>
+                <Suspense fallback={loadingView}>
+                  <Agents
+                    run={run}
+                    supervisor={data?.supervisor ?? null}
+                    selectedId={incidentId}
+                    link={link}
+                  />
+                </Suspense>
+              </>
             )}
-            {view === 'integrations' && <Integrations run={run} sample={isSample} link={link} />}
+            {view === 'integrations' && (
+              <Suspense fallback={loadingView}>
+                <Integrations run={run} sample={isSample} link={link} />
+              </Suspense>
+            )}
             {view === 'dispatch' && (
-              <Dispatch
-                report={data?.report ?? null}
-                isSample={isSample}
-                mode={run?.mode ?? 'live'}
-              />
+              <Suspense fallback={loadingView}>
+                <Dispatch
+                  report={data?.report ?? null}
+                  isSample={isSample}
+                  mode={run?.mode ?? 'live'}
+                />
+              </Suspense>
+            )}
+            {view === 'share-studio' && (
+              <Suspense fallback={loadingView}>
+                <ShareStudio
+                  key={run?.id}
+                  run={run}
+                  runs={isSample ? [sample.run] : (index?.runs ?? [])}
+                  report={data?.report ?? null}
+                  isSample={isSample}
+                  sampleReplay={
+                    isSample
+                      ? sample.replay.find((item) => item.incidentId === data?.report?.incident?.id)
+                      : undefined
+                  }
+                  campaignLink={(id) => link('share-studio', undefined, id)}
+                />
+              </Suspense>
             )}
             {view === 'settings' && (
               <>
@@ -998,7 +1360,8 @@ function App() {
       </div>
     );
   }
-  if (isSample) return render({ ...sample, issues: [] }, 'sample', () => undefined);
+  if (isSample)
+    return render({ ...sample, repairHistory: null, issues: [] }, 'sample', () => undefined);
   if (!initial)
     return render(
       null,
@@ -1017,6 +1380,8 @@ function WorkerControl({
   supervisor,
   receipts,
   events,
+  experiments,
+  terminalCampaignStatus,
   allowed,
   refresh,
 }: {
@@ -1024,6 +1389,8 @@ function WorkerControl({
   supervisor: Supervisor | null;
   receipts: Receipt[];
   events: RunEvent[];
+  experiments: Experiment[];
+  terminalCampaignStatus?: 'completed' | 'cancelled' | 'failed';
   allowed: boolean;
   refresh: () => void;
 }) {
@@ -1057,6 +1424,8 @@ function WorkerControl({
     <Blackout
       run={run}
       events={events}
+      experiments={experiments}
+      terminalCampaignStatus={terminalCampaignStatus}
       supervisor={supervisor}
       receipts={receipts}
       canMutate={canMutate}
@@ -1083,6 +1452,11 @@ function Recording({
   isSample: boolean;
 }) {
   const [recording, setRecording] = useState<Replay | null>(null);
+  const [universeResult, setUniverseResult] = useState<{
+    runId: string;
+    response: UniverseComparisonResponse;
+  } | null>(null);
+  const universes = !isSample && universeResult?.runId === runId ? universeResult.response : null;
   const [error, setError] = useState('');
   useEffect(() => {
     if (isSample) return;
@@ -1093,6 +1467,10 @@ function Recording({
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setError(details(failure));
       });
+    api
+      .universes(runId, controller.signal)
+      .then((response) => setUniverseResult({ runId, response }))
+      .catch(() => undefined);
     return () => controller.abort();
   }, [runId, incident.id, isSample]);
   const replay = isSample
@@ -1109,6 +1487,7 @@ function Recording({
       <ReplayView
         incident={incident}
         replay={replay}
+        universes={universes}
         eventId={eventId}
         onEvent={onEvent}
         artifact={artifact}
@@ -1118,4 +1497,30 @@ function Recording({
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const root = createRoot(document.getElementById('root')!);
+
+async function mount() {
+  if (import.meta.env.VITE_AFTERLIFE_SNAPSHOT !== '1') {
+    root.render(<App />);
+    return;
+  }
+
+  try {
+    const response = await fetch('/snapshot/manifest.json');
+    if (!response.ok) throw new Error(`Manifest request failed (${response.status}).`);
+    const manifest = (await response.json()) as SnapshotManifest;
+    installSnapshotFetch(manifest);
+    root.render(<App snapshot={manifest.capture} />);
+  } catch (error) {
+    root.render(
+      <main className="content">
+        <div className="notice" role="alert">
+          <strong>Snapshot unavailable.</strong>{' '}
+          {error instanceof Error ? error.message : String(error)}
+        </div>
+      </main>
+    );
+  }
+}
+
+void mount();
