@@ -77,7 +77,14 @@ describe('Share Studio public projection', () => {
         recoveryDuration: null,
       });
     }
-    expect(validShareHandles(['', '@verified_name', ''])).toBe(true);
-    expect(validShareHandles(['private@example.test'])).toBe(false);
+    expect(validShareHandles('X', ['', '@verified_name', ''])).toBe(true);
+    expect(validShareHandles('X', ['private@example.test'])).toBe(false);
+  });
+
+  it('ignores invalid X handles for drafts that do not include them', () => {
+    const handles = ['private@example.test'];
+    expect(validShareHandles('LinkedIn', handles)).toBe(true);
+    expect(validShareHandles('GitHub release notes', handles)).toBe(true);
+    expect(validShareHandles('X', handles)).toBe(false);
   });
 });

@@ -171,8 +171,11 @@ export function buildShareCaption(
   ].join('\n\n');
 }
 
-export function validShareHandles(handles: string[]) {
-  return handles.every((handle) => handle === '' || /^@[A-Za-z0-9_]{1,15}$/.test(handle));
+export function validShareHandles(platform: Platform, handles: string[]) {
+  return (
+    platform !== 'X' ||
+    handles.every((handle) => handle === '' || /^@[A-Za-z0-9_]{1,15}$/.test(handle))
+  );
 }
 
 function cardDetails(template: Template, data: PublicData) {
@@ -386,7 +389,7 @@ export function ShareStudio({
     isSample,
     sampleReplay ?? replay
   );
-  const approvedHandles = validShareHandles(handles);
+  const approvedHandles = validShareHandles(platform, handles);
   const caption = data
     ? buildShareCaption(data, mode, platform, length === 'Long', headline) +
       (approvedHandles && platform === 'X' && handles.some(Boolean)
