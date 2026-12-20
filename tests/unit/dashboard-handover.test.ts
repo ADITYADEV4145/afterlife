@@ -1,4 +1,4 @@
-import type { Run } from '@afterlife/domain';
+import type { RecoveryReceipt, Run } from '@afterlife/domain';
 import type {
   AfterlifeStore,
   ExperimentFailureGroupRecord,
@@ -23,6 +23,22 @@ const repairRun: Run = {
   ...campaignRun,
   id: 'repair-run',
   metadata: { sourceExperimentRunId: campaignRun.id },
+};
+const receipt: RecoveryReceipt = {
+  id: 'repair-recovery',
+  runId: repairRun.id,
+  workflowKind: 'repair',
+  previousOwnerId: null,
+  previousFencingToken: null,
+  previousLeaseExpiresAt: null,
+  newOwnerId: 'fixture-worker',
+  newFencingToken: 1,
+  resumedFromCheckpointId: null,
+  completedStepsSkipped: [],
+  stepsExecutedAfterResume: [],
+  resumedAt: '2026-12-19T02:08:00Z',
+  completedAt: '2026-12-19T02:08:02Z',
+  outcome: 'completed',
 };
 const group = (fingerprint: string, firstObservedAt: string): ExperimentFailureGroupRecord => ({
   fingerprint,
@@ -83,7 +99,7 @@ function fixture() {
         : [],
     listRepairCandidates: () => [],
     listExperimentCases: () => [],
-    listRecoveryReceipts: () => [],
+    listRecoveryReceipts: (id: string) => (id === repairRun.id ? [receipt] : []),
     listExternalOperations: () => [],
     listArtifacts: () => [],
     getProject: () => null,
@@ -94,6 +110,19 @@ function fixture() {
 }
 
 describe('dashboard handover projection', () => {
+  it('includes a repair-only recovery in the campaign report with run-scoped references', () => {
+    const report = fixture().report(campaignRun);
+    const source = { kind: 'receipt', id: receipt.id, runId: repairRun.id };
+    expect(report?.recoveryReceipts).toMatchObject([{ id: receipt.id, durationMs: 2000 }]);
+    expect(report?.handover?.measurements.successfulRecoveries).toEqual({
+      confidence: 'MEASURED',
+      value: 1,
+      sources: [source],
+    });
+    expect(
+      report?.handover?.timeline.filter((event) => event.source.kind === 'receipt')
+    ).toMatchObject([{ source }, { source }]);
+  });
   it('includes each linked verdict with the run that owns its review evidence', () => {
     const data = fixture();
     expect(data.candidates(campaignRun)).toEqual([]);

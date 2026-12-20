@@ -583,6 +583,7 @@ export class DashboardData {
                 entry.executionMode === campaignRun.executionMode)
           )
       : [run];
+    const recoveryReceipts = relatedRuns.flatMap((entry) => this.receipts(entry));
     const groups = this.groups(run).filter((entry) => entry.failureKind === 'application');
     const candidates = this.candidates(run);
     const verified = candidates.filter((entry) => entry.verdict === 'verified');
@@ -602,7 +603,7 @@ export class DashboardData {
     const dashboardRun = this.run(run);
     return {
       version: 1,
-      handover: this.handover(campaignRun, canonicalCampaign, relatedRuns),
+      handover: this.handover(campaignRun, canonicalCampaign, relatedRuns, recoveryReceipts),
       repairCandidates: relatedRuns.flatMap((entry) =>
         this.candidates(entry).map((candidate) => ({ runId: entry.id, candidate }))
       ),
@@ -645,7 +646,7 @@ export class DashboardData {
         'No fully verified candidates recorded'
       ),
       rejected: outcome(rejected, 'Rejected candidates', 'No candidate rejection recorded'),
-      recoveryReceipts: this.receipts(run),
+      recoveryReceipts,
       sonar: dashboardRun.integrations.sonar,
       decisions: candidates
         .filter((entry) => entry.verdict === 'inconclusive')
@@ -660,7 +661,8 @@ export class DashboardData {
   private handover(
     run: StoredRun,
     campaign: ReturnType<DashboardData['campaign']>,
-    relatedRuns: StoredRun[]
+    relatedRuns: StoredRun[],
+    receipts: Receipt[]
   ): Handover {
     const ref = (
       kind: EvidenceReference['kind'],
@@ -708,8 +710,7 @@ export class DashboardData {
       ),
     ]);
     const cases = campaign ? this.store.listExperimentCases(campaign.id) : [];
-    const receipts = this.receipts(run);
-    const receiptRefs = receipts.map((entry) => ref('receipt', entry.id));
+    const receiptRefs = receipts.map((entry) => ref('receipt', entry.id, entry.runId));
     const durations = receipts
       .flatMap((entry) =>
         entry.outcome === 'completed' && entry.durationMs !== null && entry.durationMs >= 0
@@ -858,7 +859,7 @@ export class DashboardData {
                 {
                   at: entry.resumedAt,
                   title: 'Worker recovery started',
-                  source: ref('receipt', entry.id),
+                  source: ref('receipt', entry.id, entry.runId),
                 },
               ]
             : []),
@@ -867,7 +868,7 @@ export class DashboardData {
                 {
                   at: entry.completedAt,
                   title: `Worker recovery: ${entry.outcome ?? 'outcome unavailable'}`,
-                  source: ref('receipt', entry.id),
+                  source: ref('receipt', entry.id, entry.runId),
                 },
               ]
             : []),
