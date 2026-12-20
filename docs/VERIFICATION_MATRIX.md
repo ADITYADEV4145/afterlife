@@ -1,0 +1,10 @@
+# Verification matrix
+
+| Check                                               | Expected evidence                                                                                                                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical handover                                  | Source labels are distinct, measured values carry source references, missing mandatory evidence cannot produce a healthy outcome.                                                                             |
+| Public export                                       | Artifact and copy contain only explicitly allowlisted counts and fixed text; internal IDs, repository and narrative do not leak.                                                                              |
+| Outbox contract                                     | Fake Slack transport proves acceptance is not confirmed delivery, durable duplicate prevention, local delivery windows across DST, bounded handling of retryable responses and quarantine of ambiguous sends. |
+| Device previews                                     | Desktop and mobile visual inspection in SAMPLE mode.                                                                                                                                                          |
+| Provider delivery, cloud voice and sponsor activity | Unverified; no recipients contacted and no provider credentials used.                                                                                                                                         |
+| Six-hour campaign and live recovery demonstration   | Not run, per owner request.                                                                                                                                                                                   |

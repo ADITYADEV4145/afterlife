@@ -262,6 +262,11 @@ test('blackout stages an observed interruption and later resume, with a static r
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
   await page.goto('/?sample=1&view=dispatch');
   await expect(page.getByRole('heading', { name: 'Public Redacted Digest' })).toBeVisible();
+  await page.getByRole('button', { name: 'Run send test (preview only)' }).click();
+  await expect(page.locator('#dispatch-test-payload')).toContainText('"plain_text"');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'No delivery was attempted.' })
+  ).toBeVisible();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download SVG Social Card' }).click();
   const svg = await readFile(await (await pending).path(), 'utf8');

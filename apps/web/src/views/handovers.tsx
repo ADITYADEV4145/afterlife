@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import type { Candidate, Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
+import { CanonicalReport } from './morning-report';
 
 export interface BlackoutProps {
   run?: Run;
@@ -428,18 +429,32 @@ export function Blackout({
 
 export interface MorningReportProps {
   report: Report | null;
-  artifact: (id: string) => string | undefined;
+  artifact: (id: string, runId?: string) => string | undefined;
   source: string;
   events: RunEvent[];
-  link: (view: string, id?: string) => string;
+  candidates: Candidate[];
+  link: (view: string, id?: string, runId?: string) => string;
 }
 
-export function MorningReport({ report, artifact, source, events, link }: MorningReportProps) {
+export function MorningReport({ report, ...props }: MorningReportProps) {
+  const { artifact, source, events, link, candidates } = props;
   if (!report) {
     return (
       <div className="paper p-8 max-w-4xl mx-auto my-6 bg-amber-50/30 border shadow-sm rounded-lg">
         <Empty title="No Morning Report" description="No operational report generated yet." />
       </div>
+    );
+  }
+  if (report.handover) {
+    return (
+      <CanonicalReport
+        handover={report.handover}
+        report={report}
+        artifact={artifact}
+        events={events}
+        candidates={candidates}
+        link={link}
+      />
     );
   }
 

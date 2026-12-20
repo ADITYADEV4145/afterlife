@@ -5,6 +5,7 @@ import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import './glass.css';
+import './dispatch.css';
 import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
@@ -361,13 +362,13 @@ function App() {
             : index && !loadError
               ? 'LIVE'
               : 'UNAVAILABLE';
-    const artifact = (id: string) =>
+    const artifact = (id: string, runId = run?.id) =>
       isSample
         ? sample.artifacts[id]
           ? 'data:text/plain;charset=utf-8,' + encodeURIComponent(sample.artifacts[id])
           : undefined
-        : run
-          ? api.artifactUrl(run.id, id)
+        : runId
+          ? api.artifactUrl(runId, id)
           : undefined;
     const readArtifact = async (id: string) => {
       if (isSample && sample.artifacts[id]) return sample.artifacts[id];
@@ -826,6 +827,7 @@ function App() {
                 artifact={artifact}
                 source={mode}
                 events={data?.events ?? []}
+                candidates={data?.candidates ?? []}
                 link={link}
               />
             )}

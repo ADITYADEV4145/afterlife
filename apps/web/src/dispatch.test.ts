@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { validateDispatchProps } from './api/dispatch';
+import { handoverText } from './api/contract';
+import { artifactLayouts, reportArt, type ArtifactLayout } from './dispatch-artifacts';
+import { sample } from './sample';
 
 describe('Dispatch view & contract', () => {
   it('validates dispatch props correctly', () => {
@@ -33,5 +36,22 @@ describe('Dispatch view & contract', () => {
 
     const parsed = validateDispatchProps(valid);
     expect(parsed.success).toBe(true);
+  });
+
+  it('keeps public exports allowlisted and preserves SAMPLE provenance in every layout', () => {
+    const handover = sample.report.handover!;
+    const publicCopy = handoverText(handover, 'PUBLIC');
+    expect(publicCopy).toContain('[SAMPLE]');
+    expect(publicCopy).not.toContain(handover.runId);
+    expect(publicCopy).not.toContain(handover.nextAction);
+    for (const layout of Object.keys(artifactLayouts) as ArtifactLayout[]) {
+      const [width, height] = artifactLayouts[layout];
+      const svg = reportArt(handover, layout);
+      expect(svg).toContain(`width="${width}" height="${height}"`);
+      expect(svg).toContain('SAMPLE FIXTURE');
+      expect(svg).toContain('Not measured');
+      expect(svg).not.toContain(handover.runId);
+      expect(svg).not.toContain(handover.headline);
+    }
   });
 });
