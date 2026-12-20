@@ -67,6 +67,8 @@ test('sample incident scrubs measured state and preserves a deep link', async ({
 
 test('sample blackout cannot mutate; report exports its manifest', async ({ page }) => {
   await page.goto('/?sample=1&view=blackout');
+  await expect(page.getByText('No recorded worker interruption or resume sequence.')).toBeVisible();
+  await expect(page.locator('.worker-stages')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Interrupt agents', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Restore worker', exact: true })).toBeDisabled();
   await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
@@ -88,6 +90,36 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
   ).toBeVisible();
+});
+
+test('blackout stages an observed interruption and later resume, with a static reduced-motion view', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/events', (route) =>
+    route.fulfill({
+      json: {
+        items: ['worker.interrupted', 'worker.resumed'].map((kind, index) => ({
+          id: `synthetic-worker-${index}`,
+          runId: sample.run.id,
+          timestamp: sample.run.startedAt,
+          sequence: 20 + index,
+          kind,
+          title: kind,
+        })),
+        nextCursor: null,
+      },
+    })
+  );
+  await page.goto('/?view=blackout');
+  const stages = page.locator('.worker-stages');
+  await expect(stages).toHaveAttribute('data-sequence', 'paired');
+  const resumed = stages.locator('[data-stage="resumed"]');
+  await expect(resumed).toContainText('#21');
+  await expect(resumed).toHaveCSS('animation-name', 'recorder-reconnect');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(resumed).toHaveCSS('animation-name', 'none');
+  await expect(resumed).toBeVisible();
 });
 
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
@@ -118,7 +150,7 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await page.keyboard.press('Tab');
   await expect(skipLink).toBeFocused();
   await expect(page.getByRole('heading', { name: /Operations Overview/ })).toHaveCount(0);
-  await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
+  await expect(page.getByRole('banner').getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();
@@ -132,7 +164,7 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await expect(page.getByText('Last observed: 02:00:06 UTC')).toBeVisible();
   await expect(page.getByRole('link', { name: 'React Flow' })).toBeVisible();
   await page.getByRole('link', { name: 'Experiments' }).click();
-  await page.getByRole('button', { name: /: violated$/ }).click();
+  await page.getByRole('button', { name: /: violated$/i }).click();
   await expect(page.getByText('Snapshot differences:')).toBeVisible();
   await page.getByRole('link', { name: 'Open recording' }).click();
   await expect(
@@ -261,8 +293,11 @@ for (const [size, width, height] of [
     await page.goto('/?sample=1');
     await expect(page.getByRole('heading', { name: 'Execution timeline' })).toBeVisible();
     await screenshot('overview-sample');
-    if (size === 'mobile')
-      expect(await page.locator('body').evaluate((body) => body.scrollHeight)).toBeLessThan(1300);
+    if (size === 'mobile') {
+      const briefing = page.getByLabel('Night summary');
+      await expect(briefing).toBeInViewport();
+      expect(await page.locator('body').evaluate((body) => body.scrollHeight)).toBeLessThan(1600);
+    }
     await page.getByRole('button', { name: 'Jump to incident' }).click();
     await expect(page.getByRole('complementary', { name: 'Event details' })).toBeVisible();
     await screenshot('execution-timeline-sample');

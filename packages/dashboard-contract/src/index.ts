@@ -61,6 +61,8 @@ export const runMetricsSchema = z.object({
   experimentsCompleted: z.number().nonnegative().nullable(),
   experimentsDeclared: z.number().nonnegative().nullable(),
   confirmedFailures: z.number().nonnegative().nullable(),
+  invariantViolations: count.nullable().optional(),
+  repairsReadyForReview: count.nullable().optional(),
   verifiedRepairs: z.number().nonnegative().nullable(),
   unresolvedDecisions: z.number().nonnegative().nullable(),
   boundariesReached: z.number().nonnegative().nullable(),
@@ -139,6 +141,8 @@ export type RunEvent = z.infer<typeof runEventSchema>;
 
 export const experimentEvaluationSchema = z.object({
   invariant: z.string().min(1).max(300),
+  invariantName: z.string().optional(),
+  invariantDescription: z.string().optional(),
   outcome: z.enum([
     'passed',
     'violated',
@@ -186,6 +190,10 @@ export const incidentSchema = z.object({
   severityReason: z.string(),
   fingerprint: z.string(),
   invariant: z.string(),
+  invariantName: z.string().optional(),
+  invariantDescription: z.string().optional(),
+  experimentId: z.string().optional(),
+  violationCount: count.optional(),
   reproduction: z.string(),
   originalRevision: z.string(),
   candidateRevision: z.string().nullable(),

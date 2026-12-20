@@ -366,10 +366,11 @@ export interface EmptyProps {
 export function Empty({ title, children, description, className = '' }: EmptyProps) {
   return (
     <div className={`empty ${className}`}>
-      <div className="mono" style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-        {title}
-      </div>
-      <div>{children ?? description}</div>
+      <Icon name="activity" />
+      <p>
+        <strong>{title}</strong>
+        {(children ?? description) && <> · {children ?? description}</>}
+      </p>
     </div>
   );
 }

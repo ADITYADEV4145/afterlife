@@ -4,7 +4,7 @@ import type {
   ExperimentFailureGroupRecord,
   RunArtifactStore,
 } from '@afterlife/storage';
-import { checkoutSnapshotSchema } from '@afterlife/experiments';
+import { CHECKOUT_CONTRACT, checkoutSnapshotSchema } from '@afterlife/experiments';
 import {
   runAgentIdSchema,
   sonarStatusSchema,
@@ -34,6 +34,15 @@ const label = (value: string) =>
 const sonarStatus = (value: unknown) => sonarStatusSchema.safeParse(value).data ?? 'unknown';
 const artifactId = (value: unknown) => string(value)?.replace(/^artifact:/, '');
 const reference = (value: unknown) => string(record(value).artifactId);
+const invariantDetails = (fixtureId: string | undefined, id: string) => {
+  const definition =
+    fixtureId === CHECKOUT_CONTRACT.fixtureId
+      ? CHECKOUT_CONTRACT.invariants.find((entry) => entry.id === id)
+      : undefined;
+  return definition
+    ? { invariantName: definition.name, invariantDescription: definition.explanation }
+    : {};
+};
 
 export class DashboardData {
   constructor(
@@ -134,6 +143,18 @@ export class DashboardData {
     const cases = campaign ? this.store.listExperimentCases(campaign.id) : [];
     const groups = this.groups(run).filter((group) => group.failureKind === 'application');
     const candidates = this.candidates(run);
+    const repairRuns = campaign
+      ? this.store
+          .listRuns(run.projectId)
+          .filter(
+            (entry) =>
+              entry.metadata?.sourceExperimentRunId === run.id &&
+              entry.executionMode === run.executionMode
+          )
+      : [run];
+    const completedRepairs = repairRuns
+      .flatMap((entry) => this.store.listRepairWorkflows(entry.id))
+      .filter((entry) => entry.payload.finalResult != null);
     const end = events.filter((event) => event.eventType === 'workflow.finished').at(-1)?.createdAt;
     const latestIntegration = (kind: string) =>
       events.filter((entry) => entry.eventType === kind).at(-1)?.payload.status;
@@ -158,6 +179,17 @@ export class DashboardData {
           : null,
         experimentsDeclared: campaign ? cases.length : null,
         confirmedFailures: campaign ? groups.length : null,
+        invariantViolations: campaign
+          ? this.store
+              .listExperimentInvariantEvaluations(campaign.id)
+              .filter((entry) => entry.outcome === 'violated').length
+          : null,
+        repairsReadyForReview: completedRepairs.length
+          ? completedRepairs
+              .flatMap((entry) => rows(record(entry.payload.finalResult).candidates))
+              .filter((entry) => record(entry.verdict).candidateStatus === 'ready_for_review')
+              .length
+          : null,
         verifiedRepairs: candidates.length
           ? candidates.filter((entry) => entry.verdict === 'verified').length
           : null,
@@ -214,6 +246,8 @@ export class DashboardData {
     const config = record(group.payload.reproductionConfiguration);
     const invariant =
       group.invariantId ?? string(group.payload.errorCode) ?? 'Infrastructure failure';
+    const attemptId = string(record(group.payload.firstObservation).attemptId);
+    const attempt = attemptId ? this.store.getExperimentCaseAttempt(attemptId) : null;
     return {
       id: group.fingerprint,
       fingerprint: group.fingerprint,
@@ -221,6 +255,9 @@ export class DashboardData {
       severity: 'Unclassified',
       severityReason: `${label(group.classification)} · ${group.violationCount} of ${group.attemptCount} recorded attempts · ${group.evidenceQuality} evidence`,
       invariant,
+      ...invariantDetails(this.campaign(run)?.fixtureId, invariant),
+      ...(attempt && { experimentId: attempt.experimentId }),
+      ...(group.failureKind === 'application' && { violationCount: group.violationCount }),
       reproduction:
         [
           string(config.scenario),
@@ -253,6 +290,7 @@ export class DashboardData {
           continue;
         byInvariant.set(observation.invariantId, {
           invariant: observation.invariantId,
+          ...invariantDetails(campaign.fixtureId, observation.invariantId),
           outcome: observation.outcome,
           ...(attempt.artifactId && { evidence: attempt.artifactId }),
         });

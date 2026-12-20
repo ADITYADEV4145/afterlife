@@ -51,6 +51,7 @@ const run: Run = {
     experimentsCompleted: 1,
     experimentsDeclared: 1,
     confirmedFailures: 1,
+    invariantViolations: 1,
     verifiedRepairs: 0,
     unresolvedDecisions: 1,
     boundariesReached: 1,

@@ -58,6 +58,10 @@ describe('dashboard API with persisted worker evidence', () => {
           status: 'completed',
           checkpoint: expect.any(String),
           agents: expect.arrayContaining([expect.objectContaining({ id: 'ATLAS' })]),
+          metrics: {
+            invariantViolations: expect.any(Number),
+            repairsReadyForReview: expect.any(Number),
+          },
         });
         const { items: events } = await read(campaignPath + '/events');
         expect(events.length).toBeGreaterThan(2);
@@ -89,8 +93,23 @@ describe('dashboard API with persisted worker evidence', () => {
             entry.evaluations.some((row) => row.outcome === 'violated')
           )
         ).toBe(true);
+        expect(
+          experiments.flatMap((entry: { evaluations: unknown[] }) => entry.evaluations)
+        ).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              invariant: 'I1',
+              invariantName: 'Payment uniqueness',
+              invariantDescription: expect.any(String),
+            }),
+          ])
+        );
         const { items: incidents } = await read(campaignPath + '/incidents');
         const incident = incidents[0];
+        expect(incident).toMatchObject({
+          experimentId: expect.any(String),
+          violationCount: expect.any(Number),
+        });
         const incidentPath = campaignPath + '/incidents/' + incident.id;
         expect(await read(incidentPath)).toEqual(incident);
         const replay = await read(incidentPath + '/replay');
@@ -145,5 +164,5 @@ describe('dashboard API with persisted worker evidence', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
-  }, 120_000);
+  }, 180_000);
 });

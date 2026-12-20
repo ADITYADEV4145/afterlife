@@ -79,11 +79,11 @@ body {
 .sidebar .nav-item.active {
   box-shadow: inset 2px 0 var(--accent-cyan);
 }
-.topbar .mode-badge {
+.mode-badge {
   border-color: currentColor;
   font-weight: 700;
 }
-.topbar .fixture-mode {
+.mode-badge.fixture-mode {
   color: var(--fixture-ink);
   background: color-mix(in srgb, var(--fixture-ink) 10%, var(--bg-surface));
 }
@@ -144,33 +144,180 @@ body {
 .content .timeline-tools span:first-child {
   font-family: var(--font-mono);
 }
-.recorder-worker-signal {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border: 1px solid var(--border-dim);
+.night-summary {
+  border: 1px solid var(--border-active);
+  border-inline-start: 4px solid var(--accent-cyan);
   border-radius: 8px;
+  padding: 24px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 63px, var(--border-dim) 63px 64px),
+    var(--bg-surface);
+}
+.night-summary .row {
+  color: var(--accent-cyan);
+  font-size: var(--type-label);
+  font-weight: 650;
+}
+.night-summary > p {
+  margin-block-start: 8px;
+  max-inline-size: 36ch;
+  font-size: var(--type-display);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+.night-summary .recorder-count {
+  color: var(--accent-cyan);
+}
+.attention-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-block-start: 1px solid var(--border-dim);
+}
+.attention .attention-group p {
+  padding: 0;
   color: var(--text-muted);
-  background: var(--bg-primary);
-  font-weight: 600;
+  font-size: var(--type-label);
 }
-.recorder-worker-trace {
-  flex: 1;
-  border-top: 2px dashed currentColor;
-  opacity: 0.75;
-}
-.recorder-worker-signal[data-state='running'] {
-  color: var(--semantic-green);
-}
-.recorder-worker-signal[data-state='recovering'] {
-  color: var(--semantic-amber);
-}
-.recorder-worker-signal:is([data-state='interrupted'], [data-state='exited']) {
+.attention-group h3 code {
   color: var(--semantic-red);
 }
-.recorder-worker-signal[data-state='running'] .recorder-worker-trace {
-  border-top-style: solid;
+.blackout-instruments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+  gap: 8px;
+}
+.blackout-instruments .panel {
+  min-width: 0;
+  border-block-start-color: var(--accent-cyan);
+}
+.blackout-instruments code,
+.worker-stages code {
+  overflow-wrap: anywhere;
+}
+.worker-stages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  list-style: none;
+  padding: 0;
+}
+.worker-stages li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-block-start: 3px dashed currentColor;
+  color: var(--text-muted);
+}
+.worker-stages li[data-stage='interrupted'] {
+  color: var(--semantic-red);
+}
+.worker-stages li[data-stage='resumed'] {
+  border-block-start-style: solid;
+  color: var(--semantic-green);
+}
+.worker-stages code {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: var(--type-label);
+}
+.heatmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  list-style: none;
+  padding: 12px 16px;
+  font-size: var(--type-label);
+}
+.heatmap-legend li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.experiment-matrix .heatmap-heading,
+.experiment-matrix .heatmap-slot {
+  min-width: 48px;
+  padding: 4px;
+  text-align: center;
+}
+.heatmap-cell {
+  --outcome-ink: var(--text-muted);
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  min-block-size: 32px;
+  border: 1px solid color-mix(in srgb, var(--outcome-ink) 40%, var(--border-dim));
+  border-radius: 4px;
+  color: var(--outcome-ink);
+  background: color-mix(in srgb, var(--outcome-ink) 15%, var(--bg-surface));
+  font: 650 var(--type-lead)/1 var(--font-mono);
+}
+.heatmap-cell[aria-pressed='true'] {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.heatmap-legend .heatmap-cell {
+  inline-size: 20px;
+  min-block-size: 20px;
+}
+.heatmap-cell[data-outcome='passed'] {
+  --outcome-ink: var(--semantic-green);
+}
+.heatmap-cell[data-outcome='violated'] {
+  --outcome-ink: var(--semantic-red);
+}
+.heatmap-cell[data-outcome='inconclusive'] {
+  --outcome-ink: var(--semantic-amber);
+}
+.heatmap-cell[data-outcome='pending'] {
+  --outcome-ink: var(--accent-cyan);
+}
+.matrix-text-alternative {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.content .empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  text-align: start;
+  padding: 16px;
+  border-radius: 8px;
+}
+.empty svg {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--accent-cyan);
+}
+.content .table-scroll :is(th, td) {
+  border-block-end: 1px solid var(--border-dim);
+}
+.content .table-scroll thead th {
+  background-color: var(--bg-elevated);
+}
+@media (max-width: 640px) {
+  .night-summary {
+    padding: 16px;
+  }
+  .night-summary > p {
+    font-size: var(--type-title);
+  }
+  .attention-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .attention-group .button {
+    justify-self: start;
+  }
 }
 .recorder-snapshot {
   display: grid;
@@ -217,14 +364,11 @@ body {
   .status[data-running='true'] .status-dot {
     animation: recorder-pulse 200ms ease-out 3 alternate;
   }
-  .recorder-worker-signal:is([data-state='interrupted'], [data-state='exited'])
-    .recorder-worker-trace {
+  .worker-stages li[data-stage='interrupted'] {
     animation: recorder-break 220ms ease-out both;
   }
-  .recorder-worker-signal:is([data-state='running'], [data-state='recovering'])
-    .recorder-worker-trace {
-    animation: recorder-reconnect 240ms ease-out both;
-    transform-origin: left;
+  .worker-stages[data-sequence='paired'] li[data-stage='resumed'] {
+    animation: recorder-reconnect 240ms 220ms ease-out both;
   }
 }
 @keyframes recorder-enter {
@@ -240,16 +384,13 @@ body {
 }
 @keyframes recorder-break {
   from {
-    clip-path: inset(0);
-    border-top-style: solid;
-  }
-  to {
-    clip-path: polygon(0 0, 43% 0, 43% 100%, 57% 100%, 57% 0, 100% 0, 100% 100%, 0 100%);
+    opacity: 0.2;
+    clip-path: inset(0 45% 0 0);
   }
 }
 @keyframes recorder-reconnect {
   from {
-    transform: scaleX(0);
+    clip-path: inset(0 100% 0 0);
     opacity: 0;
   }
 }

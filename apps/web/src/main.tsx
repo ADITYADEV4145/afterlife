@@ -28,6 +28,7 @@ import { Activity } from './views/activity';
 import { Campaigns } from './views/campaigns';
 import { Agents } from './views/agents';
 import { Integrations } from './views/integrations';
+import { Attention, NightSummary } from './views/overview';
 
 const AgentTopology = lazy(() => import('./views/topology'));
 type Index = { health: Health; projects: Project[]; runs: Run[] };
@@ -595,6 +596,7 @@ function App() {
                     </a>
                   </div>
                 </header>
+                {run && <NightSummary run={run} mode={mode} sample={isSample} />}
                 <dl className="operational-summary">
                   {(
                     [
@@ -650,30 +652,11 @@ function App() {
                 ) : (
                   <>
                     <Activity compact events={data.events} artifact={artifact} />
-                    <section className="attention panel">
-                      <h2>Requires attention</h2>
-                      {data.incidents.length ? (
-                        data.incidents.slice(0, 5).map((entry) => (
-                          <a key={entry.id} href={link('incidents', entry.id)}>
-                            <span>{entry.title}</span>
-                            <span className="muted">{entry.severity} · Incident</span>
-                          </a>
-                        ))
-                      ) : (
-                        <p>No incidents reported in the available evidence.</p>
-                      )}
-                      {data.candidates
-                        .filter(
-                          (entry) => entry.verdict === 'pending' || entry.verdict === 'inconclusive'
-                        )
-                        .slice(0, 5)
-                        .map((entry) => (
-                          <a key={entry.id} href={link('repairs', entry.id)}>
-                            <span>{entry.title}</span>
-                            <span className="muted">{entry.verdict} · Review</span>
-                          </a>
-                        ))}
-                    </section>
+                    <Attention
+                      incidents={data.incidents}
+                      experiments={data.experiments}
+                      link={link}
+                    />
                     <div className="overview-context">
                       <span>
                         Agent activity: {run?.currentAgent ?? 'No current agent reported'}
@@ -775,6 +758,7 @@ function App() {
                 run={run}
                 supervisor={data?.supervisor ?? null}
                 receipts={data?.receipts ?? []}
+                events={isSample ? [] : (data?.events ?? [])}
                 allowed={!isSample && !!index?.health.localDemoEnabled}
                 refresh={refresh}
               />
@@ -975,12 +959,14 @@ function WorkerControl({
   run,
   supervisor,
   receipts,
+  events,
   allowed,
   refresh,
 }: {
   run?: Run;
   supervisor: Supervisor | null;
   receipts: Receipt[];
+  events: RunEvent[];
   allowed: boolean;
   refresh: () => void;
 }) {
@@ -1012,6 +998,8 @@ function WorkerControl({
   }
   return (
     <Blackout
+      run={run}
+      events={events}
       supervisor={supervisor}
       receipts={receipts}
       canMutate={canMutate}

@@ -40,6 +40,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Body: `{ projectId, mode, idempotencyKey }`. Return the created or already accepted Run. Enforce registered project approval; repeated identical keys do not start new runs.
 - **`GET /api/v1/runs/:runId/summary`**
   - Retrieve summary metrics and state for a specific run.
+  - `invariantViolations` counts persisted violated evaluations, not distinct failure groups. `repairsReadyForReview` counts final ready-for-review candidate verdicts for the run or its linked same-mode repair runs. Missing evidence is reported as `null`.
 - **`GET /api/v1/runs/:runId/events`**
   - Retrieve historical events for a run. The optional `after` query takes a persisted event ID from the selected run.
 - **`GET /api/v1/runs/:runId/events/stream`**
@@ -55,6 +56,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/experiments`**
   - List experiments for a run.
+  - Evaluations include the checkout invariant's name and description when the definition is known.
 - **`GET /api/v1/runs/:runId/experiments/:expId`**
   - Retrieve specific experiment details.
 - **`GET /api/v1/runs/:runId/candidates`**
@@ -68,6 +70,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/incidents`**
   - List incidents associated with a run.
+  - Known invariant definitions, first-observation experiment IDs and recorded violation counts are included when available.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId`**
   - Retrieve incident details.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
@@ -77,6 +80,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/supervisor`**
   - Retrieve supervisor status and controls.
+  - The dashboard only displays a worker interruption/resume sequence for explicit, ordered `worker.interrupted` and `worker.resumed` run events. The local API does not currently generate these events or expose the worker lease.
 - **`GET /api/v1/runs/:runId/receipts`**
   - Retrieve receipts with nullable measurements.
 - **`GET /api/v1/runs/:runId/morning-report`**

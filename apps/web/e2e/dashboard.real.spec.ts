@@ -57,9 +57,12 @@ for (const viewport of [
       await expect(page.getByText('Stream connected', { exact: true })).toBeVisible();
       if (view === 'overview') {
         await expect(page.locator('.signal-label')).toContainText(/[1-9]\d* retained/);
-        await expect(
-          page.getByRole('link', { name: new RegExp(incident.title, 'i') }).first()
-        ).toBeVisible();
+        await expect(page.getByLabel('Night summary')).toContainText(/Last night:/);
+        const attention = page.getByRole('region', { name: 'Requires attention' });
+        await expect(attention.getByRole('heading', { name: /I1 Payment uniqueness/ })).toHaveCount(
+          1
+        );
+        await expect(attention.getByRole('link', { name: 'Open incident' }).first()).toBeVisible();
       }
       if (view === 'replay') {
         await expect(page.getByText('Candidate not evaluated', { exact: true })).toBeVisible();
@@ -78,8 +81,13 @@ for (const viewport of [
         await page.getByRole('button', { name: 'Inspect source diff' }).click();
         await expect(page.getByRole('region', { name: 'Recorded source diff' })).toBeVisible();
       }
-      if (view === 'blackout')
+      if (view === 'blackout') {
         await expect(page.getByText(/Controls require an enabled local supervisor/)).toBeVisible();
+        await expect(
+          page.getByText('No recorded worker interruption or resume sequence.')
+        ).toBeVisible();
+        await expect(page.locator('.worker-stages')).toHaveCount(0);
+      }
       const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
       if (output)
         await page.screenshot({

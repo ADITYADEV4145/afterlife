@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import type { Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
 
 export interface BlackoutProps {
+  run?: Run;
+  events: RunEvent[];
   supervisor: Supervisor | null;
   receipts: Receipt[];
   canMutate: boolean;
@@ -13,6 +15,8 @@ export interface BlackoutProps {
 }
 
 export function Blackout({
+  run,
+  events,
   supervisor,
   receipts,
   canMutate,
@@ -25,6 +29,22 @@ export function Blackout({
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
   const canPullPlug = enabled && supervisor.status === 'running';
+  const interruptions = events.filter(
+    (event) => event.runId === run?.id && event.kind === 'worker.interrupted'
+  );
+  const interrupted = interruptions.reduce<RunEvent | undefined>(
+    (latest, event) => (!latest || event.sequence > latest.sequence ? event : latest),
+    undefined
+  );
+  const resumed =
+    interrupted &&
+    events.find(
+      (event) =>
+        event.runId === interrupted.runId &&
+        event.kind === 'worker.resumed' &&
+        event.sequence > interrupted.sequence &&
+        event.operationId === interrupted.operationId
+    );
   const durations = receipts
     .flatMap((receipt) => (receipt.durationMs == null ? [] : [receipt.durationMs]))
     .sort((a, b) => a - b);
@@ -58,36 +78,71 @@ export function Blackout({
           {error}
         </div>
       )}
-      <dl className="recovery-summary">
-        <div>
-          <dt>Recorded receipts</dt>
-          <dd>{receipts.length}</dd>
-        </div>
-        <div>
-          <dt>Median measured duration</dt>
-          <dd>{median == null ? 'Not reported' : `${median} ms`}</dd>
-          <small>
-            {durations.length} of {receipts.length} receipts specify duration
-          </small>
-        </div>
-        <div>
-          <dt>Recovery success rate</dt>
-          <dd>Not reported</dd>
-          <small>Requires confirmed outcomes and a complete attempt count.</small>
-        </div>
-      </dl>
+      <section className="blackout-instruments" aria-label="Recovery instruments">
+        <Panel title="Run">
+          <code>{run?.id ?? 'Not recorded'}</code>
+        </Panel>
+        <Panel title="Lease / fencing token">Not recorded</Panel>
+        <Panel title="Worker state">
+          {supervisor?.status && supervisor.status !== 'unavailable' ? (
+            <Status value={supervisor.status} />
+          ) : (
+            'Not recorded'
+          )}
+          {supervisor?.workerId && (
+            <p>
+              <code>{supervisor.workerId}</code>
+            </p>
+          )}
+        </Panel>
+        <Panel title="Last checkpoint">
+          <code>{supervisor?.checkpoint ?? run?.checkpoint ?? 'Not recorded'}</code>
+        </Panel>
+        <Panel title="Recovery receipts">
+          {receipts.length ? (
+            <>
+              <strong className="mono">{receipts.length}</strong> recorded ·{' '}
+              {median == null
+                ? 'Duration not recorded'
+                : `${median} ms median (${durations.length} measured)`}
+            </>
+          ) : (
+            'Not recorded'
+          )}
+        </Panel>
+      </section>
+
+      <Panel title="Interruption → resume" className="blackout-sequence">
+        {interrupted ? (
+          <ol
+            key={`${interrupted.id}:${resumed?.id ?? ''}`}
+            className="worker-stages"
+            data-sequence={resumed ? 'paired' : 'interrupted'}
+          >
+            <li data-stage="interrupted">
+              <Icon name="power" />
+              <span>Worker interrupted</span>
+              <code>
+                #{interrupted.sequence} · {interrupted.timestamp}
+              </code>
+            </li>
+            <li data-stage={resumed ? 'resumed' : 'waiting'}>
+              <Icon name="activity" />
+              <span>{resumed ? 'Worker resumed' : 'Resume not recorded'}</span>
+              {resumed && (
+                <code>
+                  #{resumed.sequence} · {resumed.timestamp}
+                </code>
+              )}
+            </li>
+          </ol>
+        ) : (
+          <Empty title="No recorded worker interruption or resume sequence." />
+        )}
+      </Panel>
 
       <div className="split">
         <Panel title="Supervisor control" className="blackout-action">
-          <div
-            key={supervisor?.status ?? 'unavailable'}
-            className="recorder-worker-signal"
-            data-state={supervisor?.enabled ? supervisor.status : 'unavailable'}
-          >
-            <Icon name="plug" size={24} />
-            <span>Worker circuit</span>
-            <span className="recorder-worker-trace" aria-hidden="true" />
-          </div>
           {!enabled && (
             <p className="notice">
               Controls require an enabled local supervisor and an observed worker on a non-replay
@@ -98,33 +153,6 @@ export function Blackout({
             <Empty title="No Supervisor" description="No supervisor state available." />
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div>
-                  <span className="font-medium text-muted-foreground">Enabled:</span>{' '}
-                  {supervisor.enabled ? 'Yes' : 'No'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Run ID:</span>{' '}
-                  {supervisor.runId || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Worker ID:</span>{' '}
-                  {supervisor.workerId || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Operation:</span>{' '}
-                  {supervisor.operation || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Checkpoint:</span>{' '}
-                  {supervisor.checkpoint || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Workflow ID:</span>{' '}
-                  {supervisor.workflowId || 'None'}
-                </div>
-              </div>
-
               <div className="pt-4 border-t flex flex-col gap-3">
                 {/* Pull the plug section */}
                 {!confirmingPlug ? (
@@ -180,9 +208,6 @@ export function Blackout({
         <Panel title="Checkpoint & Before Snapshot" className="space-y-4">
           {supervisor?.checkpoint ? (
             <div className="recorder-snapshot">
-              <div className="p-3 bg-muted rounded font-mono text-xs overflow-x-auto">
-                Checkpoint: {supervisor.checkpoint}
-              </div>
               <div className="text-xs text-muted-foreground">
                 Completed Operations: {supervisor.completedOperations.length} recorded
               </div>
@@ -209,7 +234,7 @@ export function Blackout({
 
       <Panel title="Receipts & History" className="space-y-4">
         {receipts.length === 0 ? (
-          <Empty title="No Receipts" description="No historical receipts recorded for this run." />
+          <Empty title="No recovery receipts recorded." />
         ) : (
           <div className="space-y-3">
             {receipts.map((receipt) => (
