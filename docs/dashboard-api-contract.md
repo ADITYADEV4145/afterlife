@@ -78,6 +78,26 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Retrieve incident details.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
   - Access recorded replay data (read-only).
+- **`GET /api/v1/runs/:runId/universes`**
+  - Returns the latest persisted parallel-universe comparison linked to the selected source run (or the comparison run when addressed directly), plus its replay-bundle references.
+  - The comparison identifies its source experiment run, source revision, seed, variant, and interruption boundary. Each row contains the universe, boundary, run status, expected reference outcome, observed measurements and request states, invariant outcomes, and business equivalence to `normal`.
+  - Each bundle reference includes the universe, artifact ID, logical reference, artifact name, and SHA-256 digest. Bundles are fixture-only and contain the source run ID, workspace source revision, fixture revision, initial state, operation events, interruption schedule, explicit `expectedVariant: "reference"` outcome, selected observed variant outcome, verification decisions, and repair identity (or `null`).
+  - Response:
+    ```ts
+    {
+      comparison: {
+        schemaVersion: 1, runId, sourceRunId, sourceRevision, generatedAt,
+        seed, variant, boundaryId,
+        rows: [{
+          universe, boundaryId, status, reason,
+          expected: UniverseObservation,
+          observed: UniverseObservation,
+          businessEquivalent
+        }]
+      },
+      bundles: [{ universe, artifactId, logicalReference, digestSha256, name }]
+    }
+    ```
 
 ### 5. Supervision, Receipts & Reports
 

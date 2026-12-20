@@ -489,3 +489,115 @@ export const workerRequestSchema = z.strictObject({
 });
 export const workerRequest = workerRequestSchema;
 export type WorkerRequest = z.infer<typeof workerRequestSchema>;
+
+export const universeNameSchema = z.enum([
+  'normal',
+  'interrupted',
+  'interrupted_retry',
+  'repaired',
+  'held_out',
+]);
+export type UniverseName = z.infer<typeof universeNameSchema>;
+
+export const universeOutcomeStatusSchema = z.enum(['completed', 'interrupted', 'not_run']);
+export const universeInvariantOutcomeSchema = z.enum([
+  'passed',
+  'violated',
+  'inconclusive',
+  'not_applicable',
+]);
+
+export const universeObservationSchema = z.strictObject({
+  status: universeOutcomeStatusSchema,
+  reason: z.string().nullable(),
+  measurements: z.strictObject({
+    successfulPayments: count.nullable(),
+    committedOrders: count.nullable(),
+    inventoryChange: z.number().int().nullable(),
+    committedUnits: count.nullable(),
+    confirmations: count.nullable(),
+  }),
+  persistedRequestStates: z.array(
+    z.strictObject({
+      intentId: z.string().min(1),
+      status: z.string().min(1),
+    })
+  ),
+  invariantResults: z.record(z.string(), universeInvariantOutcomeSchema),
+  businessEquivalent: z.boolean().nullable(),
+});
+export type UniverseObservation = z.infer<typeof universeObservationSchema>;
+
+export const universeComparisonRowSchema = z.strictObject({
+  universe: universeNameSchema,
+  boundaryId: z.string().nullable(),
+  status: z.enum(['completed', 'interrupted', 'not_run']),
+  reason: z.string().nullable(),
+  expected: universeObservationSchema,
+  observed: universeObservationSchema,
+  businessEquivalent: z.boolean().nullable(),
+});
+export type UniverseComparisonRow = z.infer<typeof universeComparisonRowSchema>;
+
+export const universeComparisonSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  runId: z.string().min(1),
+  sourceRunId: z.string().min(1),
+  sourceRevision: z.string().min(1),
+  generatedAt: timestamp,
+  seed: count,
+  variant: z.enum(['reference', 'seeded_teaching']),
+  boundaryId: z.string().min(1),
+  rows: z.array(universeComparisonRowSchema).min(1),
+});
+export type UniverseComparison = z.infer<typeof universeComparisonSchema>;
+
+const universeBoundaryOutcomeSchema = z.strictObject({
+  boundaryId: z.string().nullable(),
+  outcome: universeObservationSchema,
+});
+
+export const universeReplayBundleSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  mode: z.literal('fixture_test'),
+  universe: universeNameSchema,
+  sourceRunId: z.string().min(1),
+  sourceRevision: z.string().min(1),
+  seed: count,
+  fixtureRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  variant: z.enum(['reference', 'seeded_teaching']),
+  expectedVariant: z.literal('reference'),
+  initialState: z.record(z.string(), z.unknown()),
+  events: z.array(z.record(z.string(), z.unknown())),
+  interruptionSchedule: z.array(
+    z.strictObject({
+      boundaryId: z.string().min(1),
+      requestIndex: count,
+    })
+  ),
+  expectedOutcome: z.array(universeBoundaryOutcomeSchema).min(1),
+  observedOutcome: z.array(universeBoundaryOutcomeSchema).min(1),
+  verificationDecisions: z.array(z.record(z.string(), z.unknown())),
+  repairId: z
+    .strictObject({
+      runId: z.string().min(1),
+      candidateId: z.string().min(1),
+    })
+    .nullable(),
+});
+export type UniverseReplayBundle = z.infer<typeof universeReplayBundleSchema>;
+
+export const universeBundleReferenceSchema = z.strictObject({
+  universe: universeNameSchema,
+  artifactId: z.string().min(1),
+  logicalReference: z.string().min(1),
+  digestSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  name: z.string().min(1),
+});
+export type UniverseBundleReference = z.infer<typeof universeBundleReferenceSchema>;
+
+export const universeComparisonResponseSchema = z.strictObject({
+  comparison: universeComparisonSchema,
+  bundles: z.array(universeBundleReferenceSchema),
+});
+export type UniverseComparisonResponse = z.infer<typeof universeComparisonResponseSchema>;

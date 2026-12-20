@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { AfterlifeStore } from '@afterlife/storage';
+import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { readProcessStartTicks } from '@afterlife/supervisor';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDashboardApi } from './server.js';
@@ -273,6 +273,154 @@ describe('repair history API', () => {
       }
     } finally {
       store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parallel universe API', () => {
+  it('returns the persisted comparison after validating its schema', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'afterlife-universes-api-'));
+    const dbPath = join(directory, 'afterlife.sqlite');
+    const artifactsRoot = join(directory, 'artifacts');
+    const store = new AfterlifeStore(dbPath);
+    const runId = randomUUID();
+    const comparisonRunId = randomUUID();
+    const projectId = randomUUID();
+    const now = new Date().toISOString();
+    const revision = 'a'.repeat(40);
+    const configurationHash = 'b'.repeat(64);
+    let api: ReturnType<typeof createDashboardApi> | null = null;
+    let storeClosed = false;
+    try {
+      store.saveProject({
+        id: projectId,
+        schemaVersion: 1,
+        createdAt: now,
+        correlationId: runId,
+        name: 'Universe API fixture',
+        sourceRevision: revision,
+        configurationHash,
+        evidenceReferences: [],
+      });
+      store.saveRun({
+        id: runId,
+        schemaVersion: 1,
+        createdAt: now,
+        correlationId: runId,
+        projectId,
+        status: 'completed',
+        executionMode: 'fixture_test',
+        sequenceNumber: 0,
+        sourceRevision: revision,
+        configurationHash,
+        attemptNumber: 1,
+        evidenceReferences: [],
+        metadata: { workflowType: 'checkout-experiment' },
+      });
+      store.saveRun({
+        id: comparisonRunId,
+        schemaVersion: 1,
+        createdAt: now,
+        correlationId: comparisonRunId,
+        projectId,
+        status: 'completed',
+        executionMode: 'fixture_test',
+        sequenceNumber: 1,
+        sourceRevision: revision,
+        configurationHash,
+        attemptNumber: 1,
+        evidenceReferences: [],
+        metadata: { workflowType: 'universe-comparison', sourceRunId: runId },
+      });
+      const artifacts = new RunArtifactStore(store, artifactsRoot);
+      const bundle = artifacts.write({
+        runId: comparisonRunId,
+        name: 'universe-bundle-normal',
+        contentType: 'application/json',
+        bytes: Buffer.from('{}'),
+        correlationId: comparisonRunId,
+        sourceRevision: revision,
+        configurationHash,
+        executionMode: 'fixture_test',
+        attemptNumber: 1,
+      });
+      const outcome = {
+        status: 'completed',
+        reason: null,
+        measurements: {
+          successfulPayments: 1,
+          committedOrders: 1,
+          inventoryChange: 1,
+          committedUnits: 1,
+          confirmations: 1,
+        },
+        persistedRequestStates: [{ intentId: 'intent-1', status: 'completed' }],
+        invariantResults: { I1: 'passed' },
+        businessEquivalent: true,
+      };
+      const response = {
+        comparison: {
+          schemaVersion: 1,
+          runId: comparisonRunId,
+          sourceRunId: runId,
+          sourceRevision: revision,
+          generatedAt: now,
+          seed: 7,
+          variant: 'seeded_teaching',
+          boundaryId: 'after_payment_commit',
+          rows: [
+            {
+              universe: 'normal',
+              boundaryId: null,
+              status: 'completed',
+              reason: null,
+              expected: outcome,
+              observed: outcome,
+              businessEquivalent: true,
+            },
+          ],
+        },
+        bundles: [
+          {
+            universe: 'normal',
+            artifactId: bundle.id,
+            logicalReference: bundle.logicalReference,
+            digestSha256: bundle.digestSha256,
+            name: bundle.name,
+          },
+        ],
+      };
+      artifacts.write({
+        runId: comparisonRunId,
+        name: 'universe-comparison',
+        contentType: 'application/json',
+        bytes: Buffer.from(JSON.stringify(response)),
+        correlationId: comparisonRunId,
+        sourceRevision: revision,
+        configurationHash,
+        executionMode: 'fixture_test',
+        attemptNumber: 1,
+      });
+      store.close();
+      storeClosed = true;
+
+      api = createDashboardApi(dbPath, artifactsRoot);
+      api.server.listen(0, '127.0.0.1');
+      await once(api.server, 'listening');
+      const address = api.server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing API address');
+      const result = await fetch(`http://127.0.0.1:${address.port}/api/v1/runs/${runId}/universes`);
+
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual(response);
+    } finally {
+      if (api !== null) {
+        await api.close();
+      }
+      if (!storeClosed) {
+        store.close();
+      }
       rmSync(directory, { recursive: true, force: true });
     }
   });

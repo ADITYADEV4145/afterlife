@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { buildCampaignExport, listSignalableCampaignWorkers } from '@afterlife/supervisor';
+import { readUniverseComparisonForRun } from '@afterlife/experiments';
 import {
   campaignCommandRequestSchema,
   campaignCommandResponseSchema,
@@ -21,6 +22,7 @@ import {
   runSchema,
   startRequestSchema,
   supervisorSchema,
+  universeComparisonResponseSchema,
   workerRequestSchema,
 } from '@afterlife/dashboard-contract';
 import { DashboardData, record } from './projections.js';
@@ -80,7 +82,8 @@ async function body(request: IncomingMessage, host: string) {
 
 export function createDashboardApi(dbPath: string, artifactsRoot: string) {
   const store = new AfterlifeStore(dbPath);
-  const data = new DashboardData(store, new RunArtifactStore(store, artifactsRoot));
+  const artifactStore = new RunArtifactStore(store, artifactsRoot);
+  const data = new DashboardData(store, artifactStore);
   const streams = new Set<ServerResponse>();
   const server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -273,6 +276,16 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
           response,
           repairHistorySchema.parse(
             found(data.repairHistory(run.id), 'Repair history not available')
+          )
+        );
+      if (collection === 'universes')
+        return json(
+          response,
+          universeComparisonResponseSchema.parse(
+            found(
+              readUniverseComparisonForRun(store, artifactStore, run.id),
+              'Universe comparison not available'
+            )
           )
         );
       if (collection === 'experiments')

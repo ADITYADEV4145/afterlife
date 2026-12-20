@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Incident, Replay } from '../api/contract';
+import type { Incident, Replay, UniverseComparisonResponse } from '../api/contract';
 import {
   changedFields,
   findAlignedFrame,
@@ -11,6 +11,7 @@ import { Empty, Icon, Panel, Status } from '../ui';
 export interface ReplayViewProps {
   incident: Incident;
   replay: Replay;
+  universes?: UniverseComparisonResponse | null;
   eventId?: string;
   onEvent?: (id: string) => void;
   artifact?: (id: string) => string | undefined;
@@ -28,6 +29,7 @@ const jumps = [
 export function ReplayView({
   incident,
   replay,
+  universes,
   eventId,
   onEvent,
   artifact,
@@ -83,6 +85,16 @@ export function ReplayView({
       ? changedFields(reconstructState(frames, frames[currentIndex - 1]?.id), state)
       : [];
   const firstViolation = frames.find((item) => jumps[0][1].test(item.kind));
+  const comparisonRows = universes?.comparison.rows ?? [];
+  const universeColumns = [
+    ...(['normal', 'interrupted', 'interrupted_retry', 'repaired'] as const).flatMap((universe) => {
+      const row = comparisonRows.find((entry) => entry.universe === universe);
+      return row === undefined ? [] : [{ label: universe, row }];
+    }),
+    ...comparisonRows
+      .filter((row) => row.universe === 'held_out')
+      .map((row) => ({ label: `held_out · ${row.boundaryId}`, row })),
+  ];
   async function copyLink() {
     if (!current) return;
     const url = new URL(window.location.href);
@@ -109,6 +121,118 @@ export function ReplayView({
           </a>
         </div>
       </header>
+      {universes && (
+        <Panel title="Parallel universes" label="FIXTURE_TEST">
+          <div className="table-scroll" role="region" aria-label="Parallel universe comparison">
+            <table className="experiment-matrix">
+              <thead>
+                <tr>
+                  <th scope="col">Measure</th>
+                  {universeColumns.map((column) => (
+                    <th scope="col" key={column.label}>
+                      {column.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Status</th>
+                  {universeColumns.map(({ label, row }) => (
+                    <td key={label}>
+                      <Status
+                        value={row.status}
+                        label={
+                          row.status === 'not_run'
+                            ? `${row.status}: ${row.reason ?? 'not available'}`
+                            : row.status
+                        }
+                      />
+                    </td>
+                  ))}
+                </tr>
+                {(
+                  [
+                    ['Successful payments', 'successfulPayments'],
+                    ['Committed orders', 'committedOrders'],
+                    ['Inventory change', 'inventoryChange'],
+                    ['Committed units', 'committedUnits'],
+                    ['Confirmations', 'confirmations'],
+                  ] as const
+                ).map(([label, measurement]) => (
+                  <tr key={measurement}>
+                    <th scope="row">{label} (observed / reference)</th>
+                    {universeColumns.map(({ label: columnLabel, row }) => (
+                      <td key={columnLabel}>
+                        {row.observed.measurements[measurement] ?? '—'} /{' '}
+                        {row.expected.measurements[measurement] ?? '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                <tr>
+                  <th scope="row">Persisted request states</th>
+                  {universeColumns.map(({ label, row }) => (
+                    <td key={label}>
+                      <span>
+                        {row.observed.persistedRequestStates
+                          .map(({ intentId, status }) => `${intentId}: ${status}`)
+                          .join(', ') || '—'}
+                      </span>
+                      <p className="muted">
+                        Reference:{' '}
+                        {row.expected.persistedRequestStates
+                          .map(({ intentId, status }) => `${intentId}: ${status}`)
+                          .join(', ') || '—'}
+                      </p>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Business equivalent to normal</th>
+                  {universeColumns.map(({ label, row }) => (
+                    <td key={label}>
+                      <Status
+                        value={
+                          row.businessEquivalent === null
+                            ? 'not_run'
+                            : row.businessEquivalent
+                              ? 'passed'
+                              : 'violated'
+                        }
+                        label={
+                          row.businessEquivalent === null
+                            ? 'not measured'
+                            : String(row.businessEquivalent)
+                        }
+                      />
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Invariant outcomes</th>
+                  {universeColumns.map(({ label, row }) => (
+                    <td key={label}>
+                      <div className="row">
+                        {Object.entries(row.observed.invariantResults).map(([id, outcome]) => (
+                          <Status key={id} value={outcome} label={`${id} ${outcome}`} />
+                        ))}
+                        {Object.keys(row.observed.invariantResults).length === 0 && '—'}
+                      </div>
+                      <p className="muted">
+                        Reference:{' '}
+                        {Object.entries(row.expected.invariantResults)
+                          .map(([id, outcome]) => `${id} ${outcome}`)
+                          .join(', ') || '—'}
+                      </p>
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
       <Panel title="Recording" label={incident.severity.toUpperCase()}>
         <p>
           <strong>{incident.invariant}</strong> · {incident.reproduction}

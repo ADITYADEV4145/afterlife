@@ -43,13 +43,17 @@ import {
   CHECKOUT_CONTRACT,
   DEFAULT_EXPERIMENT_BUDGET,
   buildCheckoutCampaignReport,
+  checkoutBoundaryIdSchema,
   checkoutCampaignPlanFromJson,
   checkoutFixtureRevision,
   checkoutVariantSchema,
   createCheckoutExperimentPlan,
   experimentBudgetSchema,
+  readUniverseComparison,
   replayExperimentWithExecution,
   replayRecordedExperiment,
+  renderUniverseComparisonTable,
+  runUniverseComparison,
   type ExperimentBudget,
   type RunCheckoutCampaignOptions,
 } from '@afterlife/experiments';
@@ -73,6 +77,7 @@ const COMMANDS = [
   'evidence',
   'repair',
   'loki',
+  'universes',
   'notify',
   'campaign',
 ] as const;
@@ -152,6 +157,86 @@ function currentRevision(root: string): string {
   } catch {
     return 'unavailable';
   }
+}
+
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function acceptedRepairCandidates(workflow: {
+  readonly runId: string;
+  readonly payload: Record<string, unknown>;
+}): {
+  readonly workspacePath: string;
+  readonly candidateId: string;
+  readonly runId: string;
+}[] {
+  const finalResult = objectValue(workflow.payload.finalResult);
+  const candidates = Array.isArray(finalResult?.candidates) ? finalResult.candidates : [];
+  return candidates.flatMap((value) => {
+    const row = objectValue(value);
+    const verdict = objectValue(row?.verdict);
+    const metadata = objectValue(row?.candidate);
+    const candidateId = row?.candidateId ?? metadata?.candidateId;
+    const workspacePath = row?.workspacePath ?? metadata?.workspacePath;
+    return verdict?.verdict === 'verified_ready_for_review' &&
+      typeof candidateId === 'string' &&
+      typeof workspacePath === 'string'
+      ? [{ candidateId, workspacePath, runId: workflow.runId }]
+      : [];
+  });
+}
+
+function resolveUniverseCandidate(
+  store: AfterlifeStore,
+  repairRunId: string | undefined,
+  candidateWorkspacePath: string | undefined
+):
+  | {
+      readonly workspaceRoot: string;
+      readonly sourceRevision: string;
+      readonly repairId: { readonly runId: string; readonly candidateId: string };
+    }
+  | undefined {
+  if (repairRunId !== undefined && candidateWorkspacePath !== undefined) {
+    throw new Error('Use either --repair-run or --candidate-workspace, not both.');
+  }
+  if (repairRunId === undefined && candidateWorkspacePath === undefined) return undefined;
+  const workflows =
+    repairRunId === undefined
+      ? store.listRuns().flatMap((run) => store.listRepairWorkflows(run.id))
+      : store.listRepairWorkflows(repairRunId);
+  if (repairRunId !== undefined && store.getRun(repairRunId) === null) {
+    throw new Error('Repair run was not found.');
+  }
+  const accepted = workflows.flatMap(acceptedRepairCandidates);
+  if (candidateWorkspacePath === undefined) {
+    if (accepted.length > 1 && repairRunId === undefined) {
+      throw new Error('Multiple accepted candidates exist; select one with --candidate-workspace.');
+    }
+    const candidate = accepted[0];
+    if (candidate === undefined) return undefined;
+    const workspaceRoot = realpathSync(resolve(candidate.workspacePath));
+    return {
+      workspaceRoot,
+      sourceRevision: currentRevision(workspaceRoot),
+      repairId: { runId: candidate.runId, candidateId: candidate.candidateId },
+    };
+  }
+  const workspaceRoot = realpathSync(resolve(candidateWorkspacePath));
+  const matches = accepted.filter(
+    (candidate) => realpathSync(resolve(candidate.workspacePath)) === workspaceRoot
+  );
+  if (matches.length !== 1) {
+    throw new Error('--candidate-workspace must identify one recorded, accepted repair candidate.');
+  }
+  return {
+    workspaceRoot,
+    sourceRevision: currentRevision(workspaceRoot),
+    repairId: { runId: matches[0]!.runId, candidateId: matches[0]!.candidateId },
+  };
 }
 
 function gitEnvironment(git: string): NodeJS.ProcessEnv {
@@ -836,6 +921,110 @@ async function handleRepairCommand(
   );
 }
 
+async function handleUniverseCommand(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const action = args[0];
+  const artifactStore = new RunArtifactStore(store, artifactsPath(dbPath));
+  if (action === 'show') {
+    const runId = args[1];
+    if (runId === undefined || runId.startsWith('--')) {
+      throw new Error('Usage: afterlife universes show <run-id> [--json].');
+    }
+    const response = readUniverseComparison(store, artifactStore, runId);
+    if (response === null) throw new Error('Universe comparison was not found.');
+    writeOutput(
+      json
+        ? response
+        : `Run ${response.comparison.runId}\n${renderUniverseComparisonTable(
+            response.comparison.rows
+          )}`,
+      json
+    );
+    return;
+  }
+  if (action !== 'run') {
+    throw new Error(
+      'Usage: afterlife universes <run <experiment-run-id>|show <run-id>> [--boundary b] [--variant v] [--repair-run id|--candidate-workspace p] [--json].'
+    );
+  }
+  const sourceRunId = args[1];
+  if (sourceRunId === undefined || sourceRunId.startsWith('--')) {
+    throw new Error(
+      'Usage: afterlife universes run <experiment-run-id> [--boundary b] [--variant v] [--repair-run id|--candidate-workspace p] [--json].'
+    );
+  }
+  const sourceRun = store.getRun(sourceRunId);
+  if (
+    sourceRun === null ||
+    sourceRun.executionMode !== 'fixture_test' ||
+    sourceRun.metadata.workflowType !== 'checkout-experiment'
+  ) {
+    throw new Error('Universes require a fixture_test checkout experiment run.');
+  }
+  const plan = objectValue(sourceRun.metadata.experimentPlan);
+  const seed = plan?.seed;
+  if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) {
+    throw new Error('The source experiment run has no valid deterministic seed.');
+  }
+  const boundary = checkoutBoundaryIdSchema.parse(
+    optionValue(args, '--boundary') ?? 'after_payment_commit'
+  );
+  const variant = checkoutVariantSchema.parse(optionValue(args, '--variant') ?? 'seeded_teaching');
+  const repairRunId = optionValue(args, '--repair-run');
+  const candidateWorkspacePath = optionValue(args, '--candidate-workspace');
+  const candidateWorkspace = resolveUniverseCandidate(store, repairRunId, candidateWorkspacePath);
+  if (repairRunId !== undefined) {
+    const repairRun = store.getRun(repairRunId);
+    if (repairRun === null || repairRun.metadata.workflowType !== 'repair') {
+      throw new Error('--repair-run must identify a persisted repair run.');
+    }
+  }
+  const model = optionValue(args, '--model') ?? configuredModel();
+  const project = getOrCreateProject(store, root, model);
+  const sourceRevision = currentRevision(root);
+  const configurationHash = createConfigurationHash(root, model);
+  const runId = createRun(store, project, 'fixture_test', root, {
+    sourceRevision,
+    configurationHash,
+    metadata: {
+      workflowType: 'universe-comparison',
+      sourceRunId,
+    },
+  });
+  store.updateRunStatus(runId, 'running');
+  try {
+    const response = await runUniverseComparison({
+      store,
+      artifactStore,
+      runId,
+      sourceRunId,
+      sourceRevision,
+      configurationHash,
+      workspaceRoot: root,
+      variant,
+      seed,
+      boundary,
+      ...(candidateWorkspace === undefined ? {} : { candidateWorkspace }),
+    });
+    store.updateRunStatus(runId, 'completed');
+    writeOutput(
+      json ? response : `Run ${runId}\n${renderUniverseComparisonTable(response.comparison.rows)}`,
+      json
+    );
+  } catch (error) {
+    if (store.getExperimentCampaignForRun(runId)?.status === 'running') {
+      store.updateExperimentCampaignStatus(runId, 'failed');
+    }
+    store.updateRunStatus(runId, 'failed');
+    throw error;
+  }
+}
+
 async function handleLokiCommand(
   store: AfterlifeStore,
   root: string,
@@ -1177,6 +1366,11 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
 
     if (command === 'loki') {
       await handleLokiCommand(store, root, dbPath, args, json);
+      return;
+    }
+
+    if (command === 'universes') {
+      await handleUniverseCommand(store, root, dbPath, args, json);
       return;
     }
 

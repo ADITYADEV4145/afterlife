@@ -22,6 +22,7 @@ import type {
   Run,
   RunEvent,
   Supervisor,
+  UniverseComparisonResponse,
 } from './api/contract';
 import { sample } from './sample';
 import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
@@ -1099,6 +1100,11 @@ function Recording({
   isSample: boolean;
 }) {
   const [recording, setRecording] = useState<Replay | null>(null);
+  const [universeResult, setUniverseResult] = useState<{
+    runId: string;
+    response: UniverseComparisonResponse;
+  } | null>(null);
+  const universes = !isSample && universeResult?.runId === runId ? universeResult.response : null;
   const [error, setError] = useState('');
   useEffect(() => {
     if (isSample) return;
@@ -1109,6 +1115,10 @@ function Recording({
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setError(details(failure));
       });
+    api
+      .universes(runId, controller.signal)
+      .then((response) => setUniverseResult({ runId, response }))
+      .catch(() => undefined);
     return () => controller.abort();
   }, [runId, incident.id, isSample]);
   const replay = isSample
@@ -1125,6 +1135,7 @@ function Recording({
       <ReplayView
         incident={incident}
         replay={replay}
+        universes={universes}
         eventId={eventId}
         onEvent={onEvent}
         artifact={artifact}

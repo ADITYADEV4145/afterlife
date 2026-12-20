@@ -7,6 +7,7 @@ import {
   experimentSchema,
   incidentSchema,
   replaySchema,
+  universeComparisonResponseSchema,
   candidateSchema,
   repairHistorySchema,
   supervisorSchema,
@@ -22,6 +23,7 @@ import {
   type Experiment,
   type Incident,
   type Replay,
+  type UniverseComparisonResponse,
   type Candidate,
   type RepairHistory,
   type Supervisor,
@@ -161,6 +163,15 @@ export const api = {
       throw new ApiError(200, 'The recording did not match the selected run and incident.');
     }
     return replay;
+  },
+
+  async universes(id: string, signal?: AbortSignal): Promise<UniverseComparisonResponse> {
+    const res = await fetch(`/api/v1/runs/${encodeURIComponent(id)}/universes`, { signal });
+    const response = await handleResponse(res, universeComparisonResponseSchema);
+    if (response.comparison.runId !== id && response.comparison.sourceRunId !== id) {
+      throw new ApiError(200, 'The universe comparison did not match the selected run.');
+    }
+    return response;
   },
 
   async candidates(id: string, signal?: AbortSignal): Promise<ListOf<Candidate>> {
