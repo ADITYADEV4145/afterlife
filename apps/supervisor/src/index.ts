@@ -6,7 +6,11 @@ export {
   scheduleInterruption,
   type CampaignConfig,
 } from './config.js';
-export { resumeSupervisedCampaign, startSupervisedCampaign } from './campaign.js';
+export {
+  listSignalableCampaignWorkers,
+  resumeSupervisedCampaign,
+  startSupervisedCampaign,
+} from './campaign.js';
 export { canSignalRegisteredWorker, readProcessStartTicks } from './process.js';
 export {
   buildCampaignExport,

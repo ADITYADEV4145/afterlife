@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { AfterlifeStore, type CampaignWorkerRecord } from '@afterlife/storage';
+import {
+  AfterlifeStore,
+  type CampaignInterruptionRecord,
+  type CampaignWorkerRecord,
+} from '@afterlife/storage';
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyKillAllAgentsCommand } from './campaign.js';
+import {
+  applyKillAllAgentsCommand,
+  listSignalableCampaignWorkers,
+  recordSupervisorLeaseRevocation,
+} from './campaign.js';
 import { campaignConfigSchema } from './config.js';
 
 describe('kill_all_agents command handling', () => {
@@ -162,6 +170,141 @@ describe('kill_all_agents command handling', () => {
     expect(
       store!.listCampaignEvidence(campaignId)?.commands.find((entry) => entry.id === command.id)
     ).toMatchObject({ status: 'applied', resultJson: { stopping: false } });
+  });
+
+  it('uses the shared signalable worker filter and revokes a confirmed dead worker lease', () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const signalableWorkers = listSignalableCampaignWorkers(store!, campaignId, (pid) =>
+      pid === workers[0]?.pid ? String(pid) : 'stale-start-ticks'
+    );
+    expect(signalableWorkers.map((worker) => worker.id)).toEqual([workers[0]?.id]);
+
+    const command = store!.enqueueCampaignCommand({
+      campaignId,
+      ownerId,
+      fencingToken,
+      command: 'kill_all_agents',
+      requestedBy: 'test',
+    });
+    const result = applyKillAllAgentsCommand({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      command,
+      processControl: {
+        readStartTicks: (pid) => String(pid),
+        signal: () => true,
+      },
+    });
+    const recovery = result.recoveries[0];
+    expect(recovery).toBeDefined();
+    const recorded = recordSupervisorLeaseRevocation({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      runId: recovery!.worker.runId,
+      interruption: recovery!.interruption,
+    });
+
+    expect(recorded.leaseRevokedBySupervisor).toBe(true);
+    expect(recorded.interruption.evidence.leaseRevokedBySupervisor).toBe(true);
+    const lease = store!.getWorkerLease(recovery!.worker.runId);
+    expect(lease?.fencingToken).toBe(1);
+    expect(Date.parse(lease!.expiresAt)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('keeps the lease expiry fallback when the fenced revocation fails', () => {
+    const { campaignId, ownerId, fencingToken } = setup();
+    const command = store!.enqueueCampaignCommand({
+      campaignId,
+      ownerId,
+      fencingToken,
+      command: 'kill_all_agents',
+      requestedBy: 'test',
+    });
+    const result = applyKillAllAgentsCommand({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      command,
+      processControl: {
+        readStartTicks: (pid) => String(pid),
+        signal: () => true,
+      },
+    });
+    const recovery = result.recoveries[0];
+    expect(recovery).toBeDefined();
+    const leaseBefore = store!.getWorkerLease(recovery!.worker.runId);
+    const failed = recordSupervisorLeaseRevocation({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      runId: recovery!.worker.runId,
+      interruption: {
+        ...recovery!.interruption,
+        evidence: { ...recovery!.interruption.evidence, priorFencingToken: 999 },
+      },
+    });
+
+    expect(failed.leaseRevokedBySupervisor).toBe(false);
+    expect(failed.interruption.evidence.leaseRevokedBySupervisor).toBe(false);
+    expect(store!.getWorkerLease(recovery!.worker.runId)).toEqual(leaseBefore);
+  });
+
+  it('revokes the lease for a confirmed scheduled interruption', () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const worker = workers[0]!;
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId,
+      workerId: worker.id,
+      runId: worker.runId,
+      interruptedOperation: 'scheduled_interruption',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: new Date().toISOString(),
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence: {
+        reason: 'scheduled_interruption',
+        priorOwnerId: 'worker-0',
+        priorFencingToken: 1,
+      },
+    };
+    store!.createCampaignInterruption({
+      campaignId,
+      ownerId,
+      fencingToken,
+      interruption,
+    });
+
+    const recorded = recordSupervisorLeaseRevocation({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      runId: worker.runId,
+      interruption,
+    });
+
+    expect(recorded.leaseRevokedBySupervisor).toBe(true);
+    expect(recorded.interruption.evidence).toMatchObject({
+      reason: 'scheduled_interruption',
+      leaseRevokedBySupervisor: true,
+    });
+    expect(Date.parse(store!.getWorkerLease(worker.runId)!.expiresAt)).toBeLessThanOrEqual(
+      Date.now()
+    );
   });
 
   it('rejects another kill_all_agents command while recovery is pending', () => {

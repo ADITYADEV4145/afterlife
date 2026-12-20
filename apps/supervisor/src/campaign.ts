@@ -107,6 +107,31 @@ function isTerminalRun(run: Run | null): boolean {
   return run !== null && TERMINAL_RUN_STATUSES.has(run.status);
 }
 
+export function listSignalableCampaignWorkers(
+  store: AfterlifeStore,
+  campaignId: string,
+  readStartTicks: (pid: number) => string | null = readProcessStartTicks
+): CampaignWorkerRecord[] {
+  const evidence = store.listCampaignEvidence(campaignId);
+  if (evidence === null) return [];
+  return evidence.workers.filter((worker) => {
+    if (worker.endedAt !== null) return false;
+    const run = store.getRun(worker.runId);
+    return (
+      run !== null &&
+      !isTerminalRun(run) &&
+      canSignalRegisteredWorker({
+        worker,
+        campaignId,
+        pid: worker.pid,
+        registeredStartTicks: worker.processStartTicks,
+        currentStartTicks: readStartTicks(worker.pid),
+        runStatus: run.status,
+      })
+    );
+  });
+}
+
 function makeChildEnvironment(
   options: CampaignRuntimeOptions,
   mode: CampaignConfig['mode']
@@ -321,6 +346,48 @@ function buildInterruption(
   };
 }
 
+export function recordSupervisorLeaseRevocation(input: {
+  readonly store: AfterlifeStore;
+  readonly campaignId: string;
+  readonly ownerId: string;
+  readonly fencingToken: number;
+  readonly runId: string;
+  readonly interruption: CampaignInterruptionRecord;
+}): {
+  readonly interruption: CampaignInterruptionRecord;
+  readonly leaseRevokedBySupervisor: boolean;
+} {
+  const priorOwnerId = input.interruption.evidence.priorOwnerId;
+  const priorFencingToken = input.interruption.evidence.priorFencingToken;
+  let leaseRevokedBySupervisor = false;
+  if (typeof priorOwnerId === 'string' && typeof priorFencingToken === 'number') {
+    try {
+      input.store.revokeWorkerLeaseForDeadOwner({
+        runId: input.runId,
+        expectedOwnerId: priorOwnerId,
+        expectedFencingToken: priorFencingToken,
+        reason:
+          typeof input.interruption.evidence.reason === 'string'
+            ? input.interruption.evidence.reason
+            : 'supervisor_sigkill',
+      });
+      leaseRevokedBySupervisor = true;
+    } catch {
+      leaseRevokedBySupervisor = false;
+    }
+  }
+  return {
+    interruption: input.store.updateCampaignInterruptionEvidence({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      interruptionId: input.interruption.id,
+      evidence: { leaseRevokedBySupervisor },
+    }),
+    leaseRevokedBySupervisor,
+  };
+}
+
 function signalRegisteredWorker(
   store: AfterlifeStore,
   owner: CampaignOwner,
@@ -395,21 +462,11 @@ export function applyKillAllAgentsCommand(input: {
     return { affectedWorkers: [], recoveries: [], status: 'rejected' };
   }
 
-  const activeWorkers = evidence.workers.filter((worker) => {
-    if (worker.endedAt !== null) return false;
-    const run = input.store.getRun(worker.runId);
-    return (
-      !isTerminalRun(run) &&
-      canSignalRegisteredWorker({
-        worker,
-        campaignId: input.campaignId,
-        pid: worker.pid,
-        registeredStartTicks: worker.processStartTicks,
-        currentStartTicks: processControl.readStartTicks(worker.pid),
-        runStatus: run?.status ?? null,
-      })
-    );
-  });
+  const activeWorkers = listSignalableCampaignWorkers(
+    input.store,
+    input.campaignId,
+    processControl.readStartTicks
+  );
   const affectedWorkers: {
     workerId: string;
     role: SupervisedCampaignRole;
@@ -1386,32 +1443,15 @@ async function runCampaignLoop(
         } else {
           active = null;
         }
-      } else if (active.interruption?.evidence.reason === 'kill_all_agents') {
+      } else if (active.interruption !== null && active.signalAccepted) {
         const lease = store.getWorkerLease(active.runId);
-        let leaseRevokedBySupervisor = false;
-        if (
-          active.signalAccepted &&
-          typeof active.interruption.evidence.priorOwnerId === 'string' &&
-          typeof active.interruption.evidence.priorFencingToken === 'number'
-        ) {
-          try {
-            store.revokeWorkerLeaseForDeadOwner({
-              runId: active.runId,
-              expectedOwnerId: active.interruption.evidence.priorOwnerId,
-              expectedFencingToken: active.interruption.evidence.priorFencingToken,
-              reason: 'kill_all_agents',
-            });
-            leaseRevokedBySupervisor = true;
-          } catch {
-            leaseRevokedBySupervisor = false;
-          }
-        }
-        const interruption = store.updateCampaignInterruptionEvidence({
+        const revocation = recordSupervisorLeaseRevocation({
+          store,
           campaignId: owner.campaign.id,
           ownerId: owner.ownerId,
           fencingToken: owner.fencingToken,
-          interruptionId: active.interruption.id,
-          evidence: { leaseRevokedBySupervisor },
+          runId: active.runId,
+          interruption: active.interruption,
         });
         const remainingLease = store.getWorkerLease(active.runId);
         active = updateActive(active, {
@@ -1420,9 +1460,15 @@ async function runCampaignLoop(
           child: null,
           adopted: false,
           closeResult: null,
-          interruption,
-          previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
-          leaseExpiresAt: leaseRevokedBySupervisor
+          interruption: revocation.interruption,
+          previousFencingToken:
+            active.previousFencingToken ??
+            (typeof active.interruption.evidence.priorFencingToken === 'number'
+              ? active.interruption.evidence.priorFencingToken
+              : null) ??
+            lease?.fencingToken ??
+            null,
+          leaseExpiresAt: revocation.leaseRevokedBySupervisor
             ? Date.now()
             : remainingLease === null
               ? Date.now()

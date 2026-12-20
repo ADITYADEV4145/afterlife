@@ -1,10 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
-import {
-  buildCampaignExport,
-  canSignalRegisteredWorker,
-  readProcessStartTicks,
-} from '@afterlife/supervisor';
+import { buildCampaignExport, listSignalableCampaignWorkers } from '@afterlife/supervisor';
 import {
   campaignCommandRequestSchema,
   campaignCommandResponseSchema,
@@ -133,23 +129,8 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
           throw new HttpError(409, 'Campaign confirmation does not match the route');
         }
         const campaign = found(store.getSupervisedCampaign(id), 'Campaign not found');
-        const evidence = found(store.listCampaignEvidence(id), 'Campaign not found');
-        const activeWorkers = evidence.workers.filter((worker) => {
-          if (worker.endedAt !== null) return false;
-          const run = store.getRun(worker.runId);
-          return (
-            run !== null &&
-            !['completed', 'failed', 'cancelled'].includes(run.status) &&
-            canSignalRegisteredWorker({
-              worker,
-              campaignId: id,
-              pid: worker.pid,
-              registeredStartTicks: worker.processStartTicks,
-              currentStartTicks: readProcessStartTicks(worker.pid),
-              runStatus: run.status,
-            })
-          );
-        });
+        found(store.listCampaignEvidence(id), 'Campaign not found');
+        const activeWorkers = listSignalableCampaignWorkers(store, id);
         const actualIds = activeWorkers.map((worker) => worker.id).sort();
         const expectedIds = [...input.data.expectedWorkerIds].sort();
         if (
@@ -181,24 +162,9 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
         );
       }
       if (!id) throw new HttpError(404, 'Not found');
-      const evidence = found(store.listCampaignEvidence(id), 'Campaign not found');
       if (route.length === 3 && collection === 'kill-preview') {
-        const activeWorkers = evidence.workers.filter((worker) => {
-          if (worker.endedAt !== null) return false;
-          const run = store.getRun(worker.runId);
-          return (
-            run !== null &&
-            !['completed', 'failed', 'cancelled'].includes(run.status) &&
-            canSignalRegisteredWorker({
-              worker,
-              campaignId: id,
-              pid: worker.pid,
-              registeredStartTicks: worker.processStartTicks,
-              currentStartTicks: readProcessStartTicks(worker.pid),
-              runStatus: run.status,
-            })
-          );
-        });
+        found(store.listCampaignEvidence(id), 'Campaign not found');
+        const activeWorkers = listSignalableCampaignWorkers(store, id);
         return json(
           response,
           campaignKillPreviewSchema.parse(
