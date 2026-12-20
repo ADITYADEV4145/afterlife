@@ -24,7 +24,6 @@ import type {
 } from './api/contract';
 import { sample } from './sample';
 import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
-import { ReplayView } from './views/replay';
 import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
 import { Activity } from './views/activity';
@@ -34,6 +33,9 @@ import { Integrations } from './views/integrations';
 import { Attention, NightSummary } from './views/overview';
 
 const AgentTopology = lazy(() => import('./views/topology'));
+const ReplayView = lazy(() =>
+  import('./views/replay').then(({ ReplayView }) => ({ default: ReplayView }))
+);
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -1103,14 +1105,16 @@ function Recording({
       </Empty>
     );
   return (
-    <ReplayView
-      incident={incident}
-      replay={replay}
-      eventId={eventId}
-      onEvent={onEvent}
-      artifact={artifact}
-      newRunHref="?view=settings"
-    />
+    <Suspense fallback={<p role="status">Loading replay view…</p>}>
+      <ReplayView
+        incident={incident}
+        replay={replay}
+        eventId={eventId}
+        onEvent={onEvent}
+        artifact={artifact}
+        newRunHref="?view=settings"
+      />
+    </Suspense>
   );
 }
 

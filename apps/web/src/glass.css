@@ -132,8 +132,27 @@ body {
 }
 
 .topbar :is(.topbar-action, .status),
-.content :is(.status, .button, select) {
+.content :is(.status, .button, select),
+.experiment-filters input {
   border-radius: 999px;
+}
+
+.experiment-filters input {
+  padding: 4px 8px;
+  border: 1px solid var(--border-active);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.experiment-filters input::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.experiment-filters input:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
 }
 
 .topbar .topbar-action {

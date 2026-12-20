@@ -5,13 +5,29 @@ import { sample } from '../src/sample';
 
 test('glass theme follows the system and keeps evidence colors readable', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.goto('/?sample=1');
+  await page.goto('/?sample=1&view=experiments');
   const root = page.locator('html');
   await expect(root).toHaveAttribute('data-theme', 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(root).toHaveAttribute('data-theme', 'dark');
   for (const theme of ['dark', 'light']) {
     await expect(root).toHaveAttribute('data-theme', theme);
+    const filters = page.locator('.experiment-filters');
+    const boundary = filters.getByRole('combobox', { name: 'Boundary', exact: true });
+    const selectBackground = await root.evaluate((element) => {
+      const computed = document.createElement('span');
+      computed.style.color = 'var(--bg-elevated)';
+      element.append(computed);
+      const color = getComputedStyle(computed).color;
+      computed.remove();
+      return color;
+    });
+    await expect(boundary).toHaveCSS('background-color', selectBackground);
+    for (const name of ['Experiment class', 'Invariant', 'Outcome']) {
+      const input = filters.getByRole('textbox', { name, exact: true });
+      await expect(input).toBeEnabled();
+      await expect(input).toHaveCSS('background-color', selectBackground);
+    }
     const ratios = await root.evaluate((element, palette) => {
       const styles = getComputedStyle(element);
       const ctx = document.createElement('canvas').getContext('2d')!;
@@ -46,7 +62,9 @@ test('glass theme follows the system and keeps evidence colors readable', async 
         token('--bg-elevated'),
         token('--selected-surface'),
       ];
-      return Object.fromEntries(
+      const contrast = (foreground: number, background: number) =>
+        (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+      const ratios = Object.fromEntries(
         [
           '--text-primary',
           '--text-muted',
@@ -63,16 +81,29 @@ test('glass theme follows the system and keeps evidence colors readable', async 
             Math.min(
               ...surfaces.map((surface) => {
                 const background = luminance(pixel(surface));
-                return (
-                  (Math.max(foreground, background) + 0.05) /
-                  (Math.min(foreground, background) + 0.05)
-                );
+                return contrast(foreground, background);
               })
             ),
           ];
         })
       );
+      for (const input of document.querySelectorAll('.experiment-filters input')) {
+        const name = input.getAttribute('aria-label');
+        const style = getComputedStyle(input);
+        const placeholder = getComputedStyle(input, '::placeholder');
+        const background = luminance(pixel(style.backgroundColor));
+        ratios[`${name} input`] = contrast(luminance(pixel(style.color)), background);
+        ratios[`${name} placeholder`] = contrast(
+          luminance(pixel(placeholder.color, style.backgroundColor)),
+          background
+        );
+      }
+      return ratios;
     }, theme);
+    for (const name of ['Experiment class', 'Invariant', 'Outcome']) {
+      expect(ratios).toHaveProperty(`${name} input`);
+      expect(ratios).toHaveProperty(`${name} placeholder`);
+    }
     for (const [token, ratio] of Object.entries(ratios))
       expect(ratio, `${theme} ${token}`).toBeGreaterThanOrEqual(4.5);
     if (theme === 'dark') {
@@ -421,7 +452,17 @@ for (const [size, width, height] of [
     await screenshot('blackout-sample');
     const receiptId = page.getByText('sample-reconciliation-receipt', { exact: true });
     await expect(receiptId).toBeVisible();
-    await page.getByText('Worker and operation evidence').click();
+    const evidence = page.getByRole('article').filter({ has: receiptId }).locator('details');
+    const identity = evidence.getByText('sample-order-persistence', { exact: true }).first();
+    await expect(identity).toBeHidden();
+    await evidence.getByText('Worker and operation evidence').click();
+    await expect(identity).toBeVisible();
+    await expect(
+      evidence
+        .locator('dt')
+        .filter({ hasText: /^Reconciled$/ })
+        .locator('..')
+    ).toHaveText('ReconciledNone recorded');
     if (size === 'desktop') await receiptId.scrollIntoViewIfNeeded();
     await screenshot('recovery-receipt-sample');
     await page.goto('/?sample=1&view=incidents');

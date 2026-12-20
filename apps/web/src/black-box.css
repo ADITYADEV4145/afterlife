@@ -305,15 +305,10 @@
 .experiment-filters select {
   width: 100%;
   min-width: 0;
+  height: 36px;
 }
 .experiment-filters input {
   align-self: end;
-  height: 36px;
-  padding: 6px 9px;
-  color: var(--text-primary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-active);
-  border-radius: 3px;
 }
 .topology-canvas {
   height: 292px;
@@ -499,7 +494,7 @@
   .experiment-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .experiment-filters input {
+  .experiment-filters :is(input, select) {
     height: 38px;
   }
   .experiment-matrix {

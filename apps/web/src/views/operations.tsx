@@ -148,13 +148,6 @@ export function Experiments({
           aria-label="Experiment class"
           value={filterClass}
           onChange={(e) => setFilterClass(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         <input
           type="text"
@@ -162,13 +155,6 @@ export function Experiments({
           aria-label="Invariant"
           value={filterInvariant}
           onChange={(e) => setFilterInvariant(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         <input
           type="text"
@@ -176,13 +162,6 @@ export function Experiments({
           aria-label="Outcome"
           value={filterOutcome}
           onChange={(e) => setFilterOutcome(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         {(
           [
