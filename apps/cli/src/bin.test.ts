@@ -210,6 +210,57 @@ describe('accepted repair candidates for universe comparisons', () => {
       expect(readFileSync(join(workspaceRoot, 'fixtures/checkout/src/process.ts'), 'utf8')).toBe(
         candidateContent
       );
+      expect(
+        readFileSync(join(workspaceRoot, 'fixtures/checkout/dist/process.js'), 'utf8')
+      ).toContain('candidate');
+    } finally {
+      resolution?.cleanup();
+    }
+  });
+
+  it('reports accepted candidates whose build fails as not run', async () => {
+    expect(resolveUniverseCandidate).toBeTypeOf('function');
+    if (resolveUniverseCandidate === undefined) return;
+
+    const fixture = createAcceptedCandidate(true, 'export const value: = ;\n');
+    const resolution = await resolveUniverseCandidate(
+      fixture.store,
+      fixture.runId,
+      undefined,
+      fixture.repoRoot,
+      fixture.artifactStore
+    );
+
+    try {
+      expect(resolution).toMatchObject({
+        unavailableReason: 'candidate_build_failed',
+      });
+      expect(resolution?.candidateWorkspace).toBeUndefined();
+    } finally {
+      resolution?.cleanup();
+    }
+  });
+
+  it('applies stored diff artifacts that omit the final newline', async () => {
+    expect(resolveUniverseCandidate).toBeTypeOf('function');
+    if (resolveUniverseCandidate === undefined) return;
+
+    const fixture = createAcceptedCandidate(true, candidateContent, true);
+    const resolution = await resolveUniverseCandidate(
+      fixture.store,
+      fixture.runId,
+      undefined,
+      fixture.repoRoot,
+      fixture.artifactStore
+    );
+
+    try {
+      const workspaceRoot = resolution?.candidateWorkspace?.workspaceRoot;
+      expect(workspaceRoot).toBeTypeOf('string');
+      if (workspaceRoot === undefined) return;
+      expect(readFileSync(join(workspaceRoot, 'fixtures/checkout/src/process.ts'), 'utf8')).toBe(
+        candidateContent
+      );
     } finally {
       resolution?.cleanup();
     }

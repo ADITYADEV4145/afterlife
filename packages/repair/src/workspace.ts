@@ -510,9 +510,9 @@ export async function inspectCandidateDiff(input: {
     if (result.exitCode !== 1 || result.timedOut || result.outputExceeded) {
       throw new Error(`Could not include new candidate file in patch: ${file}`);
     }
-    diffParts.push(result.stdout.trimEnd());
+    diffParts.push(result.stdout);
   }
-  const diff = diffParts.filter((part) => part.length > 0).join('\n');
+  const diff = diffParts.filter((part) => part.length > 0).join('');
   const violations: string[] = [];
   violations.push(...addedBehaviorViolations(diff));
   for (const file of changedFiles) {

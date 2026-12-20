@@ -294,7 +294,7 @@ export async function resolveUniverseCandidate(
   const patchRecord = objectValue(JSON.parse(patchBytes.toString('utf8')) as unknown);
   const baselineCommit = patchRecord?.baselineCommit;
   const diffSha256 = patchRecord?.diffSha256;
-  const patch = patchRecord?.patch;
+  const storedPatch = patchRecord?.patch;
   if (
     patchRecord?.candidateId !== candidate.candidateId ||
     typeof baselineCommit !== 'string' ||
@@ -302,11 +302,12 @@ export async function resolveUniverseCandidate(
     (candidate.sourceRevision !== null && candidate.sourceRevision !== baselineCommit) ||
     typeof diffSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/i.test(diffSha256) ||
-    typeof patch !== 'string' ||
-    createHash('sha256').update(patch).digest('hex') !== diffSha256.toLowerCase()
+    typeof storedPatch !== 'string' ||
+    createHash('sha256').update(storedPatch).digest('hex') !== diffSha256.toLowerCase()
   ) {
     throw new Error('The accepted candidate diff artifact is invalid or has a mismatched source.');
   }
+  const patch = storedPatch.endsWith('\n') ? storedPatch : `${storedPatch}\n`;
 
   const git = resolveExecutable('git');
   if (git === undefined) throw new Error('Git is required to materialize an accepted candidate.');
