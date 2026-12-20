@@ -4,7 +4,7 @@ import {
   type CampaignInterruptionRecord,
   type CampaignWorkerRecord,
 } from '@afterlife/storage';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyKillAllAgentsCommand,
   listSignalableCampaignWorkers,
@@ -13,6 +13,7 @@ import {
   recordSupervisorLeaseRevocation,
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
+import { readProcessStartTicks } from './process.js';
 
 describe('kill_all_agents command handling', () => {
   let store: AfterlifeStore | null = null;
@@ -464,6 +465,80 @@ describe('kill_all_agents command handling', () => {
       interruption: { id: interruption.id, outcome: 'pending' },
       previousFencingToken: 1,
     });
+  });
+
+  it('adopts a live resume replacement without signalling it during takeover', async () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const target = workers[0]!;
+    const now = new Date().toISOString();
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId,
+      workerId: target.id,
+      runId: target.runId,
+      interruptedOperation: 'kill_all_agents',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: now,
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence: { reason: 'kill_all_agents', priorOwnerId: 'worker-0', priorFencingToken: 1 },
+    };
+    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
+    for (const worker of workers) {
+      store!.finishCampaignWorker({
+        campaignId,
+        ownerId,
+        fencingToken,
+        workerId: worker.id,
+        endedAt: now,
+        exitCode: 0,
+        exitSignal: null,
+        terminatedBySupervisor: worker.id === target.id,
+      });
+    }
+    const processStartTicks = readProcessStartTicks(process.pid);
+    if (processStartTicks === null) throw new Error('A live Linux process is required for this test.');
+    const replacement: CampaignWorkerRecord = {
+      ...target,
+      id: randomUUID(),
+      phase: 'resume',
+      pid: process.pid,
+      processStartTicks,
+      startedAt: now,
+      endedAt: null,
+      exitCode: null,
+      exitSignal: null,
+      terminatedBySupervisor: false,
+    };
+    store!.registerCampaignWorker({ campaignId, ownerId, fencingToken, worker: replacement });
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+
+    try {
+      const campaign = store!.getSupervisedCampaign(campaignId)!;
+      const reconciled = await reconcileOnResume(
+        { store: store!, repoRoot: '/repo', workspaceRoot: '/workspace', dbPath: ':memory:', artifactsRoot: '/artifacts' },
+        { campaign, ownerId, fencingToken, config: campaignConfigSchema.parse(campaign.configJson) }
+      );
+
+      expect(reconciled).toMatchObject({
+        runId: target.runId,
+        phase: 'resume',
+        worker: { id: replacement.id },
+        adopted: true,
+        interruption: { id: interruption.id, outcome: 'pending' },
+        signalAccepted: false,
+      });
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
   });
 });
 

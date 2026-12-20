@@ -1082,9 +1082,9 @@ export async function reconcileOnResume(
         ? pendingInterruption.evidence.previousFencingToken
         : null;
     const signalAccepted =
-      pendingInterruption === null
-        ? false
-        : signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL');
+      pendingInterruption?.workerId === activeWorker.id
+        ? signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL')
+        : false;
     return {
       runId: activeWorker.runId,
       role: activeWorker.role,
