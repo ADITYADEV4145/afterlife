@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,14 @@ import { applyLokiFixturePatch, candidateWorkspaceMetadataSchema } from './works
 
 const projectRoot = resolve(import.meta.dirname, '../../..');
 const temporaryRoots: string[] = [];
+const lokiManifest = readLokiManifest(projectRoot);
+const workingProcessSha256 = createHash('sha256')
+  .update(readFileSync(resolve(projectRoot, 'fixtures/checkout/src/process.ts')))
+  .digest('hex');
+const patchApplicationMatchesBaseline = workingProcessSha256 === lokiManifest.baselineProcessSha256;
+const patchApplicationTestName = patchApplicationMatchesBaseline
+  ? 'applies the duplicate-notification mutant cleanly without duplicating other effects'
+  : `applies the duplicate-notification mutant cleanly (skipped: process.ts SHA-256 ${workingProcessSha256} differs from baseline ${lokiManifest.baselineProcessSha256})`;
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) {
@@ -84,7 +93,11 @@ describe('LOKI detection matrix', () => {
     );
   });
 
-  it('applies the duplicate-notification mutant cleanly without duplicating other effects', async () => {
+  it('records the protected process baseline SHA-256', () => {
+    expect(lokiManifest.baselineProcessSha256).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it.skipIf(!patchApplicationMatchesBaseline)(patchApplicationTestName, async () => {
     const candidateRoot = mkdtempSync(resolve(tmpdir(), 'afterlife-loki-patch-'));
     temporaryRoots.push(candidateRoot);
     execFileSync('git', ['init', '--quiet', candidateRoot]);

@@ -16,6 +16,7 @@ const candidateIdSchema = z.enum(LOKI_CANDIDATE_IDS);
 
 const lokiManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
+  baselineProcessSha256: z.string().regex(/^[a-f0-9]{64}$/),
   mutants: z
     .array(
       z.strictObject({
@@ -46,6 +47,7 @@ export interface LokiManifestEntry {
 
 export interface LokiManifest {
   readonly schemaVersion: 1;
+  readonly baselineProcessSha256: string;
   readonly manifestDigestSha256: string;
   readonly mutants: readonly LokiManifestEntry[];
 }
@@ -87,6 +89,7 @@ export function readLokiManifest(repoRoot: string): LokiManifest {
   });
   return {
     schemaVersion: 1,
+    baselineProcessSha256: parsed.baselineProcessSha256,
     manifestDigestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     mutants,
   };

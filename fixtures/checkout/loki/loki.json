@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "baselineProcessSha256": "c09be32fea832e8a9039b45d32b684f9b495206b551101b12a3719c93558b21c",
   "mutants": [
     {
       "id": "loki_retry_partial",
