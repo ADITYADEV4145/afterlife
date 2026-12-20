@@ -3,12 +3,13 @@ import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AfterlifeStore } from '@afterlife/storage';
+import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { describe, expect, it, vi } from 'vitest';
 import { sample } from '../../apps/web/src/sample.js';
 import { deliveryWindowOpen, DispatchOutbox } from '../../apps/api/src/dispatch-outbox.js';
 import { dispatchProvider } from '../../apps/api/src/dispatch-provider.js';
 import { dispatchDue, runConfiguredDispatch } from '../../apps/api/src/dispatch-scheduler.js';
+import { DashboardData } from '../../apps/api/src/projections.js';
 import { createDashboardApi } from '../../apps/api/src/server.js';
 
 const sampleHandover = sample.report.handover!;
@@ -26,6 +27,112 @@ const providerWith = (fetchMock: typeof fetch) =>
   );
 
 describe('durable Dispatch delivery', () => {
+  it('dispatches a failed repair recovery without a final result', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'dispatch-recovery-failure-'));
+    const path = join(directory, 'afterlife.sqlite');
+    const projectId = 'recovery-project';
+    const runId = 'failed-recovery-run';
+    const createdAt = '2026-11-01T04:00:00.000Z';
+    const store = new AfterlifeStore(path);
+    try {
+      const basis = {
+        schemaVersion: 1 as const,
+        correlationId: runId,
+        sourceRevision: 'a'.repeat(40),
+        configurationHash: 'b'.repeat(64),
+        evidenceReferences: [],
+        createdAt,
+      };
+      store.saveProject({
+        ...basis,
+        id: projectId,
+        name: 'Recovery alert test project',
+      });
+      store.saveRun({
+        ...basis,
+        id: runId,
+        projectId,
+        executionMode: 'live',
+        status: 'failed',
+        sequenceNumber: 0,
+        attemptNumber: 1,
+        metadata: {},
+      });
+      store.createRepairWorkflow({
+        runId,
+        taskId: 'failed-repair-task',
+        failureFingerprint: 'c'.repeat(64),
+        status: 'failed',
+        createdAt,
+        updatedAt: createdAt,
+        payload: {},
+      });
+      store.createRecoveryReceipt({
+        id: 'failed-recovery-receipt',
+        runId,
+        workflowKind: 'repair',
+        previousOwnerId: null,
+        previousFencingToken: null,
+        previousLeaseExpiresAt: null,
+        newOwnerId: 'replacement-worker',
+        newFencingToken: 1,
+        resumedFromCheckpointId: null,
+        completedStepsSkipped: [],
+        stepsExecutedAfterResume: [],
+        resumedAt: '2026-11-01T04:10:00.000Z',
+        completedAt: '2026-11-01T04:11:00.000Z',
+        outcome: 'failed',
+      });
+
+      const data = new DashboardData(
+        store,
+        new RunArtifactStore(store, join(directory, 'artifacts'))
+      );
+      const run = store.getRun(runId);
+      expect(run).not.toBeNull();
+      const report = data.report(run!);
+      expect(report).not.toBeNull();
+      expect(report).toMatchObject({
+        runId,
+        headline: 'Repair review evidence',
+        handover: {
+          runId,
+          campaignId: null,
+          measurements: { failedRecoveries: { value: 1 } },
+        },
+      });
+
+      const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'));
+      const provider = providerWith(transport);
+      const outbox = new DispatchOutbox(':memory:');
+      try {
+        const states = await dispatchDue(
+          outbox,
+          [report!],
+          {
+            id: 'recovery-room',
+            provider,
+            projectId,
+            since: Date.parse(createdAt),
+            window: { timezone: 'UTC' },
+            morning: '08:00',
+            privacy: 'PRIVATE',
+            purposes: ['recovery_failure'],
+          },
+          () => now
+        );
+
+        expect(states).toEqual(['ACCEPTED']);
+        expect(transport).toHaveBeenCalledTimes(1);
+      } finally {
+        outbox.close();
+      }
+    } finally {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('dispatches a stored live repair linked to a fixture without dispatching fixture evidence', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'dispatch-live-repair-'));
     const path = join(directory, 'outbox.sqlite');

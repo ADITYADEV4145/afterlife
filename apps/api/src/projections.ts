@@ -592,7 +592,13 @@ export class DashboardData {
     const canonicalCampaign = this.campaign(campaignRun);
     const campaign = this.campaign(run);
     const workflows = this.store.listRepairWorkflows(run.id);
-    if (!canonicalCampaign && !workflows.some((entry) => entry.payload.finalResult)) return null;
+    if (
+      !canonicalCampaign &&
+      !workflows.some((entry) => entry.payload.finalResult) &&
+      this.receipts(run).length === 0
+    ) {
+      return null;
+    }
     const relatedRuns = canonicalCampaign
       ? this.store
           .listRuns(campaignRun.projectId)
