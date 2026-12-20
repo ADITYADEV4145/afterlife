@@ -794,7 +794,7 @@ export class DashboardData {
           ? 'Review the repair candidates and their mandatory verification results.'
           : 'Review the campaign evidence and any missing verification before drawing conclusions.',
       ...(priorityIncident && {
-        priorityIncident: { kind: 'incident', id: priorityIncident.fingerprint, runId },
+        priorityIncident: { kind: 'incident', id: priorityIncident.fingerprint, runId: run.id },
       }),
       measurements: {
         elapsedMs: measured(
