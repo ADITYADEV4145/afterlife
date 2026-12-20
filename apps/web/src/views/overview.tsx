@@ -98,8 +98,12 @@ export function Attention({
       <h2 id="attention-heading">Requires attention</h2>
       {!groups.size && <Empty title="No incident evidence recorded." />}
       {[...groups].map(([invariant, entries]) => {
-        const worst = entries.reduce((highest, entry) =>
-          (entry.violationCount ?? -1) > (highest.violationCount ?? -1) ? entry : highest
+        const [first, ...rest] = entries;
+        if (!first) return null;
+        const worst = rest.reduce(
+          (highest, entry) =>
+            (entry.violationCount ?? -1) > (highest.violationCount ?? -1) ? entry : highest,
+          first
         );
         const experiment = worst.experimentId ? byId.get(worst.experimentId) : undefined;
         return (
