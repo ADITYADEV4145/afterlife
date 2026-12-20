@@ -9,7 +9,7 @@ import {
 } from './night-shift-motion';
 import './night-shift-stage.css';
 
-const dashboard = 'https://afterlife-observatory.netlify.app/?sample=1&view=overview';
+const dashboard = 'https://afterlife-observatory.netlify.app/';
 
 const fixedStage =
   '(min-width: 761px) and (min-height: 581px) and (prefers-reduced-motion: no-preference)';

@@ -15,6 +15,7 @@ import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } 
 import { BrandMark } from './brand';
 import { api, ApiError, subscribeEvents, mergeEvents } from './api/client';
 import { observatory } from './api/observatory';
+import { installSnapshotFetch, type SnapshotManifest } from './api/snapshot';
 import type {
   CampaignExport,
   Candidate,
@@ -231,7 +232,12 @@ function LiveRun({
         report,
         issues,
       }));
-      if (!unsubscribe && run.mode !== 'recorded_replay') {
+      if (
+        import.meta.env.VITE_AFTERLIFE_SNAPSHOT !== '1' &&
+        import.meta.env.VITE_AFTERLIFE_CAPTURE !== '1' &&
+        !unsubscribe &&
+        run.mode !== 'recorded_replay'
+      ) {
         unsubscribe = subscribeEvents(id, events?.items.at(-1)?.id, {
           status: setConnection,
           onEvent: (event) => {
@@ -256,12 +262,16 @@ function LiveRun({
       unsubscribe?.();
     };
   }, [initial, refreshCount]);
-  return children(data, data.run.mode === 'recorded_replay' ? 'read only' : connection, () =>
-    refresh((previous) => previous + 1)
+  return children(
+    data,
+    import.meta.env.VITE_AFTERLIFE_SNAPSHOT === '1' || data.run.mode === 'recorded_replay'
+      ? 'read only'
+      : connection,
+    () => refresh((previous) => previous + 1)
   );
 }
 
-function App() {
+function App({ snapshot }: { snapshot?: SnapshotManifest['capture'] }) {
   const params = new URLSearchParams(window.location.search);
   const selectedView = params.get('view');
   const view =
@@ -292,6 +302,7 @@ function App() {
   const [campaigns, setCampaigns] = useState<CampaignExport[] | null>(null);
   const [campaignError, setCampaignError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [snapshotLinkError, setSnapshotLinkError] = useState('');
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -331,6 +342,67 @@ function App() {
     localStorage.setItem('afterlife-compact', String(compact));
     localStorage.setItem('afterlife-groups', [...groups].join(','));
   }, [theme, appearance, compact, groups]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const handleSnapshotLink = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+      const anchor = event.target.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) return;
+
+      event.preventDefault();
+      const openedWindow = anchor.hasAttribute('download') ? null : window.open('', '_blank');
+      if (openedWindow) openedWindow.opener = null;
+      void fetch(url.pathname + url.search)
+        .then(async (response) => {
+          if (!response.ok) {
+            const data: unknown = await response.json().catch(() => undefined);
+            const code =
+              typeof data === 'object' && data !== null && 'error' in data
+                ? String((data as { error: unknown }).error)
+                : undefined;
+            throw new Error(`HTTP ${response.status}${code === undefined ? '' : `: ${code}`}`);
+          }
+          return response.blob();
+        })
+        .then((body) => {
+          const objectUrl = URL.createObjectURL(body);
+          if (anchor.hasAttribute('download')) {
+            const download = document.createElement('a');
+            download.href = objectUrl;
+            download.download =
+              anchor.download || url.pathname.split('/').at(-1) || 'snapshot-artifact';
+            document.body.append(download);
+            download.click();
+            download.remove();
+          } else if (openedWindow) {
+            openedWindow.location.href = objectUrl;
+          } else {
+            window.location.assign(objectUrl);
+          }
+          window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+          setSnapshotLinkError('');
+        })
+        .catch((error: unknown) => {
+          openedWindow?.close();
+          setSnapshotLinkError(details(error));
+        });
+    };
+    document.addEventListener('click', handleSnapshotLink);
+    return () => document.removeEventListener('click', handleSnapshotLink);
+  }, [snapshot]);
 
   useEffect(() => {
     if (isSample) return;
@@ -771,6 +843,28 @@ function App() {
               <div className="notice">
                 <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,
                 supervisor or sponsor connection.
+              </div>
+            )}
+            {snapshot && (
+              <div className="notice" role="note">
+                <strong>Read-only snapshot</strong> · FIXTURE_TEST · recorded local KILL ALL AGENTS
+                run 7b87d804, captured{' '}
+                <time dateTime={snapshot.capturedAt}>
+                  {new Date(snapshot.capturedAt).toLocaleString()}
+                </time>
+                . Live campaigns and KILL ALL AGENTS are disabled here.{' '}
+                <a href="https://github.com/ADITYADEV4145/afterlife#run-the-dashboard-locally">
+                  Run it locally
+                </a>{' '}
+                ·{' '}
+                <a href={`?view=blackout&run=${encodeURIComponent(snapshot.runId)}`}>
+                  View recovery
+                </a>
+              </div>
+            )}
+            {snapshot && snapshotLinkError && (
+              <div className="notice" role="alert">
+                <strong>Snapshot artifact unavailable.</strong> {snapshotLinkError}
               </div>
             )}
             {!isSample && loadError && (
@@ -1403,4 +1497,30 @@ function Recording({
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const root = createRoot(document.getElementById('root')!);
+
+async function mount() {
+  if (import.meta.env.VITE_AFTERLIFE_SNAPSHOT !== '1') {
+    root.render(<App />);
+    return;
+  }
+
+  try {
+    const response = await fetch('/snapshot/manifest.json');
+    if (!response.ok) throw new Error(`Manifest request failed (${response.status}).`);
+    const manifest = (await response.json()) as SnapshotManifest;
+    installSnapshotFetch(manifest);
+    root.render(<App snapshot={manifest.capture} />);
+  } catch (error) {
+    root.render(
+      <main className="content">
+        <div className="notice" role="alert">
+          <strong>Snapshot unavailable.</strong>{' '}
+          {error instanceof Error ? error.message : String(error)}
+        </div>
+      </main>
+    );
+  }
+}
+
+void mount();
