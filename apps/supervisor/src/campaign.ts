@@ -909,7 +909,9 @@ export function modelRequestsUsed(store: AfterlifeStore, campaignId: string): nu
         .length +
       store
         .listExternalOperations(runId)
-        .filter((operation) => operation.serviceName === 'tirion' && operation.executionMode === 'live')
+        .filter(
+          (operation) => operation.serviceName === 'tirion' && operation.executionMode === 'live'
+        )
         .reduce((operationTotal, operation) => {
           return operationTotal + tirionModelRequestsUsed(operation.payload);
         }, 0),

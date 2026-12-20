@@ -454,7 +454,13 @@ describe('kill_all_agents command handling', () => {
     }
     const campaign = store!.getSupervisedCampaign(campaignId)!;
     const reconciled = await reconcileOnResume(
-      { store: store!, repoRoot: '/repo', workspaceRoot: '/workspace', dbPath: ':memory:', artifactsRoot: '/artifacts' },
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+      },
       { campaign, ownerId, fencingToken, config: campaignConfigSchema.parse(campaign.configJson) }
     );
 
@@ -504,7 +510,8 @@ describe('kill_all_agents command handling', () => {
       });
     }
     const processStartTicks = readProcessStartTicks(process.pid);
-    if (processStartTicks === null) throw new Error('A live Linux process is required for this test.');
+    if (processStartTicks === null)
+      throw new Error('A live Linux process is required for this test.');
     const replacement: CampaignWorkerRecord = {
       ...target,
       id: randomUUID(),
@@ -523,7 +530,13 @@ describe('kill_all_agents command handling', () => {
     try {
       const campaign = store!.getSupervisedCampaign(campaignId)!;
       const reconciled = await reconcileOnResume(
-        { store: store!, repoRoot: '/repo', workspaceRoot: '/workspace', dbPath: ':memory:', artifactsRoot: '/artifacts' },
+        {
+          store: store!,
+          repoRoot: '/repo',
+          workspaceRoot: '/workspace',
+          dbPath: ':memory:',
+          artifactsRoot: '/artifacts',
+        },
         { campaign, ownerId, fencingToken, config: campaignConfigSchema.parse(campaign.configJson) }
       );
 
