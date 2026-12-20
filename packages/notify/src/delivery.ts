@@ -262,7 +262,13 @@ async function sendMessage(
 }
 
 function defaultEmailTransportFactory(smtpUrl: string): EmailTransport {
-  return nodemailer.createTransport(smtpTransportOptions(smtpUrl));
+  const options = smtpTransportOptions(smtpUrl);
+  return nodemailer.createTransport({
+    host: options.host,
+    port: options.port,
+    secure: true,
+    ...(options.auth === undefined ? {} : { auth: options.auth }),
+  });
 }
 
 function safeErrorCode(error: unknown): string {

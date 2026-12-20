@@ -8,7 +8,6 @@ describe('SMTP transport options', () => {
     ).toEqual({
       host: 'smtp.example.test',
       port: 465,
-      secure: true,
       auth: { user: 'user@example.test', pass: 'secret:pass' },
     });
   });

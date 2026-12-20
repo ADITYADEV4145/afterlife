@@ -16,7 +16,6 @@ export function smtpTransportOptions(smtpUrl: string) {
   return {
     host: parsed.hostname,
     port,
-    secure: true as const,
     ...(username.length === 0 && password.length === 0
       ? {}
       : { auth: { user: username, pass: password } }),
