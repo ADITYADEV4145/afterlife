@@ -131,8 +131,10 @@ export function CanonicalReport({
         <span className="eyebrow">01 · What matters</span>
         <h2 id="handover-priority">{handover.nextAction}</h2>
         <div className="dispatch-actions">
-          {report.incident && (
-            <a href={link('replay', report.incident.id, runId)}>Replay the incident</a>
+          {handover.priorityIncident && (
+            <a href={link('replay', handover.priorityIncident.id, handover.priorityIncident.runId)}>
+              Replay the incident
+            </a>
           )}
           <a href={link('verification')}>Review verification</a>
           <a href={link('dispatch')}>Open Dispatch</a>

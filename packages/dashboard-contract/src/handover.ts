@@ -52,6 +52,7 @@ export const handoverSchema = z.object({
   outcomeSources: z.array(source).min(1),
   headline: z.string(),
   nextAction: z.string(),
+  priorityIncident: source.extend({ kind: z.literal('incident') }).optional(),
   measurements: z.object({
     elapsedMs: measurement,
     activeExecutionMs: measurement,

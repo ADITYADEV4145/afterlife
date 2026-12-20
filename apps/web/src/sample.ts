@@ -242,6 +242,7 @@ const report: Report = {
     outcomeSources: [{ kind: 'incident', id: incident.id, runId }],
     headline: 'The payment outlived the checkout',
     nextAction: 'Replay the authorization failure before reviewing a candidate.',
+    priorityIncident: { kind: 'incident', id: incident.id, runId },
     measurements: {
       elapsedMs: measured(Date.parse('2026-12-19T02:05:00Z') - Date.parse(run.startedAt), [
         { kind: 'run', id: runId, runId },

@@ -683,10 +683,11 @@ export class DashboardData {
         .filter(({ verdict }) => verdict.fullyVerified === true)
         .map(({ entry }) => entry.failureFingerprint)
     );
-    const unresolved =
+    const unresolvedGroups =
       campaign?.status === 'completed'
-        ? incidentGroups.filter((entry) => !verifiedIncidents.has(entry.fingerprint)).length
+        ? incidentGroups.filter((entry) => !verifiedIncidents.has(entry.fingerprint))
         : null;
+    const unresolved = unresolvedGroups?.length ?? null;
     const accepted = [...verdicts.values()].filter(
       ({ verdict }) => verdict.candidateStatus === 'ready_for_review'
     ).length;
@@ -714,6 +715,9 @@ export class DashboardData {
       ? ((durations[middle] ?? 0) + (durations[Math.floor((durations.length - 1) / 2)] ?? 0)) / 2
       : null;
     const firstIncident = [...incidentGroups].sort(
+      (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
+    )[0];
+    const priorityIncident = unresolvedGroups?.sort(
       (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
     )[0];
     const outcome = classifyCampaign({
@@ -781,6 +785,9 @@ export class DashboardData {
         : accepted
           ? 'Review the repair candidates and their mandatory verification results.'
           : 'Review the campaign evidence and any missing verification before drawing conclusions.',
+      ...(priorityIncident && {
+        priorityIncident: { kind: 'incident', id: priorityIncident.fingerprint, runId },
+      }),
       measurements: {
         elapsedMs: measured(
           completion ? Math.max(0, Date.parse(completion) - Date.parse(start)) : null,
