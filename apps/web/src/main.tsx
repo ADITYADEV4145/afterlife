@@ -7,6 +7,7 @@ import './black-box.css';
 import './workspace.css';
 import './glass.css';
 import './brand.css';
+import './observatory.css';
 import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
@@ -39,6 +40,19 @@ const AgentTopology = lazy(() => import('./views/topology'));
 const ReplayView = lazy(() =>
   import('./views/replay').then(({ ReplayView }) => ({ default: ReplayView }))
 );
+const ParallelUniverses = lazy(() =>
+  import('./views/observatory-evidence').then(({ ParallelUniverses }) => ({
+    default: ParallelUniverses,
+  }))
+);
+const RepairHistory = lazy(() =>
+  import('./views/observatory-evidence').then(({ RepairHistory }) => ({ default: RepairHistory }))
+);
+const CampaignSurvival = lazy(() =>
+  import('./views/campaign-survival').then(({ CampaignSurvival }) => ({
+    default: CampaignSurvival,
+  }))
+);
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -56,14 +70,14 @@ const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'incidents', label: 'Incidents' },
   { id: 'campaigns', label: 'Campaigns', icon: 'clock' },
   { id: 'repairs', label: 'Repairs' },
-  { id: 'replay', label: 'Replay' },
-  { id: 'agents', label: 'Agents', icon: 'activity' },
+  { id: 'replay', label: 'Execution Replay' },
+  { id: 'agents', label: 'Agent Survival', icon: 'activity' },
   { id: 'topology', label: 'Agent Topology', icon: 'activity' },
   { id: 'experiments', label: 'Experiments' },
-  { id: 'events', label: 'Event log', icon: 'terminal' },
+  { id: 'events', label: 'Black Box', icon: 'terminal' },
   { id: 'verification', label: 'Verification', icon: 'shield' },
   { id: 'blackout', label: 'Blackout Mode' },
-  { id: 'report', label: 'Morning Report' },
+  { id: 'report', label: 'Morning Reports' },
   { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
   { id: 'integrations', label: 'Integrations', icon: 'plug' },
   { id: 'settings', label: 'Settings' },
@@ -84,6 +98,23 @@ const navigationShortcuts: Record<string, string> = {
 };
 const details = (error: unknown) =>
   error instanceof Error ? error.message : 'The request failed.';
+
+function LocalClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <time className="workspace-clock" dateTime={now.toISOString()}>
+      {now.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      })}
+    </time>
+  );
+}
 const emptyData = (run: Run): Data => ({
   run,
   events: [],
@@ -544,7 +575,7 @@ function App() {
               >
                 <Icon name="menu" />
               </button>
-              <div className="topbar-context">
+              <div className="topbar-context" aria-label="Workspace breadcrumb">
                 {project?.name ?? 'Workspace'} /{' '}
                 <strong>
                   {view === 'incident'
@@ -598,6 +629,59 @@ function App() {
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
+          <div className="observatory-context row">
+            {!isSample && !!index?.projects.length && (
+              <label>
+                Repository{' '}
+                <select
+                  value={projectId ?? ''}
+                  onChange={(event) => {
+                    window.location.assign(
+                      '?' + new URLSearchParams({ view: 'overview', project: event.target.value })
+                    );
+                  }}
+                >
+                  {index.projects.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Campaign{' '}
+              <select
+                value={run?.id ?? ''}
+                disabled={isSample || !index?.runs.length}
+                onChange={(event) => {
+                  window.location.assign(
+                    link(
+                      view === 'incident' ? 'incidents' : (view ?? 'overview'),
+                      undefined,
+                      event.target.value
+                    )
+                  );
+                }}
+              >
+                {isSample ? (
+                  <option value={sample.run.id}>Sample checkout</option>
+                ) : (
+                  <>
+                    {!run && <option value="">No campaign selected</option>}
+                    {index?.runs
+                      .filter((item) => item.projectId === projectId)
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.status} · {item.mode.toUpperCase()} · {item.id}
+                        </option>
+                      ))}
+                  </>
+                )}
+              </select>
+            </label>
+            <LocalClock />
+          </div>
           <main id="content" className="content" data-recorder-view={view} ref={content}>
             {isSample && (
               <div className="notice">
@@ -711,7 +795,14 @@ function App() {
                   </Empty>
                 ) : (
                   <>
-                    <Activity compact events={data.events} artifact={artifact} />
+                    <Activity
+                      key={run?.id}
+                      compact
+                      events={data.events}
+                      artifact={artifact}
+                      startedAt={run?.startedAt}
+                      initialId={eventId}
+                    />
                     <Attention
                       incidents={data.incidents}
                       experiments={data.experiments}
@@ -769,11 +860,17 @@ function App() {
               <>
                 <header className="page-head">
                   <div>
-                    <h1>Event log</h1>
+                    <h1>Black Box</h1>
                     <p>Inspect the retained evidence stream and export a sanitized event index.</p>
                   </div>
                 </header>
-                <Activity events={data?.events ?? []} initialId={incidentId} artifact={artifact} />
+                <Activity
+                  key={run?.id}
+                  events={data?.events ?? []}
+                  initialId={eventId ?? incidentId}
+                  artifact={artifact}
+                  startedAt={run?.startedAt}
+                />
               </>
             )}
             {(view === 'incidents' || view === 'incident') && (
@@ -787,13 +884,25 @@ function App() {
               />
             )}
             {(view === 'repairs' || view === 'verification') && (
-              <Repairs
-                candidates={data?.candidates ?? []}
-                selectedId={incidentId}
-                link={link}
-                artifact={artifact}
-                readArtifact={readArtifact}
-              />
+              <>
+                {view === 'repairs' && run && (
+                  <Suspense fallback={<p role="status">Loading repair history view…</p>}>
+                    <RepairHistory key={run.id} id={run.id} isSample={isSample} />
+                  </Suspense>
+                )}
+                <Repairs
+                  candidates={data?.candidates ?? []}
+                  selectedId={incidentId}
+                  link={link}
+                  artifact={artifact}
+                  readArtifact={readArtifact}
+                />
+              </>
+            )}
+            {view === 'replay' && run && (
+              <Suspense fallback={<p role="status">Loading universe comparison…</p>}>
+                <ParallelUniverses key={run.id} id={run.id} isSample={isSample} />
+              </Suspense>
             )}
             {view === 'replay' &&
               (run && incident ? (
@@ -838,12 +947,20 @@ function App() {
               </Suspense>
             )}
             {view === 'agents' && (
-              <Agents
-                run={run}
-                supervisor={data?.supervisor ?? null}
-                selectedId={incidentId}
-                link={link}
-              />
+              <>
+                <Suspense fallback={<p role="status">Loading campaign controls…</p>}>
+                  <CampaignSurvival
+                    key={String(!isSample && !!index?.health.localDemoEnabled)}
+                    enabled={!isSample && index?.health.localDemoEnabled === true}
+                  />
+                </Suspense>
+                <Agents
+                  run={run}
+                  supervisor={data?.supervisor ?? null}
+                  selectedId={incidentId}
+                  link={link}
+                />
+              </>
             )}
             {view === 'integrations' && <Integrations run={run} sample={isSample} link={link} />}
             {view === 'dispatch' && (

@@ -46,6 +46,7 @@ for (const viewport of [
   { width: 390, height: 844 },
 ]) {
   test(`persisted fixture dashboard at ${viewport.width}px`, async ({ page, request }) => {
+    test.setTimeout(90000);
     const response = await request.get('/api/v1/runs');
     expect(response.ok()).toBe(true);
     const { items } = listOf(runSchema).parse(await response.json());
@@ -73,6 +74,7 @@ for (const viewport of [
     await page.addInitScript(() => localStorage.setItem('afterlife-theme', 'dark'));
     const views = [
       ['overview', 'Mission control', campaign.id],
+      ['campaigns', 'Campaigns', campaign.id],
       ['incidents', 'Incidents', campaign.id],
       ['incident', incident.title, campaign.id, incident.id],
       ['replay', incident.title, campaign.id, incident.id],
@@ -80,7 +82,10 @@ for (const viewport of [
       ['agents', 'Agents', campaign.id],
       ['topology', 'Agent Topology', campaign.id],
       ['experiments', 'Experiments Matrix', campaign.id],
+      ['events', 'Black Box', campaign.id],
       ['report', 'Checkout campaign evidence', campaign.id],
+      ['dispatch', 'Dispatch & Social Feeds', campaign.id],
+      ['settings', 'Settings', campaign.id],
       ['blackout', 'Blackout Mode', campaign.id],
     ] as const;
     for (const [view, heading, run, id] of views) {
@@ -145,13 +150,7 @@ for (const viewport of [
         await expect(page.locator('.worker-stages')).toHaveCount(0);
       }
       const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
-      if (
-        output &&
-        (viewport.width === 1440
-          ? ['overview', 'experiments', 'incidents', 'repairs', 'report', 'blackout'].includes(view)
-          : view === 'overview')
-      )
-        await captureThemes(page, output, `${view}-${viewport.width}`);
+      if (output) await captureThemes(page, output, `${view}-${viewport.width}`);
     }
   });
 

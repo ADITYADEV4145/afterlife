@@ -41,7 +41,7 @@ export class ApiError extends Error {
   }
 }
 
-async function handleResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+export async function handleResponse<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
   if (!response.ok) {
     let errorData: unknown;
     try {

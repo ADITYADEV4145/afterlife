@@ -396,14 +396,67 @@ export function Incidents({
   fullPage?: boolean;
   events: RunEvent[];
 }) {
-  const [query, setQuery] = useState('');
-  const [severity, setSeverity] = useState('');
+  const [query, setQuery] = useState(
+    () => new URLSearchParams(window.location.search).get('q') ?? ''
+  );
+  const [severity, setSeverity] = useState(
+    () => new URLSearchParams(window.location.search).get('severity') ?? ''
+  );
+  const [certainty, setCertainty] = useState(
+    () => new URLSearchParams(window.location.search).get('certainty') ?? ''
+  );
+  const [feedback, setFeedback] = useState('');
+  const evidenceStatus = (item: Incident) => (item.violationCount ? 'Confirmed' : 'Not confirmed');
+  const filters = { q: query, severity, certainty };
+  function withFilters(href: string, data = filters) {
+    const url = new URL(href, window.location.href);
+    for (const [key, value] of Object.entries(data)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    return url.search;
+  }
+  function updateFilter(key: keyof typeof filters, value: string) {
+    const next = { ...filters, [key]: value };
+    setQuery(next.q);
+    setSeverity(next.severity);
+    setCertainty(next.certainty);
+    window.history.replaceState({}, '', withFilters(window.location.href, next));
+  }
+  function savedFilter(restore: boolean) {
+    try {
+      if (!restore) {
+        localStorage.setItem('afterlife-incident-filters', withFilters('?'));
+        setFeedback('Incident filters saved.');
+      } else {
+        const previous = localStorage.getItem('afterlife-incident-filters');
+        if (!previous) {
+          setFeedback('No incident filters saved.');
+          return;
+        }
+        const saved = new URLSearchParams(previous);
+        const next = {
+          q: saved.get('q') ?? '',
+          severity: saved.get('severity') ?? '',
+          certainty: saved.get('certainty') ?? '',
+        };
+        setQuery(next.q);
+        setSeverity(next.severity);
+        setCertainty(next.certainty);
+        window.history.replaceState({}, '', withFilters(window.location.href, next));
+        setFeedback('Saved filters applied.');
+      }
+    } catch {
+      setFeedback('Saved filters are unavailable.');
+    }
+  }
   const [sort, setSort] = useState<'title' | 'severity'>('title');
   const [descending, setDescending] = useState(false);
   const visible = incidents
     .filter(
       (item) =>
         (!severity || item.severity === severity) &&
+        (!certainty || evidenceStatus(item) === certainty) &&
         `${item.title} ${item.invariant} ${item.fingerprint}`
           .toLowerCase()
           .includes(query.trim().toLowerCase())
@@ -424,7 +477,7 @@ export function Incidents({
   return (
     <div className="stack incident-explorer">
       {fullPage ? (
-        <a className="incident-back" href={link('incidents', selected?.id)}>
+        <a className="incident-back" href={withFilters(link('incidents', selected?.id))}>
           ← Back to incidents
         </a>
       ) : (
@@ -452,12 +505,15 @@ export function Incidents({
                     type="search"
                     placeholder="Search title, invariant, fingerprint"
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={(event) => updateFilter('q', event.target.value)}
                   />
                 </label>
                 <label className="filter-field">
                   Severity
-                  <select value={severity} onChange={(event) => setSeverity(event.target.value)}>
+                  <select
+                    value={severity}
+                    onChange={(event) => updateFilter('severity', event.target.value)}
+                  >
                     <option value="">All severities</option>
                     {[...new Set(incidents.map((item) => item.severity))]
                       .sort((left, right) => left.localeCompare(right))
@@ -466,6 +522,19 @@ export function Incidents({
                       ))}
                   </select>
                 </label>
+                <label className="filter-field">
+                  Evidence status
+                  <select
+                    value={certainty}
+                    onChange={(event) => updateFilter('certainty', event.target.value)}
+                  >
+                    <option value="">All evidence statuses</option>
+                    <option>Confirmed</option>
+                    <option>Not confirmed</option>
+                  </select>
+                </label>
+                <button onClick={() => savedFilter(false)}>Save filters</button>
+                <button onClick={() => savedFilter(true)}>Restore filters</button>
               </div>
               <div className="table-scroll incident-table">
                 <table aria-label="Recorded incidents">
@@ -495,7 +564,7 @@ export function Incidents({
                         <td>
                           <a
                             data-evidence-row
-                            href={link('incidents', item.id)}
+                            href={withFilters(link('incidents', item.id))}
                             onKeyDown={navigateEvidenceRows}
                             aria-current={item.id === selected?.id || undefined}
                           >
@@ -547,6 +616,24 @@ export function Incidents({
                   <section>
                     <h3>Reproduction</h3>
                     <p>{selected.reproduction}</p>
+                    {selected.experimentId &&
+                      /^[a-z0-9_-]+$/i.test(selected.experimentId) &&
+                      !new URLSearchParams(window.location.search).has('sample') && (
+                        <button
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                'npm run dev -- replay ' + selected.experimentId + ' --execute'
+                              );
+                              setFeedback('Reproduction command copied.');
+                            } catch {
+                              setFeedback('Clipboard unavailable.');
+                            }
+                          }}
+                        >
+                          Copy reproduction command
+                        </button>
+                      )}
                   </section>
                 </div>
                 {fullPage && <RecordedActivity events={events} link={link} incidentContext />}
@@ -554,6 +641,10 @@ export function Incidents({
               <aside className="issue-properties" aria-label="Incident properties">
                 {fullPage && <h2>Properties</h2>}
                 <dl className="incident-meta">
+                  <div>
+                    <dt>Evidence status</dt>
+                    <dd>{evidenceStatus(selected)}</dd>
+                  </div>
                   {fullPage && (
                     <div>
                       <dt>Severity</dt>
@@ -609,13 +700,16 @@ export function Incidents({
                     <Icon name="play" size={14} />
                     Open recorded replay
                   </a>
-                  {!fullPage && <a href={link('incident', selected.id)}>Open full incident</a>}
+                  {!fullPage && (
+                    <a href={withFilters(link('incident', selected.id))}>Open full incident</a>
+                  )}
                 </footer>
               </aside>
             </article>
           )}
         </div>
       )}
+      {feedback && <p role="status">{feedback}</p>}
     </div>
   );
 }

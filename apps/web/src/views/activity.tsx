@@ -19,15 +19,17 @@ export function Activity({
   compact = false,
   initialId,
   artifact,
+  startedAt,
 }: {
   events: RunEvent[];
   compact?: boolean;
   initialId?: string | null;
   artifact?: (id: string) => string | undefined;
+  startedAt?: string;
 }) {
   const [query, setQuery] = useState('');
   const [agent, setAgent] = useState('');
-  const [range, setRange] = useState(50);
+  const [range, setRange] = useState(compact ? 50 : 0);
   const [zoom, setZoom] = useState(1);
   const [frozen, setFrozen] = useState<RunEvent[] | null>(null);
   const [selection, setSelection] = useState(initialId ?? '');
@@ -49,11 +51,14 @@ export function Activity({
                 .toLowerCase()
                 .includes(query.toLowerCase()))
         )
-        .slice(-range),
-    [source, query, agent, range]
+        .slice(brush || !range ? 0 : -range),
+    [source, query, agent, range, brush]
   );
   const visible = brush
-    ? filtered.filter((event) => event.sequence >= brush[0] && event.sequence <= brush[1])
+    ? filtered.filter(
+        (event) =>
+          Date.parse(event.timestamp) >= brush[0] && Date.parse(event.timestamp) <= brush[1]
+      )
     : filtered;
   const selected = source.find((event) => event.id === selection);
   const virtual = useVirtualizer({
@@ -63,22 +68,32 @@ export function Activity({
     getItemKey: (index) => visible[visible.length - index - 1].id,
   });
   const markers = visible.slice(-150);
-  const first = markers[0]?.sequence ?? 0;
-  const last = markers.at(-1)?.sequence ?? first;
-  const position = (sequence: number) =>
-    3 + 94 * (last === first ? 0.5 : (sequence - first) / (last - first));
-  const gaps: [number, number][] = [];
-  let interruption: number | undefined;
-  for (const event of markers) {
-    if (event.kind === 'application_interrupted') interruption ??= event.sequence;
-    if (event.kind === 'application_recovered' && interruption != null) {
-      gaps.push([interruption, event.sequence]);
-      interruption = undefined;
+  const time = (event: RunEvent) => Date.parse(event.timestamp);
+  const first = brush?.[0] ?? (markers.length ? Math.min(...markers.map(time)) : 0);
+  const last = brush?.[1] ?? (markers.length ? Math.max(...markers.map(time)) : first);
+  const origin = Date.parse(startedAt ?? source[0]?.timestamp ?? '');
+  const elapsed = (point: number) => `${((point - origin) / 1000).toFixed(2)} s`;
+  const position = (point: number) =>
+    3 + 94 * (last === first ? 0.5 : (point - first) / (last - first));
+  const gaps = useMemo(() => {
+    const result: [number, number][] = [];
+    let interruption: number | undefined;
+    for (const event of source) {
+      const point = Date.parse(event.timestamp);
+      if (['application_interrupted', 'fixture_process_interrupted'].includes(event.kind))
+        interruption ??= point;
+      if (event.kind === 'application_recovered' && interruption != null) {
+        if (point >= first && interruption <= last)
+          result.push([Math.max(first, interruption), Math.min(point, last)]);
+        interruption = undefined;
+      }
     }
-  }
-  if (interruption != null) gaps.push([interruption, last + 1]);
+    if (interruption != null && interruption <= last)
+      result.push([Math.max(first, interruption), last]);
+    return result;
+  }, [source, first, last]);
   useEffect(() => {
-    if (!frozen && track.current) {
+    if (!frozen && !brush && track.current) {
       track.current.scrollTo({
         left: track.current.scrollWidth,
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -86,14 +101,33 @@ export function Activity({
           : 'smooth',
       });
     }
-  }, [events, frozen]);
+  }, [events, frozen, brush]);
+  function select(id: string) {
+    setSelection(id);
+    setCopyState('');
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('event', id);
+    else url.searchParams.delete('event');
+    window.history.replaceState({}, '', url);
+  }
   function jump() {
     const incidents = visible.filter((event) => event.kind === 'invariant_violated');
     const previous = incidents
       .filter((event) => !selected || event.sequence < selected.sequence)
       .at(-1);
-    setSelection((previous ?? incidents.at(-1))?.id ?? '');
+    select((previous ?? incidents.at(-1))?.id ?? '');
   }
+  const related = selected
+    ? source.filter(
+        (event) =>
+          event.id === selected.id ||
+          (selected.operationId && event.operationId === selected.operationId) ||
+          (selected.traceId && event.traceId === selected.traceId) ||
+          (selected.evidence && event.evidence === selected.evidence) ||
+          (selected.recoveryReceiptId && event.recoveryReceiptId === selected.recoveryReceiptId)
+      )
+    : [];
+  const relatedIndex = related.findIndex((event) => event.id === selected?.id);
   function exportIndex() {
     const url = URL.createObjectURL(
       new Blob(
@@ -114,11 +148,18 @@ export function Activity({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return (
-    <section className="activity panel" aria-labelledby="activity-title">
+    <section
+      className={`activity panel${compact ? ' compact-signal' : ''}`}
+      aria-labelledby="activity-title"
+    >
       <header className="activity-heading">
         <div>
           <h2 id="activity-title">{compact ? 'Execution timeline' : 'Recorded events'}</h2>
-          <p>Ordered by persisted sequence. Markers are observations, not inferred durations.</p>
+          <p>
+            {compact
+              ? 'Execution Signal · elapsed campaign time. Markers show retained observations.'
+              : 'Ordered by persisted sequence. Markers are observations, not inferred durations.'}
+          </p>
         </div>
         <span className="signal-label">
           <Icon name="activity" /> {source.length} retained
@@ -159,7 +200,7 @@ export function Activity({
           <option value="25">Last 25</option>
           <option value="50">Last 50</option>
           <option value="150">Last 150</option>
-          <option value="5000">All retained</option>
+          <option value="0">All retained</option>
         </select>
         <button disabled={!source.length} onClick={() => setFrozen(frozen ? null : events)}>
           {frozen ? 'Follow latest' : 'Pause updates'}
@@ -175,8 +216,37 @@ export function Activity({
         <div className="timeline-view">
           <div className="timeline-tools">
             <span>
-              Sequence #{first}–{last} {brush ? '· Selected interval' : ''}
+              Elapsed {elapsed(first)}–{elapsed(last)} {brush ? '· Selected interval' : ''}
             </span>
+            <details className="elapsed-range">
+              <summary>Set elapsed range</summary>
+              <label>
+                Start (seconds){' '}
+                <input
+                  type="number"
+                  step="0.001"
+                  key={`start-${first}`}
+                  defaultValue={(first - origin) / 1000}
+                  onBlur={(event) => {
+                    const point = origin + event.currentTarget.valueAsNumber * 1000;
+                    if (Number.isFinite(point) && point <= last) setBrush([point, last]);
+                  }}
+                />
+              </label>
+              <label>
+                End (seconds){' '}
+                <input
+                  type="number"
+                  step="0.001"
+                  key={`end-${last}`}
+                  defaultValue={(last - origin) / 1000}
+                  onBlur={(event) => {
+                    const point = origin + event.currentTarget.valueAsNumber * 1000;
+                    if (Number.isFinite(point) && point >= first) setBrush([first, point]);
+                  }}
+                />
+              </label>
+            </details>
             <button
               aria-label="Zoom out timeline"
               disabled={zoom === 1}
@@ -207,8 +277,19 @@ export function Activity({
             aria-label="Execution timeline lanes"
           >
             <div style={{ width: `${zoom * 100}%` }}>
-              {[...new Set(markers.map(lane))].map((name) => (
-                <div key={name} className="timeline-lane">
+              {[
+                ...new Set([
+                  ...(compact
+                    ? ['Application', 'ATLAS', 'CHAOS', 'PHOENIX', 'ARGUS', 'Verification']
+                    : []),
+                  ...markers.map(lane),
+                ]),
+              ].map((name) => (
+                <div
+                  key={name}
+                  className="timeline-lane"
+                  data-observed={markers.some((event) => lane(event) === name)}
+                >
                   <strong>{name}</strong>
                   <div
                     className="timeline-track"
@@ -250,10 +331,10 @@ export function Activity({
                           }}
                         />
                       ))}
-                    {selected && selected.sequence >= first && selected.sequence <= last && (
+                    {selected && time(selected) >= first && time(selected) <= last && (
                       <span
                         className="timeline-playhead"
-                        style={{ left: `${position(selected.sequence)}%` }}
+                        style={{ left: `${position(time(selected))}%` }}
                       />
                     )}
                     {markers
@@ -263,11 +344,11 @@ export function Activity({
                           key={event.id}
                           className="timeline-marker"
                           data-tone={eventTone(event)}
-                          style={{ left: `${position(event.sequence)}%` }}
+                          style={{ left: `${position(time(event))}%` }}
                           aria-pressed={selection === event.id}
                           title={`#${event.sequence} · ${event.title} · ${event.timestamp}`}
                           aria-label={`#${event.sequence} ${event.title}`}
-                          onClick={() => setSelection(event.id)}
+                          onClick={() => select(event.id)}
                         />
                       ))}
                   </div>
@@ -277,16 +358,16 @@ export function Activity({
           </div>
         </div>
       ) : (
-        <Empty
-          title="No matching events"
-          description="Clear filters or select a campaign with recorded events."
-        />
+        <Empty title="No matching events">
+          Clear filters or select a campaign with recorded events.{' '}
+          {brush && <button onClick={() => setBrush(null)}>Clear selected interval</button>}
+        </Empty>
       )}
       {selected && (
         <aside className="event-inspector" aria-label="Event details">
           <div className="row">
             <h3>{selected.title}</h3>
-            <button onClick={() => setSelection('')}>Close event</button>
+            <button onClick={() => select('')}>Close event</button>
           </div>
           <p>
             #{selected.sequence} · {lane(selected)} ·{' '}
@@ -302,11 +383,44 @@ export function Activity({
             <dt>Trace</dt>
             <dd>{selected.traceId ?? 'Not reported'}</dd>
           </dl>
+          {!compact && (
+            <>
+              <details>
+                <summary>Redacted event JSON</summary>
+                <pre>
+                  {JSON.stringify(
+                    {
+                      sequence: selected.sequence,
+                      timestamp: selected.timestamp,
+                      agent: selected.agent,
+                      kind: selected.kind,
+                    },
+                    null,
+                    2
+                  )}
+                </pre>
+              </details>
+              <div className="row">
+                <button
+                  disabled={relatedIndex <= 0}
+                  onClick={() => select(related[relatedIndex - 1].id)}
+                >
+                  Previous related event
+                </button>
+                <button
+                  disabled={relatedIndex >= related.length - 1}
+                  onClick={() => select(related[relatedIndex + 1].id)}
+                >
+                  Next related event
+                </button>
+              </div>
+            </>
+          )}
           <div className="row">
             <button
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(selected.id);
+                  await navigator.clipboard.writeText(window.location.href);
                   setCopyState('Reference copied');
                 } catch {
                   setCopyState('Clipboard unavailable');
@@ -324,6 +438,39 @@ export function Activity({
           </div>
         </aside>
       )}
+      {compact && visible.length > 0 && (
+        <details>
+          <summary>Execution history (text)</summary>
+          <ol>
+            {visible.slice(-150).map((event) => (
+              <li key={event.id}>
+                <button onClick={() => select(event.id)}>{event.title}</button> · {lane(event)} ·{' '}
+                <time dateTime={event.timestamp}>{event.timestamp}</time> ·{' '}
+                {event.evidence ?? event.recoveryReceiptId ?? 'No artifact or receipt recorded'}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {compact && visible.length > 0 && (
+        <details className="execution-recent">
+          <summary>Latest retained activity</summary>
+          <ul>
+            {visible
+              .slice(-3)
+              .reverse()
+              .map((event) => (
+                <li key={event.id}>
+                  <button onClick={() => select(event.id)}>{event.title}</button> · {lane(event)} ·{' '}
+                  <time dateTime={event.timestamp} title={event.timestamp}>
+                    {event.timestamp.slice(11, 19)} UTC
+                  </time>{' '}
+                  · {event.evidence ?? event.recoveryReceiptId ?? 'No artifact recorded'}
+                </li>
+              ))}
+          </ul>
+        </details>
+      )}
       {!compact && (
         <>
           <div className="event-index" ref={scroll} role="region" aria-label="Text event history">
@@ -332,7 +479,7 @@ export function Activity({
                 const event = visible[visible.length - 1 - index];
                 return (
                   <li key={key} style={{ position: 'absolute', insetInline: 0, top: start }}>
-                    <button onClick={() => setSelection(event.id)}>
+                    <button onClick={() => select(event.id)}>
                       <span>#{event.sequence}</span>
                       <strong>{event.title}</strong>
                       <time dateTime={event.timestamp}>{event.timestamp.slice(11, 19)}</time>

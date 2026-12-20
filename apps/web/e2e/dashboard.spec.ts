@@ -203,7 +203,7 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
       fullPage: true,
     });
   }
-  await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
+  await page.getByRole('link', { name: 'Morning Reports', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
   ).toBeVisible();
@@ -329,6 +329,38 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Control plane readiness' })).toBeVisible();
   await expect(page.getByText('Not enabled', { exact: true })).toBeVisible();
+});
+
+test('Observatory compares sample states and deep links to retained event evidence', async ({
+  page,
+}) => {
+  await page.goto('/?sample=1&view=replay');
+  const comparison = page.getByRole('region', { name: 'Parallel Universes' });
+  await expect(
+    comparison.getByRole('heading', { name: 'Parallel Universes · SAMPLE' })
+  ).toBeVisible();
+  await comparison.getByRole('button', { name: 'First divergence' }).click();
+  await expect(comparison.getByText('First observed divergence:')).toBeVisible();
+  await expect(comparison.getByText('Order present after recovery', { exact: true })).toBeVisible();
+  await page.goto('/?sample=1&view=events&event=sample-recovered');
+  const details = page.getByRole('complementary', { name: 'Event details' });
+  await expect(details.getByRole('heading', { name: 'Application restarted' })).toBeVisible();
+  await details.getByText('Redacted event JSON').click();
+  await expect(details.locator('pre')).toContainText('application_recovered');
+  await page.goto('/?sample=1&view=agents');
+  await expect(page.getByRole('button', { name: 'KILL ALL AGENTS' })).toHaveCount(0);
+});
+
+test('incident filters survive reload and can be restored locally', async ({ page }) => {
+  await page.goto('/?sample=1&view=incidents');
+  const filter = page.getByRole('searchbox', { name: 'Find incident' });
+  await filter.fill('authorization');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await page.reload();
+  await expect(filter).toHaveValue('authorization');
+  await filter.fill('');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('authorization');
 });
 
 test('incident rows support j/k focus and Enter without capturing the search field', async ({
@@ -490,7 +522,7 @@ for (const [size, width, height] of [
       ['settings', 'Settings'],
       ['campaigns', 'Campaigns'],
       ['agents', 'Agents'],
-      ['events', 'Event log'],
+      ['events', 'Black Box'],
       ['verification', 'Repairs'],
       ['integrations', 'Integrations'],
     ] as const) {
