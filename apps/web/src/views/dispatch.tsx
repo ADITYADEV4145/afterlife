@@ -18,7 +18,12 @@ import {
 import { Empty, Panel } from '../ui';
 import type { DispatchProps } from '../api/dispatch';
 import { DispatchShares } from './dispatch-share';
-import { BrowserNotifications, useReportNotification, VoiceBriefing } from './dispatch-local';
+import {
+  BrowserNotifications,
+  savedNotificationPreference,
+  useReportNotification,
+  VoiceBriefing,
+} from './dispatch-local';
 
 const channels = [
   {
@@ -145,7 +150,8 @@ function DispatchWorkspace({
   const [preferences, setPreferences] = useState(savedPreferences);
   const [status, setStatus] = useState('');
   const [showPayload, setShowPayload] = useState(false);
-  useReportNotification(report, setStatus);
+  const [notifications, setNotifications] = useState(savedNotificationPreference);
+  useReportNotification(report, notifications, setStatus);
   const channel = channels[channelIndex] ?? channels[0];
   const privacy = channel.name === 'Report images' ? 'PUBLIC' : preferences.privacy;
   const message = channelMessage(channel.id, handoverText(report, privacy));
@@ -383,7 +389,13 @@ function DispatchWorkspace({
                 >
                   Run send test (preview only)
                 </button>
-                {channel.id === 'browser' && <BrowserNotifications onStatus={setStatus} />}
+                {channel.id === 'browser' && (
+                  <BrowserNotifications
+                    enabled={notifications}
+                    setEnabled={setNotifications}
+                    onStatus={setStatus}
+                  />
+                )}
               </div>
               {channel.id === 'voice' && (
                 <VoiceBriefing

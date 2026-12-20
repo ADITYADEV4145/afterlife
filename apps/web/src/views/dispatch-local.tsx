@@ -24,32 +24,52 @@ function notify(tag: string) {
   return false;
 }
 
-export function useReportNotification(report: Handover, onStatus: (message: string) => void) {
+export function savedNotificationPreference() {
+  try {
+    return localStorage.getItem(notificationPreference) === 'enabled';
+  } catch {
+    return false;
+  }
+}
+
+export function useReportNotification(
+  report: Handover,
+  enabled: boolean,
+  onStatus: (message: string) => void
+) {
+  const delivered = useRef(new Set<string>());
   useEffect(() => {
-    if (report.source !== 'LIVE' || !report.completion) return;
+    if (
+      !enabled ||
+      report.source !== 'LIVE' ||
+      !report.completion ||
+      delivered.current.has(report.id)
+    )
+      return;
+    delivered.current.add(report.id);
     try {
-      if (localStorage.getItem(notificationPreference) !== 'enabled') return;
       const key = 'afterlife.dispatch.browser.last';
       const seen = new Set<string>(JSON.parse(localStorage.getItem(key) ?? '[]'));
       if (seen.has(report.id)) return;
       seen.add(report.id);
       localStorage.setItem(key, JSON.stringify([...seen].slice(-100)));
-      if (!notify('afterlife-morning-report'))
-        onStatus('In-app notification: Your morning handover is ready.');
     } catch {
       /* Without local storage there is no cross-refresh deduplication. */
     }
-  }, [report.id, report.source, report.completion, onStatus]);
+    if (!notify('afterlife-morning-report'))
+      onStatus('In-app notification: Your morning handover is ready.');
+  }, [report.id, report.source, report.completion, enabled, onStatus]);
 }
 
-export function BrowserNotifications({ onStatus }: { onStatus: (message: string) => void }) {
-  const [enabled, setEnabled] = useState(() => {
-    try {
-      return localStorage.getItem(notificationPreference) === 'enabled';
-    } catch {
-      return false;
-    }
-  });
+export function BrowserNotifications({
+  enabled,
+  setEnabled,
+  onStatus,
+}: {
+  enabled: boolean;
+  setEnabled: (enabled: boolean) => void;
+  onStatus: (message: string) => void;
+}) {
   function save(next: boolean) {
     setEnabled(next);
     try {
@@ -76,7 +96,8 @@ export function BrowserNotifications({ onStatus }: { onStatus: (message: string)
     } catch {
       /* Fall back to the in-app status. */
     }
-    onStatus('Browser permission unavailable. Notifications can still be previewed here.');
+    save(true);
+    onStatus('Browser permission unavailable. In-app report alerts are enabled.');
   }
   function preview() {
     if (enabled && notify('afterlife-preview')) {

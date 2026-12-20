@@ -293,7 +293,8 @@ test('Dispatch uses an in-app notification without opting in, and offers a local
   const channel = page.getByRole('combobox', { name: 'Channel', exact: true });
   await channel.selectOption('Browser notifications');
   await page.getByRole('button', { name: 'Enable browser notifications' }).click();
-  await expect(page.getByText(/Browser permission unavailable/)).toBeVisible();
+  await expect(page.getByText(/In-app report alerts are enabled/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Disable browser notifications' })).toBeVisible();
   await page.getByRole('button', { name: 'Preview notification' }).click();
   await expect(page.getByText(/In-app notification:/)).toBeVisible();
   await channel.selectOption('Voice briefing');
@@ -301,6 +302,15 @@ test('Dispatch uses an in-app notification without opting in, and offers a local
   await expect(page.getByText(/This concludes the morning handover/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Generate cloud audio' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create share link' })).toBeDisabled();
+  await page.route('**/morning-report', async (route) => {
+    const upstream = await route.fetch();
+    const report = await upstream.json();
+    await route.fulfill({ json: { ...report, handover: { ...report.handover, source: 'LIVE' } } });
+  });
+  await page.goto('/?view=dispatch');
+  await expect(
+    page.getByText('In-app notification: Your morning handover is ready.')
+  ).toBeVisible();
 });
 
 test('contract server drives fixture mode, recorded replay, and read-only settings', async ({
