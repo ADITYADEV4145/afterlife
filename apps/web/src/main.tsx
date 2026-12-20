@@ -47,7 +47,7 @@ const ParallelUniverses = lazy(() =>
     default: ParallelUniverses,
   }))
 );
-const RepairHistory = lazy(() =>
+const RepairHistoryPanel = lazy(() =>
   import('./views/observatory-evidence').then(({ RepairHistory }) => ({ default: RepairHistory }))
 );
 const CampaignSurvival = lazy(() =>
@@ -902,7 +902,7 @@ function App() {
               <>
                 {view === 'repairs' && run && (
                   <Suspense fallback={<p role="status">Loading repair history view…</p>}>
-                    <RepairHistory
+                    <RepairHistoryPanel
                       key={run.id}
                       history={data?.repairHistory ?? null}
                       isSample={isSample}
