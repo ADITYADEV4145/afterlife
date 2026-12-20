@@ -592,3 +592,8 @@
     border-radius: 20px;
   }
 }
+.shift-links {
+  display: flex;
+  justify-self: end;
+  gap: 10px;
+}

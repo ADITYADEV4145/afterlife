@@ -9,6 +9,8 @@ import {
 } from './night-shift-motion';
 import './night-shift-stage.css';
 
+const dashboard = 'https://afterlife-observatory.netlify.app/?sample=1&view=overview';
+
 const fixedStage =
   '(min-width: 761px) and (min-height: 581px) and (prefers-reduced-motion: no-preference)';
 const tabs = [
@@ -295,9 +297,14 @@ export function NightShiftStage({
                 </a>
               ))}
             </div>
-            <a className="shift-source" href={repo}>
-              GitHub ↗
-            </a>
+            <span className="shift-links">
+              <a className="shift-source" href={dashboard}>
+                Dashboard ↗
+              </a>
+              <a className="shift-source" href={repo}>
+                GitHub ↗
+              </a>
+            </span>
           </nav>
           <section className="shift-hero" style={motion.hero} aria-labelledby="shift-title">
             <div className="shift-scene" style={motion.scene}>
