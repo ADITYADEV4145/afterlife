@@ -198,10 +198,10 @@ describe('AfterlifeStore & Migration Core', () => {
         channelId: failedInput.channelId,
         reportDigest: failedInput.reportDigest,
         status: 'failed',
-        errorCode: 'http_503',
+        errorCode: 'status_503',
         updatedAt: validTimestamp,
       })
-    ).toMatchObject({ status: 'failed', errorCode: 'http_503' });
+    ).toMatchObject({ status: 'failed', errorCode: 'status_503' });
     expect(store.beginNotificationDelivery(failedInput).disposition).toBe('failed');
 
     const staleInput = {

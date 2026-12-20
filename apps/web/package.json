@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "test:browser:real": "playwright test --config playwright.real.config.ts",
+    "browsers:install": "playwright install --with-deps chromium",
     "build": "tsc && vite build"
   },
   "dependencies": {
