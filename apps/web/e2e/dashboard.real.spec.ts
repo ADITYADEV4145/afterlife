@@ -6,6 +6,7 @@ import {
   runSchema,
   incidentSchema,
   candidateSchema,
+  experimentSchema,
   receiptSchema,
   campaignExportSchema,
   campaignKillPreviewSchema,
@@ -202,9 +203,23 @@ for (const viewport of [
     expect(receipt.skippedSteps?.length).toBeGreaterThan(0);
     expect(receipt.reexecutedSteps?.length).toBeGreaterThan(0);
     for (const step of receipt.skippedSteps ?? [])
-      await expect(card.getByText(step, { exact: true })).toBeVisible();
+      if (/^[a-f0-9]{64}$/i.test(step)) {
+        await expect(card.getByText(step.slice(0, 12), { exact: true })).toHaveAttribute(
+          'title',
+          step
+        );
+      } else {
+        await expect(card.getByText(step, { exact: true })).toBeVisible();
+      }
     for (const step of receipt.reexecutedSteps ?? [])
-      await expect(card.getByText(step, { exact: true })).toBeVisible();
+      if (/^[a-f0-9]{64}$/i.test(step)) {
+        await expect(card.getByText(step.slice(0, 12), { exact: true })).toHaveAttribute(
+          'title',
+          step
+        );
+      } else {
+        await expect(card.getByText(step, { exact: true })).toBeVisible();
+      }
     const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
     if (output) await captureThemes(page, output, `blackout-recovered-${viewport.width}`);
   });
@@ -404,15 +419,62 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
       }
       await page.setViewportSize({ width: 1440, height: 900 });
     }
+    let terminalStatus: unknown;
+    await expect
+      .poll(
+        async () => {
+          const campaign = campaignExportSchema.parse(await (await request.get(base)).json());
+          terminalStatus = campaign.campaign.status;
+          return terminalStatus;
+        },
+        { timeout: 65000 }
+      )
+      .toMatch(/^(completed|failed|cancelled)$/);
+    const experiments = listOf(experimentSchema).parse(
+      await (await request.get('/api/v1/runs/' + worker.runId + '/experiments')).json()
+    ).items;
     const recovered = new URL('/?view=blackout&run=' + worker.runId, page.url()).href;
     for (const [target, width] of [
       [page, 1440],
       [mobile, 390],
     ] as const) {
+      await target.emulateMedia({ reducedMotion: 'reduce' });
       await target.goto(recovered);
-      await expect(target.getByRole('article').filter({ hasText: receipt!.id })).toContainText(
+      const card = target.getByRole('article').filter({ hasText: receipt!.id });
+      await expect(card).toContainText(
         `${receipt!.previousFencingToken} → ${receipt!.fencingToken}`
       );
+      await expect(target.getByRole('combobox', { name: 'Local supervisor campaign' })).toHaveValue(
+        id
+      );
+      const heading = target.locator('.blackout-layout .page-head');
+      await expect(heading).toContainText('Campaign Status:');
+      await expect(heading.locator('.status')).toHaveText(String(terminalStatus));
+      const stages = target.locator('.worker-stages');
+      await expect(stages.locator('li')).toHaveCount(3);
+      await expect(stages.locator('[data-stage="completed"] code')).toContainText(
+        receipt!.completedAt!
+      );
+      expect(
+        await stages
+          .locator('li :is(span, code)')
+          .evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))
+      ).toBe(true);
+      await expect(
+        target.getByText(
+          `Steps executed after resume: ${receipt!.reexecutedSteps!.length} recorded`
+        )
+      ).toBeVisible();
+      for (const step of [...(receipt!.skippedSteps ?? []), ...receipt!.reexecutedSteps!]) {
+        const digest = card.getByText(step.slice(0, 12), { exact: true });
+        await expect(digest).toHaveAttribute('title', step);
+        const experiment = experiments.find(({ id }) => id === step);
+        if (experiment) {
+          await expect(digest.locator('..')).toContainText(
+            `${experiment.class} · ${experiment.boundary}`
+          );
+        }
+      }
       if (output)
         await target.screenshot({
           path: join(output, 'post-kill-recovery-' + width + '.png'),

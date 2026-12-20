@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import type { Experiment, Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
@@ -7,6 +7,8 @@ import { RecordedActivity } from './operations';
 export interface BlackoutProps {
   run?: Run;
   events: RunEvent[];
+  experiments: Experiment[];
+  terminalCampaignStatus?: 'completed' | 'cancelled' | 'failed';
   supervisor: Supervisor | null;
   receipts: Receipt[];
   canMutate: boolean;
@@ -15,9 +17,40 @@ export interface BlackoutProps {
   pending: boolean;
 }
 
+function ReceiptStep({ step, name }: { step: string; name?: string }) {
+  const [copyStatus, setCopyStatus] = useState('');
+  if (!/^[a-f0-9]{64}$/i.test(step)) return <li>{step}</li>;
+  const digest = step.slice(0, 12);
+  return (
+    <li>
+      <div className="receipt-step">
+        {name && <span>{name}</span>}
+        <code title={step}>{digest}</code>
+        <button
+          type="button"
+          aria-label={`Copy digest ${digest}`}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(step);
+              setCopyStatus('Copied');
+            } catch {
+              setCopyStatus('Copy unavailable');
+            }
+          }}
+        >
+          Copy
+        </button>
+        {copyStatus && <span role="status">{copyStatus}</span>}
+      </div>
+    </li>
+  );
+}
+
 export function Blackout({
   run,
   events,
+  experiments,
+  terminalCampaignStatus,
   supervisor,
   receipts,
   canMutate,
@@ -26,6 +59,7 @@ export function Blackout({
   pending,
 }: BlackoutProps) {
   const [confirmingPlug, setConfirmingPlug] = useState(false);
+  const displayedStatus = terminalCampaignStatus ?? supervisor?.status;
 
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
@@ -33,6 +67,9 @@ export function Blackout({
   const latestReceipt = receipts
     .filter((receipt) => receipt.resumedAt && receipt.runId === run?.id)
     .at(-1);
+  const experimentNames = new Map(
+    experiments.map(({ id, class: category, boundary }) => [id, `${category} · ${boundary}`])
+  );
   const stages = useRef<HTMLOListElement>(null);
   useWorkspaceMotion(stages, [latestReceipt?.id, latestReceipt?.outcome], (element) => {
     element.dataset.stageMotion = 'enabled';
@@ -40,8 +77,8 @@ export function Blackout({
     for (const stage of element.querySelectorAll('li')) {
       sequence.fromTo(
         stage,
-        { opacity: 0.22, clipPath: 'inset(0 65% 0 0)' },
-        { opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.22, clearProps: 'opacity,clipPath' }
+        { opacity: 0.22 },
+        { opacity: 1, duration: 0.22, clearProps: 'opacity' }
       );
     }
     return () => {
@@ -79,12 +116,12 @@ export function Blackout({
             Interrupt the owned Omega worker. Keep the control plane available.
           </p>
         </div>
-        {supervisor && (
+        {displayedStatus && (
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase text-muted-foreground">
-              Supervisor Status:
+              {terminalCampaignStatus ? 'Campaign Status:' : 'Supervisor Status:'}
             </span>
-            <Status value={supervisor.status} />
+            <Status value={displayedStatus} />
           </div>
         )}
       </div>
@@ -269,10 +306,13 @@ export function Blackout({
         </Panel>
 
         <Panel title="Checkpoint & Before Snapshot" className="space-y-4">
+          {latestReceipt?.reexecutedSteps && (
+            <p>Steps executed after resume: {latestReceipt.reexecutedSteps.length} recorded</p>
+          )}
           {supervisor?.checkpoint ? (
             <div className="recorder-snapshot">
               <div className="text-xs text-muted-foreground">
-                Completed Operations: {supervisor.completedOperations.length} recorded
+                Completed external operations: {supervisor.completedOperations.length} recorded
               </div>
               <details>
                 <summary>
@@ -349,7 +389,11 @@ export function Blackout({
                       {steps?.length ? (
                         <ul>
                           {steps.map((step, index) => (
-                            <li key={`${index}:${step}`}>{step}</li>
+                            <ReceiptStep
+                              key={`${index}:${step}`}
+                              step={step}
+                              name={experimentNames.get(step)}
+                            />
                           ))}
                         </ul>
                       ) : (

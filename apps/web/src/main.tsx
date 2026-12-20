@@ -12,8 +12,10 @@ import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
 import { BrandMark } from './brand';
-import { api, subscribeEvents, mergeEvents } from './api/client';
+import { api, ApiError, subscribeEvents, mergeEvents } from './api/client';
+import { observatory } from './api/observatory';
 import type {
+  CampaignExport,
   Candidate,
   Experiment,
   Health,
@@ -282,6 +284,8 @@ function App() {
     };
   });
   const [index, setIndex] = useState<Index | null>(null);
+  const [campaigns, setCampaigns] = useState<CampaignExport[] | null>(null);
+  const [campaignError, setCampaignError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
@@ -355,6 +359,30 @@ function App() {
     (!explicitRun && !isSample
       ? index?.runs.find((run) => run.projectId === projectId)
       : undefined);
+  const loadCampaigns =
+    !isSample &&
+    index?.health.localDemoEnabled === true &&
+    (view === 'blackout' || view === 'agents');
+  useEffect(() => {
+    if (!loadCampaigns) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void observatory.campaigns(signal).then(
+      (data) => {
+        if (!signal.aborted) setCampaigns(data);
+      },
+      (error: unknown) => {
+        if (signal.aborted) return;
+        setCampaigns([]);
+        setCampaignError(
+          error instanceof ApiError && error.status === 404
+            ? 'The supervised campaign endpoint is unavailable.'
+            : 'Could not load supervised campaigns.'
+        );
+      }
+    );
+    return () => controller.abort();
+  }, [loadCampaigns]);
   const incidentId = params.get('id');
   const eventId = params.get('event') ?? undefined;
   const setEvent = useCallback((id: string) => {
@@ -424,6 +452,17 @@ function App() {
   }
   function render(data: Data | null, connection: string, refresh: () => void) {
     const run = data?.run;
+    const runCampaign =
+      run && campaigns?.find(({ workers }) => workers.some(({ runId }) => runId === run.id));
+    const runCampaignId =
+      typeof runCampaign?.campaign.id === 'string' ? runCampaign.campaign.id : undefined;
+    const campaignStatus = runCampaign?.campaign.status;
+    const terminalCampaignStatus =
+      campaignStatus === 'completed' ||
+      campaignStatus === 'cancelled' ||
+      campaignStatus === 'failed'
+        ? campaignStatus
+        : undefined;
     const mode = isSample
       ? 'SAMPLE FIXTURE'
       : view === 'replay' || run?.mode === 'recorded_replay'
@@ -980,7 +1019,11 @@ function App() {
                 {!isSample && index?.health.localDemoEnabled && (
                   <Suspense fallback={<p role="status">Loading campaign controls…</p>}>
                     <CampaignSurvival
+                      key={run?.id}
                       enabled
+                      campaigns={campaigns}
+                      campaignError={campaignError}
+                      runCampaignId={runCampaignId}
                       recoveryLink={(runId) => link('blackout', undefined, runId)}
                     />
                   </Suspense>
@@ -992,6 +1035,8 @@ function App() {
                     supervisor={data?.supervisor ?? null}
                     receipts={data?.receipts ?? []}
                     events={isSample ? [] : (data?.events ?? [])}
+                    experiments={data?.experiments ?? []}
+                    terminalCampaignStatus={terminalCampaignStatus}
                     allowed={!isSample && !!index?.health.localDemoEnabled}
                     refresh={refresh}
                   />
@@ -1018,8 +1063,11 @@ function App() {
               <>
                 <Suspense fallback={<p role="status">Loading campaign controls…</p>}>
                   <CampaignSurvival
-                    key={String(!isSample && !!index?.health.localDemoEnabled)}
+                    key={run?.id}
                     enabled={!isSample && index?.health.localDemoEnabled === true}
+                    campaigns={campaigns}
+                    campaignError={campaignError}
+                    runCampaignId={runCampaignId}
                     recoveryLink={(runId) => link('blackout', undefined, runId)}
                   />
                 </Suspense>
@@ -1215,6 +1263,8 @@ function WorkerControl({
   supervisor,
   receipts,
   events,
+  experiments,
+  terminalCampaignStatus,
   allowed,
   refresh,
 }: {
@@ -1222,6 +1272,8 @@ function WorkerControl({
   supervisor: Supervisor | null;
   receipts: Receipt[];
   events: RunEvent[];
+  experiments: Experiment[];
+  terminalCampaignStatus?: 'completed' | 'cancelled' | 'failed';
   allowed: boolean;
   refresh: () => void;
 }) {
@@ -1255,6 +1307,8 @@ function WorkerControl({
     <Blackout
       run={run}
       events={events}
+      experiments={experiments}
+      terminalCampaignStatus={terminalCampaignStatus}
       supervisor={supervisor}
       receipts={receipts}
       canMutate={canMutate}

@@ -254,6 +254,15 @@ body {
   padding-inline-start: 16px;
   list-style: disc;
 }
+.receipt-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.receipt-step button {
+  padding: 2px 6px;
+}
 .receipt-instruments time {
   font-family: var(--font-mono);
 }
@@ -283,17 +292,19 @@ body {
   border-block-start-color: var(--accent-cyan);
 }
 .blackout-instruments code,
-.worker-stages code {
+.worker-stages :is(span, code) {
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 .worker-stages {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 192px), 1fr));
   gap: 16px;
   list-style: none;
   padding: 0;
 }
 .worker-stages li {
+  min-width: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;

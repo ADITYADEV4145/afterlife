@@ -1,47 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ApiError } from '../api/client';
 import { observatory } from '../api/observatory';
-import type { CampaignKillPreview } from '../api/contract';
+import type { CampaignExport, CampaignKillPreview } from '../api/contract';
 
 export function CampaignSurvival({
   enabled,
+  campaigns,
+  campaignError,
+  runCampaignId,
   recoveryLink,
 }: {
   enabled: boolean;
+  campaigns: CampaignExport[] | null;
+  campaignError: string;
+  runCampaignId?: string;
   recoveryLink?: (runId: string) => string;
 }) {
-  const [ids, setIds] = useState<string[] | null>(null);
-  const [id, setId] = useState('');
+  const ids = campaigns?.flatMap(({ campaign }) =>
+    typeof campaign.id === 'string' ? [campaign.id] : []
+  );
+  const [selection, setSelection] = useState<string | null>(null);
+  const id = selection ?? runCampaignId ?? '';
   const [workers, setWorkers] = useState<CampaignKillPreview | null>(null);
   const [confirmed, setConfirmed] = useState('');
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [affected, setAffected] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    void observatory.campaigns(controller.signal).then(
-      (data) => {
-        if (!controller.signal.aborted)
-          setIds(
-            data.flatMap(({ campaign }) => (typeof campaign.id === 'string' ? [campaign.id] : []))
-          );
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) {
-          setIds([]);
-          setNotice(
-            error instanceof ApiError && error.status === 404
-              ? 'The supervised campaign endpoint is unavailable.'
-              : 'Could not load supervised campaigns.'
-          );
-        }
-      }
-    );
-    return () => controller.abort();
-  }, [enabled]);
 
   async function review() {
     setBusy(true);
@@ -94,8 +79,12 @@ export function CampaignSurvival({
         <p>Campaign interruption is unavailable without an enabled local demo.</p>
       ) : (
         <>
-          {ids === null && <p role="status">Loading supervised campaigns…</p>}
-          {ids?.length === 0 && !notice && <p>No supervised campaigns recorded.</p>}
+          {!ids && <p role="status">Loading supervised campaigns…</p>}
+          {campaignError ? (
+            <p role="status">{campaignError}</p>
+          ) : (
+            ids?.length === 0 && <p>No supervised campaigns recorded.</p>
+          )}
           {!!ids?.length && (
             <div className="row">
               <label>
@@ -104,7 +93,7 @@ export function CampaignSurvival({
                   value={id}
                   disabled={busy}
                   onChange={(event) => {
-                    setId(event.target.value);
+                    setSelection(event.target.value);
                     setWorkers(null);
                     setConfirmed('');
                     setAck(false);

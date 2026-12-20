@@ -257,24 +257,66 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
 
 test('blackout stages an observed interruption and later resume, with a static reduced-motion view', async ({
   page,
+  context,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const receipt = { ...sample.receipts[0], resumedAt: sample.run.startedAt };
+  const digest = 'abc123'.repeat(10) + 'abcd';
+  const unnamed = 'def456'.repeat(10) + 'defa';
+  const campaignId = 'test-supervised-campaign';
+  const receipt = {
+    ...sample.receipts[0],
+    resumedAt: sample.run.startedAt,
+    completedAt: sample.run.startedAt,
+    outcome: 'completed',
+    reexecutedSteps: [digest, unnamed],
+  };
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.route('**/api/v1/health', (route) =>
+    route.fulfill({ json: { status: 'ok', localDemoEnabled: true } })
+  );
+  await page.route('**/api/v1/campaigns', (route) =>
+    route.fulfill({
+      json: [
+        {
+          campaign: { id: campaignId, status: 'completed' },
+          config: {},
+          workers: [{ runId: sample.run.id }],
+          interruptions: [],
+          recoveryReceipts: [],
+          verification: { campaignId, ok: true, findings: [] },
+        },
+      ],
+    })
+  );
+  await page.route('**/experiments', (route) =>
+    route.fulfill({
+      json: { items: [{ ...sample.experiments[0], id: digest }], nextCursor: null },
+    })
+  );
+  await page.route('**/supervisor', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), checkpoint: receipt.checkpoint },
+    });
+  });
   await page.route('**/receipts', (route) =>
     route.fulfill({ json: { items: [receipt], nextCursor: null } })
   );
   await page.route('**/events', (route) =>
     route.fulfill({
       json: {
-        items: ['worker.lease_acquired', 'worker.resume_started'].map((kind, index) => ({
-          id: `synthetic-worker-${index}`,
-          runId: sample.run.id,
-          timestamp: sample.run.startedAt,
-          sequence: 20 + index,
-          kind,
-          title: kind,
-          recoveryReceiptId: receipt.id,
-        })),
+        items: ['worker.lease_acquired', 'worker.resume_started', 'worker.recovery_receipt'].map(
+          (kind, index) => ({
+            id: `synthetic-worker-${index}`,
+            runId: sample.run.id,
+            timestamp: sample.run.startedAt,
+            sequence: 20 + index,
+            kind,
+            title: kind,
+            recoveryReceiptId: receipt.id,
+          })
+        ),
         nextCursor: null,
       },
     })
@@ -285,6 +327,33 @@ test('blackout stages an observed interruption and later resume, with a static r
   const resumed = stages.locator('[data-stage="resumed"]');
   await expect(resumed).toContainText('#21');
   await expect(stages).toHaveAttribute('data-stage-motion', 'enabled');
+  const completed = stages.locator('[data-stage="completed"]');
+  await expect(completed).toContainText('Recovery completed');
+  await expect(completed.locator('code')).toHaveText(`#22 · ${sample.run.startedAt}`);
+  await expect(completed).toHaveCSS('clip-path', 'none');
+  await expect(page.getByRole('combobox', { name: 'Local supervisor campaign' })).toHaveValue(
+    campaignId
+  );
+  await expect(page.locator('.blackout-layout .page-head')).toContainText('Campaign Status:');
+  await expect(page.locator('.blackout-layout .page-head .status')).toHaveText('completed');
+  await expect(page.getByText('Steps executed after resume: 2 recorded')).toBeVisible();
+  await expect(page.getByText(/^Completed external operations:/)).toBeVisible();
+  const card = page.getByRole('article').filter({ hasText: receipt.id });
+  const step = card.getByText(digest.slice(0, 12), { exact: true }).locator('..');
+  await expect(step).toContainText(
+    `${sample.experiments[0].class} · ${sample.experiments[0].boundary}`
+  );
+  await expect(step.getByText(digest.slice(0, 12), { exact: true })).toHaveAttribute(
+    'title',
+    digest
+  );
+  await expect(card.getByText(unnamed.slice(0, 12), { exact: true })).toHaveAttribute(
+    'title',
+    unnamed
+  );
+  await step.getByRole('button', { name: `Copy digest ${digest.slice(0, 12)}` }).click();
+  await expect(step.getByRole('status')).toHaveText('Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(digest);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
   await expect(resumed).toBeVisible();
