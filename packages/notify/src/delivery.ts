@@ -158,7 +158,7 @@ async function postWebhook(fetchImpl: typeof fetch, url: string, body: string): 
     body,
     signal: AbortSignal.timeout(15_000),
   });
-  if (!response.ok) throw new Error(`http_${response.status}`);
+  if (!response.ok) throw new Error(`status_${response.status}`);
 }
 
 function twilioMessageUrl(apiBaseUrl: string, accountSid: string): string {
@@ -213,7 +213,7 @@ async function sendMessage(
           body: body.toString(),
           signal: AbortSignal.timeout(15_000),
         });
-        if (!response.ok) throw new Error(`http_${response.status}`);
+        if (!response.ok) throw new Error(`status_${response.status}`);
       }
       return;
     }
@@ -267,7 +267,7 @@ function defaultEmailTransportFactory(smtpUrl: string): EmailTransport {
 
 function safeErrorCode(error: unknown): string {
   if (!(error instanceof Error)) return 'transport_error';
-  if (/^http_[1-5]\d{2}$/.test(error.message)) return error.message;
+  if (/^status_[1-5]\d{2}$/.test(error.message)) return error.message;
   if (
     [
       'missing_webhook_url',

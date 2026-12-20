@@ -32,7 +32,7 @@ jobs:
         run: npm run test -w @afterlife/web
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npm run browsers:install -w @afterlife/web
 
       - name: Test dashboard with mock API
         run: npm run test:browser -w @afterlife/web

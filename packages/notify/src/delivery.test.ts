@@ -204,7 +204,7 @@ describe('notification delivery adapters', () => {
         now: () => timestamp,
       };
       expect(await deliverRunReport(input)).toMatchObject([
-        { status: 'failed', errorCode: 'http_503' },
+        { status: 'failed', errorCode: 'status_503' },
       ]);
       expect(await deliverRunReport(input)).toMatchObject([{ status: 'failed' }]);
       expect(requests).toBe(1);
