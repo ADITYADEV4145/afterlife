@@ -107,7 +107,10 @@ export function Activity({
     setCopyState('');
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('event', id);
-    else url.searchParams.delete('event');
+    else {
+      url.searchParams.delete('event');
+      if (!compact) url.searchParams.delete('id');
+    }
     window.history.replaceState({}, '', url);
   }
   function jump() {

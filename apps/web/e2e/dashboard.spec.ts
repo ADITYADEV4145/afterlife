@@ -351,6 +351,16 @@ test('Observatory compares sample states and deep links to retained event eviden
   await expect(page.getByRole('button', { name: 'KILL ALL AGENTS' })).toHaveCount(0);
 });
 
+test('closing a legacy Black Box deep link clears the event on reload', async ({ page }) => {
+  await page.goto('/?sample=1&view=events&id=sample-recovered');
+  const details = page.getByRole('complementary', { name: 'Event details' });
+  await expect(details.getByRole('heading', { name: 'Application restarted' })).toBeVisible();
+  await details.getByRole('button', { name: 'Close event' }).click();
+  expect(new URL(page.url()).searchParams.has('id')).toBe(false);
+  await page.reload();
+  await expect(details).toHaveCount(0);
+});
+
 test('incident filters survive reload and can be restored locally', async ({ page }) => {
   await page.goto('/?sample=1&view=incidents');
   const filter = page.getByRole('searchbox', { name: 'Find incident' });
