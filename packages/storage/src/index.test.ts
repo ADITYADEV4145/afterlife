@@ -117,13 +117,14 @@ describe('AfterlifeStore & Migration Core', () => {
       { version: 5, name: 'durable_report_notification_deliveries' },
       { version: 6, name: 'durable_worker_recovery_receipts' },
       { version: 7, name: 'durable_supervised_campaigns' },
+      { version: 8, name: 'persist_campaign_command_expected_worker_ids' },
     ]);
     store2.close();
 
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('applies campaign migration v7 to a v6 database and remains idempotent', () => {
+  it('applies campaign migrations v7 and v8 to a v6 database and remains idempotent', () => {
     const tmpDir = join(tmpdir(), 'afterlife-campaign-migration-' + randomUUID());
     const dbPath = join(tmpDir, 'campaign.db');
     const current = new AfterlifeStore(dbPath);
@@ -134,7 +135,7 @@ describe('AfterlifeStore & Migration Core', () => {
         DROP TABLE campaign_commands;
         DROP TABLE campaign_workers;
         DROP TABLE supervised_campaigns;
-        DELETE FROM migration_ledger WHERE version = 7;
+        DELETE FROM migration_ledger WHERE version >= 7;
       `);
     });
     current.close();
@@ -144,13 +145,20 @@ describe('AfterlifeStore & Migration Core', () => {
     const upgradedLedger = upgraded.db
       .prepare('SELECT version, name FROM migration_ledger ORDER BY version ASC')
       .all() as { version: number; name: string }[];
-    expect(upgradedLedger.at(-1)).toEqual({
-      version: 7,
-      name: 'durable_supervised_campaigns',
-    });
+    expect(upgradedLedger.slice(-2)).toEqual([
+      { version: 7, name: 'durable_supervised_campaigns' },
+      { version: 8, name: 'persist_campaign_command_expected_worker_ids' },
+    ]);
     // @ts-expect-error accessing private db for migration test
     expect(upgraded.db.prepare('PRAGMA table_info(supervised_campaigns)').all()).not.toHaveLength(
       0
+    );
+    // @ts-expect-error accessing private db for migration test
+    const campaignCommandColumns = upgraded.db
+      .prepare('PRAGMA table_info(campaign_commands)')
+      .all() as { name: string }[];
+    expect(campaignCommandColumns.map((column) => column.name)).toContain(
+      'expected_worker_ids_json'
     );
     upgraded.close();
 
@@ -158,7 +166,7 @@ describe('AfterlifeStore & Migration Core', () => {
     // @ts-expect-error accessing private db for migration idempotency test
     const reopenedDb = reopened.db;
     expect(
-      reopenedDb.prepare('SELECT version FROM migration_ledger WHERE version = 7').all()
+      reopenedDb.prepare('SELECT version FROM migration_ledger WHERE version = 8').all()
     ).toHaveLength(1);
     reopened.close();
     rmSync(tmpDir, { recursive: true, force: true });
