@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { handoverSchema } from './handover.js';
+
+export * from './handover.js';
 
 const count = z.number().int().nonnegative();
 const timestamp = z.iso.datetime({ offset: true });
@@ -322,6 +325,7 @@ export type Receipt = z.infer<typeof receiptSchema>;
 
 export const reportSchema = z.object({
   version: z.literal(1),
+  handover: handoverSchema.optional(),
   runId: z.string(),
   generatedAt: timestamp,
   headline: z.string(),
