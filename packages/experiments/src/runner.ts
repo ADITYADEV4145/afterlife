@@ -25,6 +25,7 @@ import {
   type ExperimentOutcome,
 } from './evaluation.js';
 import { buildFailureGroupSummaries, type FailureGroupSummary } from './failures.js';
+import { calculateExperimentCaseAttemptBudget } from './attempt-budget.js';
 import {
   createCheckoutExperimentPlan,
   checkoutExperimentPlanSchema,
@@ -1246,12 +1247,20 @@ export async function runCheckoutExperimentCampaign(
       continue;
     }
     const existingAttempts = input.store.listExperimentCaseAttempts(experiment.experimentId);
-    if (existingAttempts.length >= plan.budget.maxRepetitions) {
+    const attemptBudget = calculateExperimentCaseAttemptBudget(
+      existingAttempts,
+      plan.budget.maxRepetitions
+    );
+    if (attemptBudget.workerLossRecoveryLimitExceeded) {
+      budgetExhausted = true;
+      break;
+    }
+    if (attemptBudget.consumedRepetitions >= plan.budget.maxRepetitions) {
       budgetExhausted = true;
       break;
     }
     for (
-      let repetition = existingAttempts.length;
+      let repetition = attemptBudget.consumedRepetitions;
       repetition < plan.budget.maxRepetitions;
       repetition += 1
     ) {

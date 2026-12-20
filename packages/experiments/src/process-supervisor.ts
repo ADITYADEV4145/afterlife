@@ -566,14 +566,14 @@ export async function reconcileOrphanedFixtureProcesses(
       throw new Error('An unverified process remains attached to an unfinished fixture attempt.');
     }
     event(store, attempt.attemptId, 'experiment_attempt_recovered_as_interrupted', {
-      reason: 'orchestration_worker_terminated',
+      reason: 'abandoned_worker_loss',
       registeredProcessCount: attemptProcesses.length,
     });
     store.interruptExperimentCaseAttempt({
       attemptId: attempt.attemptId,
       ownerId: attempt.ownerId,
       resultJson: {
-        reason: 'orchestration_worker_terminated',
+        reason: 'abandoned_worker_loss',
         registeredProcessCount: attemptProcesses.length,
       },
     });
