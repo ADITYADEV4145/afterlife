@@ -89,7 +89,7 @@ for (const viewport of [
       ['experiments', 'Experiments Matrix', campaign.id],
       ['events', 'Black Box', campaign.id],
       ['report', 'Checkout campaign handover', campaign.id],
-      ['dispatch', 'Dispatch & Social Feeds', campaign.id],
+      ['dispatch', 'Prepare the morning dispatch', campaign.id],
       ['settings', 'Settings', campaign.id],
       ['blackout', 'Blackout Mode', campaign.id],
     ] as const;
