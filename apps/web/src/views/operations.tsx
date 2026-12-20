@@ -2,6 +2,16 @@ import { useState, type KeyboardEvent } from 'react';
 import { Status, Panel, Empty, Icon } from '../ui';
 import type { Project, Run, RunEvent, Experiment, Incident, Candidate } from '../api/contract';
 
+const heatmapOutcomes = {
+  passed: { label: 'Passed', mark: '✓' },
+  violated: { label: 'Violated', mark: '×' },
+  inconclusive: { label: 'Inconclusive', mark: '?' },
+  pending: { label: 'Pending', mark: '…' },
+  not_applicable: { label: 'Not applicable', mark: '–' },
+  unreachable: { label: 'Unreachable', mark: '∅' },
+  missing: { label: 'Not recorded', mark: '·' },
+};
+
 export function CampaignEvidence({
   run,
   project,
@@ -113,9 +123,10 @@ export function Experiments({
       return false;
     return true;
   });
-  const invariants = [
-    ...new Set(filtered.flatMap((ex) => ex.evaluations.map((ev) => ev.invariant))),
-  ].sort((left, right) => left.localeCompare(right));
+  const definitions = new Map(
+    filtered.flatMap((ex) => ex.evaluations.map((ev) => [ev.invariant, ev] as const))
+  );
+  const invariants = [...definitions.keys()].sort((left, right) => left.localeCompare(right));
   const selectedCell = filtered.find((item) => item.id === selection?.id);
   const selectedEvaluation = selectedCell?.evaluations.find(
     (item) => item.invariant === selection?.invariant
@@ -137,13 +148,6 @@ export function Experiments({
           aria-label="Experiment class"
           value={filterClass}
           onChange={(e) => setFilterClass(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         <input
           type="text"
@@ -151,13 +155,6 @@ export function Experiments({
           aria-label="Invariant"
           value={filterInvariant}
           onChange={(e) => setFilterInvariant(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         <input
           type="text"
@@ -165,13 +162,6 @@ export function Experiments({
           aria-label="Outcome"
           value={filterOutcome}
           onChange={(e) => setFilterOutcome(e.target.value)}
-          style={{
-            padding: '4px 8px',
-            background: 'rgba(0,0,0,0.2)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: '4px',
-            color: 'inherit',
-          }}
         />
         {(
           [
@@ -221,71 +211,86 @@ export function Experiments({
           }
         />
       ) : (
-        <div className="table-scroll" role="region" aria-label="Experiment results">
-          <table className="experiment-matrix">
-            <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                <th style={{ padding: '8px' }}>ID</th>
-                <th style={{ padding: '8px' }}>Class</th>
-                <th style={{ padding: '8px' }}>Boundary</th>
-                <th style={{ padding: '8px' }}>Revision</th>
-                <th style={{ padding: '8px' }}>Seed</th>
-                {invariants.map((invariant) => (
-                  <th scope="col" key={invariant} style={{ padding: '8px' }}>
-                    {invariant}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((ex) => (
-                <tr
-                  key={ex.id}
-                  style={{
-                    borderBottom: '1px solid rgba(255,255,255,0.05)',
-                    cursor: 'pointer',
-                    background:
-                      selectedCell?.id === ex.id ? 'rgba(59, 130, 246, 0.1)' : 'transparent',
-                  }}
-                >
-                  <td style={{ padding: '8px' }}>{ex.id}</td>
-                  <td style={{ padding: '8px' }}>{ex.class}</td>
-                  <td style={{ padding: '8px' }}>{ex.boundary}</td>
-                  <td style={{ padding: '8px' }}>{ex.revision}</td>
-                  <td style={{ padding: '8px' }}>{ex.seed}</td>
-                  {invariants.map((invariant) => {
-                    const ev = ex.evaluations.find((item) => item.invariant === invariant);
-                    return (
-                      <td key={invariant} style={{ padding: '8px' }}>
-                        {ev ? (
-                          <button
-                            aria-label={invariant + ': ' + ev.outcome}
-                            aria-pressed={
-                              selection?.id === ex.id && selection.invariant === invariant
-                            }
-                            onClick={() => setSelection({ id: ex.id, invariant })}
-                            style={{
-                              display: 'inline-block',
-                              marginRight: '4px',
-                              padding: '2px 6px',
-                              background: 'rgba(255,255,255,0.05)',
-                              borderRadius: '3px',
-                              fontSize: '0.85em',
-                            }}
-                          >
-                            <Status value={ev.outcome} />
-                          </button>
-                        ) : (
-                          'Not recorded'
-                        )}
-                      </td>
-                    );
-                  })}
+        <section className="matrix-panel panel">
+          <ul className="heatmap-legend" aria-label="Invariant outcome legend">
+            {Object.entries(heatmapOutcomes).map(([outcome, { label, mark }]) => (
+              <li key={outcome}>
+                <span className="heatmap-cell" data-outcome={outcome} aria-hidden="true">
+                  {mark}
+                </span>
+                {label}
+              </li>
+            ))}
+          </ul>
+          <div className="table-scroll" role="region" aria-label="Experiment results">
+            <table className="experiment-matrix">
+              <thead>
+                <tr>
+                  <th style={{ padding: '8px' }}>ID</th>
+                  <th style={{ padding: '8px' }}>Class</th>
+                  <th style={{ padding: '8px' }}>Boundary</th>
+                  <th style={{ padding: '8px' }}>Revision</th>
+                  <th style={{ padding: '8px' }}>Seed</th>
+                  {invariants.map((invariant) => (
+                    <th
+                      scope="col"
+                      key={invariant}
+                      title={definitions.get(invariant)?.invariantName}
+                      className="heatmap-heading"
+                    >
+                      {invariant}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {filtered.map((ex) => (
+                  <tr key={ex.id} data-selected={selectedCell?.id === ex.id}>
+                    <th scope="row" style={{ padding: '8px' }}>
+                      <code className="matrix-identifier" title={ex.id}>
+                        {ex.id}
+                      </code>
+                    </th>
+                    <td style={{ padding: '8px' }}>{ex.class}</td>
+                    <td style={{ padding: '8px' }}>{ex.boundary}</td>
+                    <td style={{ padding: '8px' }}>
+                      <code className="matrix-identifier" title={ex.revision}>
+                        {ex.revision}
+                      </code>
+                    </td>
+                    <td style={{ padding: '8px' }}>{ex.seed}</td>
+                    {invariants.map((invariant) => {
+                      const ev = ex.evaluations.find((item) => item.invariant === invariant);
+                      const outcome = heatmapOutcomes[ev?.outcome ?? 'missing'];
+                      return (
+                        <td key={invariant} className="heatmap-slot">
+                          {ev ? (
+                            <button
+                              className="heatmap-cell"
+                              data-outcome={ev.outcome}
+                              aria-label={`${invariant}${ev.invariantName ? ' ' + ev.invariantName : ''}: ${outcome.label}`}
+                              aria-pressed={
+                                selection?.id === ex.id && selection.invariant === invariant
+                              }
+                              onClick={() => setSelection({ id: ex.id, invariant })}
+                            >
+                              {outcome.mark}
+                            </button>
+                          ) : (
+                            <span className="heatmap-cell" data-outcome="missing">
+                              <span className="matrix-text-alternative">Not recorded</span>
+                              <span aria-hidden="true">{outcome.mark}</span>
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {selectedCell && (

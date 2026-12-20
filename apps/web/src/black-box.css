@@ -1,10 +1,4 @@
 @font-face {
-  font-family: Geist;
-  src: url('geist/fonts/geist-sans/Geist-Variable.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
   font-family: 'Geist Mono';
   src: url('geist/fonts/geist-mono/GeistMono-Variable.woff2') format('woff2');
   font-weight: 100 900;
@@ -30,7 +24,6 @@
   --semantic-red-dim: #ff626a26;
   --semantic-amber-dim: #f4b86026;
   --paper-cream: #f7f4ed;
-  --font-sans: Geist, system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
 }
 .content {
@@ -45,7 +38,7 @@
 }
 .page-head h1 {
   font-weight: 740;
-  font-size: clamp(28px, 3vw, 39px);
+  font-size: var(--type-display);
   margin-block: 4px 6px;
 }
 .page-head {
@@ -58,7 +51,7 @@
   gap: 14px;
 }
 .paper h1 {
-  font-size: clamp(28px, 3.2vw, 46px);
+  font-size: var(--type-display);
 }
 .paper {
   background: var(--paper-cream);
@@ -82,7 +75,7 @@
   gap: 12px;
 }
 .execution-rail {
-  font: 10px var(--font-mono);
+  font: var(--type-label) var(--font-mono);
   color: var(--text-muted);
   letter-spacing: 0.09em;
 }
@@ -189,7 +182,7 @@
   border: 0;
   background: transparent;
   color: inherit;
-  font: 11px var(--font-mono);
+  font: var(--type-label) var(--font-mono);
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -224,7 +217,7 @@
   border: 1px solid color-mix(in srgb, var(--tone) 34%, transparent);
   padding: 3px 7px;
   border-radius: 4px;
-  font: 11px var(--font-mono);
+  font: var(--type-label) var(--font-mono);
   text-transform: uppercase;
   flex: none;
 }
@@ -257,7 +250,7 @@
   gap: 10px;
 }
 .incident-detail-header h2 {
-  font-size: clamp(17px, 2vw, 23px);
+  font-size: var(--type-title);
   line-height: 1.2;
   margin-top: 4px;
 }
@@ -278,7 +271,7 @@
 }
 .incident-detail h3,
 .incident-meta dt {
-  font: 11px var(--font-mono);
+  font: var(--type-label) var(--font-mono);
   color: var(--text-muted);
   margin-bottom: 4px;
 }
@@ -312,15 +305,10 @@
 .experiment-filters select {
   width: 100%;
   min-width: 0;
+  height: 36px;
 }
 .experiment-filters input {
   align-self: end;
-  height: 36px;
-  padding: 6px 9px;
-  color: var(--text-primary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-active);
-  border-radius: 3px;
 }
 .topology-canvas {
   height: 292px;
@@ -364,7 +352,7 @@
 .agent-node-title span,
 .agent-node-time {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--type-label);
 }
 .agent-node-time {
   margin-top: 4px;
@@ -506,7 +494,7 @@
   .experiment-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .experiment-filters input {
+  .experiment-filters :is(input, select) {
     height: 38px;
   }
   .experiment-matrix {

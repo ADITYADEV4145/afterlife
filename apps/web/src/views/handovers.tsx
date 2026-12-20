@@ -1,9 +1,12 @@
-import { useState } from 'react';
-import type { Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import { useRef, useState } from 'react';
+import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
 
 export interface BlackoutProps {
+  run?: Run;
+  events: RunEvent[];
   supervisor: Supervisor | null;
   receipts: Receipt[];
   canMutate: boolean;
@@ -13,6 +16,8 @@ export interface BlackoutProps {
 }
 
 export function Blackout({
+  run,
+  events,
   supervisor,
   receipts,
   canMutate,
@@ -25,6 +30,37 @@ export function Blackout({
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
   const canPullPlug = enabled && supervisor.status === 'running';
+  const latestReceipt = receipts
+    .filter((receipt) => receipt.resumedAt && receipt.runId === run?.id)
+    .at(-1);
+  const stages = useRef<HTMLOListElement>(null);
+  useWorkspaceMotion(stages, [latestReceipt?.id, latestReceipt?.outcome], (element) => {
+    element.dataset.stageMotion = 'enabled';
+    const sequence = gsap.timeline();
+    for (const stage of element.querySelectorAll('li')) {
+      sequence.fromTo(
+        stage,
+        { opacity: 0.22, clipPath: 'inset(0 65% 0 0)' },
+        { opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.22, clearProps: 'opacity,clipPath' }
+      );
+    }
+    return () => {
+      delete element.dataset.stageMotion;
+    };
+  });
+  const recoveryEvents = events.filter(
+    (event) =>
+      latestReceipt &&
+      event.runId === latestReceipt.runId &&
+      event.recoveryReceiptId === latestReceipt.id
+  );
+  const resumeEvent = recoveryEvents.find((event) => event.kind === 'worker.resume_started');
+  const completionEvent = recoveryEvents.find((event) => event.kind === 'worker.recovery_receipt');
+  const lease = supervisor?.lease;
+  const workerReceipt =
+    latestReceipt && (!lease || lease.fencingToken === latestReceipt.fencingToken)
+      ? latestReceipt
+      : undefined;
   const durations = receipts
     .flatMap((receipt) => (receipt.durationMs == null ? [] : [receipt.durationMs]))
     .sort((a, b) => a - b);
@@ -58,28 +94,118 @@ export function Blackout({
           {error}
         </div>
       )}
-      <dl className="recovery-summary">
-        <div>
-          <dt>Recorded receipts</dt>
-          <dd>{receipts.length}</dd>
-        </div>
-        <div>
-          <dt>Median measured duration</dt>
-          <dd>{median == null ? 'Not reported' : `${median} ms`}</dd>
-          <small>
-            {durations.length} of {receipts.length} receipts specify duration
-          </small>
-        </div>
-        <div>
-          <dt>Recovery success rate</dt>
-          <dd>Not reported</dd>
-          <small>Requires confirmed outcomes and a complete attempt count.</small>
-        </div>
-      </dl>
+      <section className="blackout-instruments" aria-label="Recovery instruments">
+        <Panel title="Run">
+          <code>{run?.id ?? 'Not recorded'}</code>
+        </Panel>
+        <Panel title="Lease / fencing token">
+          {lease ? (
+            <>
+              <code>
+                {lease.previousFencingToken == null
+                  ? lease.fencingToken
+                  : `${lease.previousFencingToken} → ${lease.fencingToken}`}
+              </code>
+              {lease.previousOwnerId && (
+                <p>
+                  Previous owner: <code>{lease.previousOwnerId}</code>
+                </p>
+              )}
+              {lease.previousLeaseExpiresAt && (
+                <p>
+                  Previous expiry:{' '}
+                  <time dateTime={lease.previousLeaseExpiresAt}>
+                    {lease.previousLeaseExpiresAt}
+                  </time>
+                </p>
+              )}
+            </>
+          ) : (
+            'Not recorded'
+          )}
+        </Panel>
+        <Panel title="Worker state">
+          {supervisor?.status && supervisor.status !== 'unavailable' ? (
+            <Status value={supervisor.status} />
+          ) : workerReceipt ? (
+            <p>
+              {workerReceipt.outcome
+                ? `Recovery ${workerReceipt.outcome}`
+                : 'Resume recorded · outcome not recorded'}
+            </p>
+          ) : (
+            'Not recorded'
+          )}
+          {supervisor?.workerId && (
+            <p>
+              <code>{supervisor.workerId}</code>
+            </p>
+          )}
+        </Panel>
+        <Panel title="Last checkpoint">
+          <code>{supervisor?.checkpoint ?? run?.checkpoint ?? 'Not recorded'}</code>
+        </Panel>
+        <Panel title="Recovery receipts">
+          {receipts.length ? (
+            <>
+              <strong className="mono">{receipts.length}</strong> recorded ·{' '}
+              {median == null
+                ? 'Duration not recorded'
+                : `${median} ms median (${durations.length} measured)`}
+            </>
+          ) : (
+            'Not recorded'
+          )}
+        </Panel>
+      </section>
+
+      <Panel title="Interruption → resume" className="blackout-sequence">
+        {latestReceipt ? (
+          <ol
+            key={latestReceipt.id}
+            ref={stages}
+            className="worker-stages"
+            data-sequence={latestReceipt.previousFencingToken != null ? 'paired' : 'resume-only'}
+          >
+            {latestReceipt.previousFencingToken != null && (
+              <li data-stage="interrupted">
+                <Icon name="power" />
+                <span>
+                  {workerReceipt && lease?.previousLeaseExpired === true
+                    ? 'Previous worker lease expired'
+                    : 'Previous worker lease replaced'}
+                </span>
+                {latestReceipt.previousOwnerExpiresAt && (
+                  <code>Lease expiry · {latestReceipt.previousOwnerExpiresAt}</code>
+                )}
+              </li>
+            )}
+            <li data-stage="resumed">
+              <Icon name="activity" />
+              <span>Worker resume started</span>
+              <code>
+                {resumeEvent && `#${resumeEvent.sequence} · `}
+                {latestReceipt.resumedAt}
+              </code>
+            </li>
+            {latestReceipt.outcome && (
+              <li data-stage="completed" data-outcome={latestReceipt.outcome}>
+                <Icon name="activity" />
+                <span>Recovery {latestReceipt.outcome}</span>
+                <code>
+                  {completionEvent && `#${completionEvent.sequence} · `}
+                  {latestReceipt.completedAt}
+                </code>
+              </li>
+            )}
+          </ol>
+        ) : (
+          <Empty title="No recorded worker interruption or resume sequence." />
+        )}
+      </Panel>
 
       <div className="split">
         <Panel title="Supervisor control" className="blackout-action">
-          <Icon name="plug" size={38} />
           {!enabled && (
             <p className="notice">
               Controls require an enabled local supervisor and an observed worker on a non-replay
@@ -90,33 +216,6 @@ export function Blackout({
             <Empty title="No Supervisor" description="No supervisor state available." />
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div>
-                  <span className="font-medium text-muted-foreground">Enabled:</span>{' '}
-                  {supervisor.enabled ? 'Yes' : 'No'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Run ID:</span>{' '}
-                  {supervisor.runId || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Worker ID:</span>{' '}
-                  {supervisor.workerId || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Operation:</span>{' '}
-                  {supervisor.operation || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Checkpoint:</span>{' '}
-                  {supervisor.checkpoint || 'None'}
-                </div>
-                <div>
-                  <span className="font-medium text-muted-foreground">Workflow ID:</span>{' '}
-                  {supervisor.workflowId || 'None'}
-                </div>
-              </div>
-
               <div className="pt-4 border-t flex flex-col gap-3">
                 {/* Pull the plug section */}
                 {!confirmingPlug ? (
@@ -171,25 +270,24 @@ export function Blackout({
 
         <Panel title="Checkpoint & Before Snapshot" className="space-y-4">
           {supervisor?.checkpoint ? (
-            <div className="space-y-2 text-sm">
-              <div className="p-3 bg-muted rounded font-mono text-xs overflow-x-auto">
-                Checkpoint: {supervisor.checkpoint}
-              </div>
+            <div className="recorder-snapshot">
               <div className="text-xs text-muted-foreground">
                 Completed Operations: {supervisor.completedOperations.length} recorded
               </div>
-              <div className="text-xs text-muted-foreground">
-                Artifact Digests: {supervisor.artifactDigests.length} available
-              </div>
-              <ul>
-                {[...supervisor.completedOperations, ...supervisor.artifactDigests].map(
-                  (item, index) => (
-                    <li key={index}>
-                      <code>{item}</code>
-                    </li>
-                  )
-                )}
-              </ul>
+              <details>
+                <summary>
+                  Recorded evidence · {supervisor.artifactDigests.length} artifact digests
+                </summary>
+                <ul>
+                  {[...supervisor.completedOperations, ...supervisor.artifactDigests].map(
+                    (item, index) => (
+                      <li key={index}>
+                        <code>{item}</code>
+                      </li>
+                    )
+                  )}
+                </ul>
+              </details>
             </div>
           ) : (
             <Empty title="No Checkpoint" description="No active checkpoint recorded." />
@@ -199,33 +297,84 @@ export function Blackout({
 
       <Panel title="Receipts & History" className="space-y-4">
         {receipts.length === 0 ? (
-          <Empty title="No Receipts" description="No historical receipts recorded for this run." />
+          <Empty title="No recovery receipts recorded." />
         ) : (
           <div className="space-y-3">
             {receipts.map((receipt) => (
-              <div
-                key={receipt.id}
-                className="receipt p-4 border rounded-md bg-card space-y-2 text-sm"
-              >
-                <div className="flex justify-between items-center font-medium">
-                  <span>Receipt ID: {receipt.id}</span>
-                  <span className="text-xs text-muted-foreground">Run: {receipt.runId}</span>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-muted-foreground">
-                  <div>Checkpoint: {receipt.checkpoint || 'None'}</div>
-                  <div>Workflow: {receipt.workflowId || 'None'}</div>
-                  <div>Previous worker: {receipt.previousWorkerId ?? 'Not recorded'}</div>
-                  <div>New worker: {receipt.newWorkerId ?? 'Not recorded'}</div>
+              <article key={receipt.id} className="recovery-receipt">
+                <header>
+                  <h3>Recovery receipt</h3>
+                  <code>{receipt.id}</code>
+                  {receipt.outcome && <Status value={receipt.outcome} />}
+                </header>
+                <dl className="receipt-instruments">
                   <div>
-                    Duration: {receipt.durationMs !== null ? `${receipt.durationMs}ms` : 'N/A'}
+                    <dt>Fencing token</dt>
+                    <dd>
+                      <code>
+                        {receipt.previousFencingToken == null && receipt.fencingToken == null
+                          ? 'Not recorded'
+                          : `${receipt.previousFencingToken ?? 'Not recorded'} → ${receipt.fencingToken ?? 'Not recorded'}`}
+                      </code>
+                    </dd>
                   </div>
                   <div>
-                    Duplicates:{' '}
-                    {receipt.duplicateEffects !== null ? receipt.duplicateEffects : 'N/A'}
+                    <dt>Previous owner expiry</dt>
+                    <dd>
+                      {receipt.previousOwnerExpiresAt ? (
+                        <time dateTime={receipt.previousOwnerExpiresAt}>
+                          {receipt.previousOwnerExpiresAt}
+                        </time>
+                      ) : (
+                        'Not recorded'
+                      )}
+                    </dd>
                   </div>
+                  <div>
+                    <dt>Resumed checkpoint</dt>
+                    <dd>
+                      <code>{receipt.checkpoint ?? 'Not recorded'}</code>
+                    </dd>
+                  </div>
+                </dl>
+                <div className="receipt-steps">
+                  {(
+                    [
+                      ['Skipped steps', receipt.skippedSteps],
+                      ['Steps executed after resume', receipt.reexecutedSteps],
+                    ] as const
+                  ).map(([title, steps]) => (
+                    <section key={title}>
+                      <h4>{title}</h4>
+                      {steps?.length ? (
+                        <ul>
+                          {steps.map((step, index) => (
+                            <li key={`${index}:${step}`}>{step}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p>{steps ? 'None recorded' : 'Not recorded'}</p>
+                      )}
+                    </section>
+                  ))}
                 </div>
                 <details>
-                  <summary>Reconciled operation identities</summary>
+                  <summary>Worker and operation evidence</summary>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-muted-foreground">
+                    <div>Run: {receipt.runId}</div>
+                    <div>
+                      Workflow: {receipt.workflowKind ?? receipt.workflowId ?? 'Not recorded'}
+                    </div>
+                    <div>Previous worker: {receipt.previousWorkerId ?? 'Not recorded'}</div>
+                    <div>New worker: {receipt.newWorkerId ?? 'Not recorded'}</div>
+                    <div>
+                      Duration: {receipt.durationMs !== null ? `${receipt.durationMs}ms` : 'N/A'}
+                    </div>
+                    <div>
+                      Duplicates:{' '}
+                      {receipt.duplicateEffects !== null ? receipt.duplicateEffects : 'N/A'}
+                    </div>
+                  </div>
                   <dl>
                     {(
                       [
@@ -268,7 +417,7 @@ export function Blackout({
                     </span>
                   )}
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         )}

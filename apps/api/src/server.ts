@@ -196,27 +196,10 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
         return json(response, listOf(incidentSchema).parse(page(data.incidents(run), cursor)));
       if (collection === 'candidates')
         return json(response, listOf(candidateSchema).parse(page(data.candidates(run), cursor)));
-      if (collection === 'supervisor') {
-        return json(
-          response,
-          supervisorSchema.parse({
-            enabled: false,
-            status: 'unavailable',
-            runId: run.id,
-            workerId: null,
-            operation: null,
-            checkpoint: store.getLatestCheckpoint(run.id)?.id ?? null,
-            completedOperations: store
-              .listExternalOperations(run.id)
-              .filter((entry) => entry.status === 'completed')
-              .map((entry) => entry.logicalKey),
-            artifactDigests: store.listArtifacts(run.id).map((entry) => entry.digestSha256),
-            workflowId: null,
-          })
-        );
-      }
+      if (collection === 'supervisor')
+        return json(response, supervisorSchema.parse(data.supervisor(run)));
       if (collection === 'receipts')
-        return json(response, listOf(receiptSchema).parse(page([], cursor)));
+        return json(response, listOf(receiptSchema).parse(page(data.receipts(run), cursor)));
       if (collection === 'morning-report')
         return json(
           response,

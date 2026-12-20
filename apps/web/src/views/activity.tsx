@@ -78,7 +78,14 @@ export function Activity({
   }
   if (interruption != null) gaps.push([interruption, last + 1]);
   useEffect(() => {
-    if (!frozen && track.current) track.current.scrollLeft = track.current.scrollWidth;
+    if (!frozen && track.current) {
+      track.current.scrollTo({
+        left: track.current.scrollWidth,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'instant'
+          : 'smooth',
+      });
+    }
   }, [events, frozen]);
   function jump() {
     const incidents = visible.filter((event) => event.kind === 'invariant_violated');

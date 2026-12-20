@@ -3,6 +3,139 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sample } from '../src/sample';
 
+test('glass theme follows the system and keeps evidence colors readable', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/?sample=1&view=experiments');
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  for (const theme of ['dark', 'light']) {
+    await expect(root).toHaveAttribute('data-theme', theme);
+    const filters = page.locator('.experiment-filters');
+    const boundary = filters.getByRole('combobox', { name: 'Boundary', exact: true });
+    const selectBackground = await root.evaluate((element) => {
+      const computed = document.createElement('span');
+      computed.style.color = 'var(--bg-elevated)';
+      element.append(computed);
+      const color = getComputedStyle(computed).color;
+      computed.remove();
+      return color;
+    });
+    await expect(boundary).toHaveCSS('background-color', selectBackground);
+    for (const name of ['Experiment class', 'Invariant', 'Outcome']) {
+      const input = filters.getByRole('textbox', { name, exact: true });
+      await expect(input).toBeEnabled();
+      await expect(input).toHaveCSS('background-color', selectBackground);
+    }
+    const ratios = await root.evaluate((element, palette) => {
+      const styles = getComputedStyle(element);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      const pixel = (color: string, background?: string) => {
+        ctx.clearRect(0, 0, 1, 1);
+        if (background) {
+          ctx.fillStyle = background;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const luminance = (rgb: number[]) => {
+        const [r, g, b] = rgb.map((channel) => {
+          const normalized = channel / 255;
+          return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const token = (name: string) => styles.getPropertyValue(name).trim();
+      const scene = palette === 'dark' ? '#805549' : '#c59b8a';
+      const layer = (name: string, behind: string) =>
+        `rgb(${pixel(token(name), behind).join(' ')})`;
+      const glass = (name: string, behind: string) => layer('--gd-gloss', layer(name, behind));
+      const frame = glass('--gd-frame', scene);
+      const surfaces = [
+        frame,
+        glass('--gd-rail', scene),
+        glass('--gd-card', frame),
+        token('--bg-surface'),
+        token('--bg-elevated'),
+        token('--selected-surface'),
+      ];
+      const contrast = (foreground: number, background: number) =>
+        (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+      const ratios = Object.fromEntries(
+        [
+          '--text-primary',
+          '--text-muted',
+          '--text-dim',
+          '--accent-cyan',
+          '--semantic-green',
+          '--semantic-red',
+          '--semantic-amber',
+          '--fixture-ink',
+        ].map((name) => {
+          const foreground = luminance(pixel(token(name)));
+          return [
+            name,
+            Math.min(
+              ...surfaces.map((surface) => {
+                const background = luminance(pixel(surface));
+                return contrast(foreground, background);
+              })
+            ),
+          ];
+        })
+      );
+      for (const input of document.querySelectorAll('.experiment-filters input')) {
+        const name = input.getAttribute('aria-label');
+        const style = getComputedStyle(input);
+        const placeholder = getComputedStyle(input, '::placeholder');
+        const background = luminance(pixel(style.backgroundColor));
+        ratios[`${name} input`] = contrast(luminance(pixel(style.color)), background);
+        ratios[`${name} placeholder`] = contrast(
+          luminance(pixel(placeholder.color, style.backgroundColor)),
+          background
+        );
+      }
+      return ratios;
+    }, theme);
+    for (const name of ['Experiment class', 'Invariant', 'Outcome']) {
+      expect(ratios).toHaveProperty(`${name} input`);
+      expect(ratios).toHaveProperty(`${name} placeholder`);
+    }
+    for (const [token, ratio] of Object.entries(ratios))
+      expect(ratio, `${theme} ${token}`).toBeGreaterThanOrEqual(4.5);
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Light appearance' }).click();
+      await page.emulateMedia({ colorScheme: 'dark' });
+    }
+  }
+});
+
+test('sample counts do not animate and reduced motion disables page entrance', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const counts: string[] = [];
+    Object.defineProperty(window, 'observedRecorderCounts', { value: counts });
+    new MutationObserver(() => {
+      const count = document.querySelector('.recorder-count-value')?.textContent;
+      if (count) counts.push(count);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  await page.goto('/?sample=1');
+  const content = page.locator('.content');
+  await expect(content).toHaveAttribute('data-entrance-motion', 'enabled');
+  const count = page.locator('.recorder-count-value').first();
+  const expected = String(sample.run.metrics.experimentsCompleted);
+  await expect(count).toHaveText(expected);
+  await expect(content).toHaveCSS('opacity', '1');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(content).not.toHaveAttribute('data-entrance-motion', 'enabled');
+  const seen = await page.evaluate(() => Reflect.get(window, 'observedRecorderCounts') as string[]);
+  expect([...new Set(seen)]).toEqual([expected]);
+});
+
 test('live API without runs is honest and never starts a run', async ({ page }) => {
   let posts = 0;
   await page.route('**/api/v1/**', async (route) => {
@@ -41,9 +174,35 @@ test('sample incident scrubs measured state and preserves a deep link', async ({
 });
 
 test('sample blackout cannot mutate; report exports its manifest', async ({ page }) => {
+  if (process.env.AFTERLIFE_FOCUSED_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.addInitScript(() => localStorage.setItem('afterlife-theme', 'dark'));
+  }
   await page.goto('/?sample=1&view=blackout');
+  await expect(page.getByRole('banner').getByText('SAMPLE FIXTURE')).toBeVisible();
+  await expect(page.getByText('No recorded worker interruption or resume sequence.')).toBeVisible();
+  await expect(page.locator('.worker-stages')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Interrupt agents', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Restore worker', exact: true })).toBeDisabled();
+  const receipt = page.getByRole('article').filter({ hasText: 'sample-reconciliation-receipt' });
+  await expect(receipt).toContainText('4 → 5');
+  await expect(receipt).toContainText('2026-12-19T02:00:08.000Z');
+  await expect(receipt).toContainText('sample-checkpoint-authorization');
+  await expect(receipt.getByRole('heading', { name: 'Skipped steps' }).locator('..')).toContainText(
+    'Authorize payment'
+  );
+  await expect(
+    receipt.getByRole('heading', { name: 'Steps executed after resume' }).locator('..')
+  ).toContainText('Reconcile order');
+  if (process.env.AFTERLIFE_FOCUSED_SCREENSHOTS) {
+    await page.evaluate(() => document.fonts.ready);
+    await receipt.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: join(process.env.AFTERLIFE_FOCUSED_SCREENSHOTS, 'blackout-sample-1440.png'),
+      fullPage: true,
+    });
+  }
   await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
@@ -63,6 +222,41 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
   ).toBeVisible();
+});
+
+test('blackout stages an observed interruption and later resume, with a static reduced-motion view', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const receipt = { ...sample.receipts[0], resumedAt: sample.run.startedAt };
+  await page.route('**/receipts', (route) =>
+    route.fulfill({ json: { items: [receipt], nextCursor: null } })
+  );
+  await page.route('**/events', (route) =>
+    route.fulfill({
+      json: {
+        items: ['worker.lease_acquired', 'worker.resume_started'].map((kind, index) => ({
+          id: `synthetic-worker-${index}`,
+          runId: sample.run.id,
+          timestamp: sample.run.startedAt,
+          sequence: 20 + index,
+          kind,
+          title: kind,
+          recoveryReceiptId: receipt.id,
+        })),
+        nextCursor: null,
+      },
+    })
+  );
+  await page.goto('/?view=blackout');
+  const stages = page.locator('.worker-stages');
+  await expect(stages).toHaveAttribute('data-sequence', 'paired');
+  const resumed = stages.locator('[data-stage="resumed"]');
+  await expect(resumed).toContainText('#21');
+  await expect(stages).toHaveAttribute('data-stage-motion', 'enabled');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
+  await expect(resumed).toBeVisible();
 });
 
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
@@ -85,6 +279,7 @@ test('sample Dispatch downloads only redacted aggregates for the public card', a
 test('contract server drives fixture mode, recorded replay, and read-only settings', async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
@@ -93,7 +288,7 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await page.keyboard.press('Tab');
   await expect(skipLink).toBeFocused();
   await expect(page.getByRole('heading', { name: /Operations Overview/ })).toHaveCount(0);
-  await expect(page.getByText('TEST FIXTURE', { exact: true })).toBeVisible();
+  await expect(page.getByRole('banner').getByText('TEST FIXTURE', { exact: true })).toBeVisible();
   await expect(page.getByText('Stream connected')).toBeVisible();
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Command menu' })).toBeVisible();
@@ -107,7 +302,7 @@ test('contract server drives fixture mode, recorded replay, and read-only settin
   await expect(page.getByText('Last observed: 02:00:06 UTC')).toBeVisible();
   await expect(page.getByRole('link', { name: 'React Flow' })).toBeVisible();
   await page.getByRole('link', { name: 'Experiments' }).click();
-  await page.getByRole('button', { name: /: violated$/ }).click();
+  await page.getByRole('button', { name: /: violated$/i }).click();
   await expect(page.getByText('Snapshot differences:')).toBeVisible();
   await page.getByRole('link', { name: 'Open recording' }).click();
   await expect(
@@ -236,8 +431,11 @@ for (const [size, width, height] of [
     await page.goto('/?sample=1');
     await expect(page.getByRole('heading', { name: 'Execution timeline' })).toBeVisible();
     await screenshot('overview-sample');
-    if (size === 'mobile')
-      expect(await page.locator('body').evaluate((body) => body.scrollHeight)).toBeLessThan(1300);
+    if (size === 'mobile') {
+      const briefing = page.getByLabel('Night summary');
+      await expect(briefing).toBeInViewport();
+      expect(await page.locator('body').evaluate((body) => body.scrollHeight)).toBeLessThan(1600);
+    }
     await page.getByRole('button', { name: 'Jump to incident' }).click();
     await expect(page.getByRole('complementary', { name: 'Event details' })).toBeVisible();
     await screenshot('execution-timeline-sample');
@@ -252,10 +450,20 @@ for (const [size, width, height] of [
       page.getByRole('button', { name: 'Interrupt agents', exact: true })
     ).toBeDisabled();
     await screenshot('blackout-sample');
-    await expect(page.getByText('Receipt ID: sample-reconciliation-receipt')).toBeVisible();
-    await page.getByText('Reconciled operation identities').click();
-    if (size === 'desktop')
-      await page.getByText('Receipt ID: sample-reconciliation-receipt').scrollIntoViewIfNeeded();
+    const receiptId = page.getByText('sample-reconciliation-receipt', { exact: true });
+    await expect(receiptId).toBeVisible();
+    const evidence = page.getByRole('article').filter({ has: receiptId }).locator('details');
+    const identity = evidence.getByText('sample-order-persistence', { exact: true }).first();
+    await expect(identity).toBeHidden();
+    await evidence.getByText('Worker and operation evidence').click();
+    await expect(identity).toBeVisible();
+    await expect(
+      evidence
+        .locator('dt')
+        .filter({ hasText: /^Reconciled$/ })
+        .locator('..')
+    ).toHaveText('ReconciledNone recorded');
+    if (size === 'desktop') await receiptId.scrollIntoViewIfNeeded();
     await screenshot('recovery-receipt-sample');
     await page.goto('/?sample=1&view=incidents');
     await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();

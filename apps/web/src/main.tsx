@@ -1,10 +1,13 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/manrope';
 import './styles.css';
 import './black-box.css';
 import './workspace.css';
+import './glass.css';
+import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
-import { Empty, Icon, Panel, Status, type IconName } from './ui';
+import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
   Candidate,
@@ -21,15 +24,18 @@ import type {
 } from './api/contract';
 import { sample } from './sample';
 import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
-import { ReplayView } from './views/replay';
 import { Blackout, MorningReport } from './views/handovers';
 import { Dispatch } from './views/dispatch';
 import { Activity } from './views/activity';
 import { Campaigns } from './views/campaigns';
 import { Agents } from './views/agents';
 import { Integrations } from './views/integrations';
+import { Attention, NightSummary } from './views/overview';
 
 const AgentTopology = lazy(() => import('./views/topology'));
+const ReplayView = lazy(() =>
+  import('./views/replay').then(({ ReplayView }) => ({ default: ReplayView }))
+);
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -182,14 +188,37 @@ function App() {
       ? selectedView
       : 'overview';
   const isSample = params.get('sample') === '1';
+  const content = useRef<HTMLElement>(null);
+  const runParam = params.get('run');
+  useWorkspaceMotion(content, [view, runParam, isSample], (element) => {
+    element.dataset.entranceMotion = 'enabled';
+    gsap.fromTo(
+      element,
+      { y: 4, opacity: 0.72 },
+      {
+        y: 0,
+        opacity: 1,
+        duration: 0.22,
+        clearProps: 'opacity,transform',
+        ease: 'power2.out',
+      }
+    );
+    return () => {
+      delete element.dataset.entranceMotion;
+    };
+  });
   const [index, setIndex] = useState<Index | null>(null);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
-  const [theme, setTheme] = useState(() =>
-    localStorage.getItem('afterlife-theme') === 'light' ? 'light' : 'dark'
+  const [appearance, setAppearance] = useState(() => localStorage.getItem('afterlife-theme'));
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches
   );
+  const theme =
+    appearance === 'light' || appearance === 'dark' ? appearance : systemDark ? 'dark' : 'light';
+  const toggleTheme = () => setAppearance(theme === 'light' ? 'dark' : 'light');
   const [compact, setCompact] = useState(
     () => localStorage.getItem('afterlife-compact') === 'true'
   );
@@ -206,11 +235,19 @@ function App() {
     window.matchMedia('(max-width: 768px)').matches ? setDrawer(!drawer) : setCompact(!compact);
 
   useEffect(() => {
+    const preference = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(preference.matches);
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('afterlife-theme', theme);
+    if (appearance === 'light' || appearance === 'dark')
+      localStorage.setItem('afterlife-theme', appearance);
     localStorage.setItem('afterlife-compact', String(compact));
     localStorage.setItem('afterlife-groups', [...groups].join(','));
-  }, [theme, compact, groups]);
+  }, [theme, appearance, compact, groups]);
 
   useEffect(() => {
     if (isSample) return;
@@ -397,7 +434,7 @@ function App() {
       {
         label: 'Change theme',
         group: 'Workspace',
-        run: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+        run: toggleTheme,
       },
       { label: 'Toggle sidebar', group: 'Workspace', run: toggleSidebar },
       { label: 'Keyboard shortcuts', group: 'Workspace', run: () => setShortcuts(true) },
@@ -434,6 +471,7 @@ function App() {
           <a className="brand" href={link('overview')}>
             <Icon name="logo" size={26} />
             <span className="nav-label">AFTERLIFE</span>
+            <small className="nav-label recorder-brand-caption">Recovery workspace</small>
           </a>
           <a className="sidebar-context" href={link('settings')}>
             {project?.name ?? 'No repository connected'}
@@ -485,11 +523,6 @@ function App() {
               </details>
             ))}
           </nav>
-          <div className="sidebar-bottom">
-            <button onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
-              {theme === 'light' ? 'Dark appearance' : 'Light appearance'}
-            </button>
-          </div>
         </aside>
         {drawer && (
           <button
@@ -519,6 +552,7 @@ function App() {
             </div>
             <div className="row">
               <Status
+                className={mode.includes('FIXTURE') ? 'mode-badge fixture-mode' : 'mode-badge'}
                 value={
                   isSample
                     ? 'warning'
@@ -549,12 +583,19 @@ function App() {
               >
                 <Icon name="terminal" />
               </button>
+              <button
+                className="topbar-action"
+                aria-label={theme === 'light' ? 'Dark appearance' : 'Light appearance'}
+                onClick={toggleTheme}
+              >
+                <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+              </button>
             </div>
             <a href={isSample ? '?view=overview' : '?sample=1&view=overview'}>
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
-          <main id="content" className="content">
+          <main id="content" className="content" data-recorder-view={view} ref={content}>
             {isSample && (
               <div className="notice">
                 <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,
@@ -572,11 +613,16 @@ function App() {
               <>
                 <header className="page-head">
                   <div>
+                    <p className="recorder-kicker">Run telemetry</p>
                     <h1>Mission control</h1>
                     <p className="muted">
-                      {project
-                        ? `${project.name} · ${run?.revision ?? 'No revision reported'}`
-                        : 'Select a repository to inspect its reliability evidence.'}
+                      {project ? (
+                        <>
+                          {project.name} · <code>{run?.revision ?? 'No revision reported'}</code>
+                        </>
+                      ) : (
+                        'Select a repository to inspect its reliability evidence.'
+                      )}
                     </p>
                   </div>
                   <div className="row">
@@ -588,23 +634,60 @@ function App() {
                     </a>
                   </div>
                 </header>
+                {run && <NightSummary run={run} mode={mode} sample={isSample} />}
                 <dl className="operational-summary">
                   {(
                     [
-                      ['Campaign', run?.status],
+                      ['Campaign', run?.status, 'Recorded execution status of the selected run.'],
                       [
                         'Runtime',
                         run?.elapsedMs == null ? null : `${(run.elapsedMs / 1000).toFixed(1)} s`,
+                        'Time from run creation to the recorded workflow finish.',
                       ],
-                      ['Scenarios', run?.metrics.experimentsCompleted],
-                      ['Confirmed failures', run?.metrics.confirmedFailures],
-                      ['Verified repairs', run?.metrics.verifiedRepairs],
-                      ['Review decisions', run?.metrics.unresolvedDecisions],
+                      [
+                        'Scenarios',
+                        run?.metrics.experimentsCompleted,
+                        'Number of completed experiment cases.',
+                      ],
+                      [
+                        'Failure groups',
+                        run?.metrics.confirmedFailures,
+                        'Number of distinct recorded application failure groups.',
+                      ],
+                      [
+                        'Verified repairs',
+                        run?.metrics.verifiedRepairs,
+                        'Number of candidates with a verified verdict on this run.',
+                      ],
+                      [
+                        'Review decisions',
+                        run?.metrics.unresolvedDecisions,
+                        'Number of candidates with a pending or inconclusive verdict on this run.',
+                      ],
                     ] as const
-                  ).map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value ?? 'Not reported'}</dd>
+                  ).map(([label, value, definition]) => (
+                    <div
+                      key={label}
+                      data-critical={label === 'Failure groups' && Number(value) > 0}
+                    >
+                      <dt>
+                        <MetricHint definition={definition}>{label}</MetricHint>
+                      </dt>
+                      <dd>
+                        {typeof value === 'number' ? (
+                          <RecordedCount
+                            key={run?.id}
+                            value={value}
+                            animate={!isSample && run?.mode !== 'recorded_replay'}
+                          />
+                        ) : (
+                          <span
+                            className={label === 'Runtime' && value !== null ? 'mono' : undefined}
+                          >
+                            {value ?? 'Not reported'}
+                          </span>
+                        )}
+                      </dd>
                     </div>
                   ))}
                 </dl>
@@ -626,30 +709,11 @@ function App() {
                 ) : (
                   <>
                     <Activity compact events={data.events} artifact={artifact} />
-                    <section className="attention panel">
-                      <h2>Requires attention</h2>
-                      {data.incidents.length ? (
-                        data.incidents.slice(0, 5).map((entry) => (
-                          <a key={entry.id} href={link('incidents', entry.id)}>
-                            <span>{entry.title}</span>
-                            <span className="muted">{entry.severity} · Incident</span>
-                          </a>
-                        ))
-                      ) : (
-                        <p>No incidents reported in the available evidence.</p>
-                      )}
-                      {data.candidates
-                        .filter(
-                          (entry) => entry.verdict === 'pending' || entry.verdict === 'inconclusive'
-                        )
-                        .slice(0, 5)
-                        .map((entry) => (
-                          <a key={entry.id} href={link('repairs', entry.id)}>
-                            <span>{entry.title}</span>
-                            <span className="muted">{entry.verdict} · Review</span>
-                          </a>
-                        ))}
-                    </section>
+                    <Attention
+                      incidents={data.incidents}
+                      experiments={data.experiments}
+                      link={link}
+                    />
                     <div className="overview-context">
                       <span>
                         Agent activity: {run?.currentAgent ?? 'No current agent reported'}
@@ -751,6 +815,7 @@ function App() {
                 run={run}
                 supervisor={data?.supervisor ?? null}
                 receipts={data?.receipts ?? []}
+                events={isSample ? [] : (data?.events ?? [])}
                 allowed={!isSample && !!index?.health.localDemoEnabled}
                 refresh={refresh}
               />
@@ -951,12 +1016,14 @@ function WorkerControl({
   run,
   supervisor,
   receipts,
+  events,
   allowed,
   refresh,
 }: {
   run?: Run;
   supervisor: Supervisor | null;
   receipts: Receipt[];
+  events: RunEvent[];
   allowed: boolean;
   refresh: () => void;
 }) {
@@ -988,6 +1055,8 @@ function WorkerControl({
   }
   return (
     <Blackout
+      run={run}
+      events={events}
       supervisor={supervisor}
       receipts={receipts}
       canMutate={canMutate}
@@ -1036,14 +1105,16 @@ function Recording({
       </Empty>
     );
   return (
-    <ReplayView
-      incident={incident}
-      replay={replay}
-      eventId={eventId}
-      onEvent={onEvent}
-      artifact={artifact}
-      newRunHref="?view=settings"
-    />
+    <Suspense fallback={<p role="status">Loading replay view…</p>}>
+      <ReplayView
+        incident={incident}
+        replay={replay}
+        eventId={eventId}
+        onEvent={onEvent}
+        artifact={artifact}
+        newRunHref="?view=settings"
+      />
+    </Suspense>
   );
 }
 

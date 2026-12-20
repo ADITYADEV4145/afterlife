@@ -40,6 +40,8 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Body: `{ projectId, mode, idempotencyKey }`. Return the created or already accepted Run. Enforce registered project approval; repeated identical keys do not start new runs.
 - **`GET /api/v1/runs/:runId/summary`**
   - Retrieve summary metrics and state for a specific run.
+  - `experimentsWithViolations` counts distinct experiment cases with at least one violated evaluation. The legacy `confirmedFailures` field counts application failure groups.
+  - `invariantViolations` counts persisted violated evaluations, not distinct failure groups. `repairsReadyForReview` counts final ready-for-review candidate verdicts for the run or its linked same-mode repair runs. Missing evidence is reported as `null`.
 - **`GET /api/v1/runs/:runId/events`**
   - Retrieve historical events for a run. The optional `after` query takes a persisted event ID from the selected run.
 - **`GET /api/v1/runs/:runId/events/stream`**
@@ -55,6 +57,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/experiments`**
   - List experiments for a run.
+  - Evaluations include the checkout invariant's name and description when the definition is known.
 - **`GET /api/v1/runs/:runId/experiments/:expId`**
   - Retrieve specific experiment details.
 - **`GET /api/v1/runs/:runId/candidates`**
@@ -68,6 +71,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/incidents`**
   - List incidents associated with a run.
+  - Known invariant definitions, first-observation experiment IDs and recorded violation counts are included when available.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId`**
   - Retrieve incident details.
 - **`GET /api/v1/runs/:runId/incidents/:incidentId/replay`**
@@ -77,8 +81,9 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/supervisor`**
   - Retrieve supervisor status and controls.
+  - The latest recorded `worker.lease_acquired` event and matching receipt provide historical lease details, not supervisor availability or process liveness.
 - **`GET /api/v1/runs/:runId/receipts`**
-  - Retrieve receipts with nullable measurements.
+  - Retrieve persisted worker recovery receipts. Replacement fencing tokens, checkpoint, steps skipped or executed after resume, and outcome come from the receipt. Resume and completion events reference the receipt. Lease expiry does not by itself identify what stopped the old worker.
 - **`GET /api/v1/runs/:runId/morning-report`**
   - Retrieve the morning report manifest (v1 canonical counts).
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
