@@ -1,13 +1,14 @@
 import type { Run, RunAgentId, Supervisor } from '../api/contract';
-import { Icon, Status, type IconName } from '../ui';
+import { AgentMark } from '../brand';
+import { Status } from '../ui';
 
-const agents: [RunAgentId, string, IconName][] = [
-  ['ATLAS', 'Workflow analysis', 'logo'],
-  ['CHAOS', 'Interruption testing', 'activity'],
-  ['PHOENIX', 'Repair coordination', 'git'],
-  ['ARGUS', 'Independent verification', 'shield'],
-  ['LOKI', 'Verification quality', 'experiments'],
-  ['SUPERVISOR', 'Recovery observation', 'clock'],
+const agents: [RunAgentId, string][] = [
+  ['ATLAS', 'Workflow analysis'],
+  ['CHAOS', 'Interruption testing'],
+  ['PHOENIX', 'Repair coordination'],
+  ['ARGUS', 'Independent verification'],
+  ['LOKI', 'Verification quality'],
+  ['SUPERVISOR', 'Recovery observation'],
 ];
 
 export function Agents({
@@ -50,14 +51,14 @@ export function Agents({
               </tr>
             </thead>
             <tbody>
-              {agents.map(([id, role, icon]) => {
+              {agents.map(([id, role]) => {
                 const record = run?.agents.find((entry) => entry.id === id);
                 const worker = id === 'SUPERVISOR' ? supervisor : null;
                 return (
                   <tr key={id} data-selected={selectedId === id}>
                     <td>
                       <a className="agent-name" href={link('agents', id)}>
-                        <Icon name={icon} />
+                        <AgentMark id={id} />
                         <span>
                           {id}
                           <small>{role}</small>

@@ -1,13 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/manrope';
+import '@fontsource-variable/bricolage-grotesque';
 import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import './glass.css';
+import './brand.css';
 import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
+import { BrandMark } from './brand';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
   Candidate,
@@ -469,8 +472,8 @@ function App() {
         </a>
         <aside className="sidebar">
           <a className="brand" href={link('overview')}>
-            <Icon name="logo" size={26} />
-            <span className="nav-label">AFTERLIFE</span>
+            <BrandMark size={30} />
+            <span className="nav-label brand-wordmark">AFTERLIFE</span>
             <small className="nav-label recorder-brand-caption">Recovery workspace</small>
           </a>
           <a className="sidebar-context" href={link('settings')}>
