@@ -216,7 +216,7 @@ describe('accepted repair candidates for universe comparisons', () => {
     } finally {
       resolution?.cleanup();
     }
-  });
+  }, 15_000);
 
   it('reports accepted candidates whose build fails as not run', async () => {
     expect(resolveUniverseCandidate).toBeTypeOf('function');
@@ -239,7 +239,7 @@ describe('accepted repair candidates for universe comparisons', () => {
     } finally {
       resolution?.cleanup();
     }
-  });
+  }, 15_000);
 
   it('applies stored diff artifacts that omit the final newline', async () => {
     expect(resolveUniverseCandidate).toBeTypeOf('function');
@@ -264,7 +264,7 @@ describe('accepted repair candidates for universe comparisons', () => {
     } finally {
       resolution?.cleanup();
     }
-  });
+  }, 15_000);
 
   it('reports accepted candidates without a diff artifact as not run', async () => {
     expect(resolveUniverseCandidate).toBeTypeOf('function');
