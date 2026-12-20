@@ -2,7 +2,7 @@
 
 Observatory retains the [warm glass workspace](design/dashboard-glass.md). Playback differences are labeled in text; the Playback Stage input, elapsed bounds and textual activity list provide keyboard alternatives to dragging.
 
-This is a description of the current dashboard styling, not a redesign proposal. The web entrypoint imports `styles.css`, `black-box.css`, `workspace.css`, and `glass.css` in that order from `apps/web/src/main.tsx`; their current tokens and selectors define the appearance.
+This is a description of the current dashboard styling, not a redesign proposal. The web entrypoint imports `styles.css`, `black-box.css`, `workspace.css`, `glass.css`, `brand.css`, `observatory.css`, and `dispatch.css` in that order from `apps/web/src/main.tsx`; their current tokens and selectors define the appearance.
 
 ## Surfaces and layout
 
@@ -21,3 +21,9 @@ The sidebar “logo” is not a self-hosted brand image: `apps/web/src/ui.tsx` m
 Existing components and classes convey system state: `Status` badges use semantic colors; fixture labels use the fixture ink token; tables and metrics use tabular numerals; focus-visible controls keep a visible outline; reduced-motion behavior is handled by the existing motion helper. Replay and operations panels reuse existing panel, row, and table classes rather than a separate visual language.
 
 No redesign, new palette, or logo asset is introduced by this document.
+
+## Morning Report and Dispatch
+
+Morning Report and Dispatch use the existing dashboard's warm glass surfaces, light and dark theme tokens, Manrope, Bricolage Grotesque and Geist Mono. They reuse the pill navigation, button, panel and metric primitives rather than installing a separate editorial theme.
+
+The report puts source, outcome and the next action first. An ordered execution line links recorded observations to evidence. Dispatch pairs configuration with a device-width preview and shows a distinct redacted attachment. On narrow screens the panels stack; hover is not required to see actions or labels.

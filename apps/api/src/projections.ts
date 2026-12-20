@@ -7,11 +7,16 @@ import type {
 import { buildRepairHistory } from '@afterlife/repair';
 import { CHECKOUT_CONTRACT, checkoutSnapshotSchema } from '@afterlife/experiments';
 import {
+  classifyCampaign,
+  measured,
+  reportSource,
   runAgentIdSchema,
   repairLifecycleStateSchema,
   sonarStatusSchema,
   type Candidate,
   type Experiment,
+  type EvidenceReference,
+  type Handover,
   type Incident,
   type Replay,
   type Receipt,
@@ -581,11 +586,24 @@ export class DashboardData {
     return buildRepairHistory(this.store, identifier);
   }
 
-  report(run: StoredRun): Report | null {
+  report(run: StoredRun, priorityInvariants: readonly string[] = []): Report | null {
+    const sourceRun = this.store.getRun(string(run.metadata.sourceExperimentRunId) ?? run.id);
+    const campaignRun = sourceRun?.executionMode === run.executionMode ? sourceRun : run;
+    const canonicalCampaign = this.campaign(campaignRun);
     const campaign = this.campaign(run);
     const workflows = this.store.listRepairWorkflows(run.id);
-    if (campaign?.status !== 'completed' && !workflows.some((entry) => entry.payload.finalResult))
-      return null;
+    if (!canonicalCampaign && !workflows.some((entry) => entry.payload.finalResult)) return null;
+    const relatedRuns = canonicalCampaign
+      ? this.store
+          .listRuns(campaignRun.projectId)
+          .filter(
+            (entry) =>
+              entry.id === campaignRun.id ||
+              (entry.metadata.sourceExperimentRunId === campaignRun.id &&
+                entry.executionMode === campaignRun.executionMode)
+          )
+      : [run];
+    const recoveryReceipts = relatedRuns.flatMap((entry) => this.receipts(entry));
     const groups = this.groups(run).filter((entry) => entry.failureKind === 'application');
     const candidates = this.candidates(run);
     const verified = candidates.filter((entry) => entry.verdict === 'verified');
@@ -602,8 +620,21 @@ export class DashboardData {
           entry.name === 'checkout-experiment-campaign-report'
       )
       .map((entry) => entry.id);
+    const dashboardRun = this.run(run);
+    const { handover, priorityIncidentDetails } = this.handover(
+      campaignRun,
+      canonicalCampaign,
+      relatedRuns,
+      recoveryReceipts,
+      priorityInvariants
+    );
     return {
       version: 1,
+      handover,
+      ...(priorityIncidentDetails && { priorityIncidentDetails }),
+      repairCandidates: relatedRuns.flatMap((entry) =>
+        this.candidates(entry).map((candidate) => ({ runId: entry.id, candidate }))
+      ),
       runId: run.id,
       generatedAt: campaign?.updatedAt ?? workflows.at(-1)?.updatedAt ?? run.createdAt,
       headline: campaign ? 'Checkout campaign evidence' : 'Repair review evidence',
@@ -643,8 +674,8 @@ export class DashboardData {
         'No fully verified candidates recorded'
       ),
       rejected: outcome(rejected, 'Rejected candidates', 'No candidate rejection recorded'),
-      recoveryReceipts: this.receipts(run),
-      sonar: this.run(run).integrations.sonar,
+      recoveryReceipts,
+      sonar: dashboardRun.integrations.sonar,
       decisions: candidates
         .filter((entry) => entry.verdict === 'inconclusive')
         .map((entry) => entry.reason),
@@ -652,6 +683,271 @@ export class DashboardData {
       limitations: [
         'Derived from persisted campaign, repair, and available worker recovery evidence. Deliveries are not reported by this API.',
       ],
+    };
+  }
+
+  private handover(
+    run: StoredRun,
+    campaign: ReturnType<DashboardData['campaign']>,
+    relatedRuns: StoredRun[],
+    receipts: Receipt[],
+    priorityInvariants: readonly string[]
+  ): { handover: Handover; priorityIncidentDetails: Incident | undefined } {
+    const ref = (
+      kind: EvidenceReference['kind'],
+      id: string,
+      runId = run.id
+    ): EvidenceReference => ({
+      kind,
+      id,
+      runId,
+    });
+    const runRef = ref('run', run.id);
+    const campaignRef = campaign ? ref('campaign', campaign.id) : runRef;
+    const repairs = relatedRuns.flatMap((entry) => this.store.listRepairWorkflows(entry.id));
+    const sonar = this.run(run).integrations.sonar;
+    const repairRefs = repairs.map((entry) => ref('repair', entry.taskId, entry.runId));
+    const verdicts = new Map(
+      repairs.flatMap((entry) =>
+        rows(record(entry.payload.finalResult).candidates).flatMap((candidate) => {
+          const id = string(candidate.candidateId);
+          return id ? [[id, { entry, verdict: record(candidate.verdict) }] as const] : [];
+        })
+      )
+    );
+    const incidentGroups = this.groups(run).filter((entry) => entry.failureKind === 'application');
+    const verifiedIncidents = new Set(
+      [...verdicts.values()]
+        .filter(({ verdict }) => verdict.fullyVerified === true)
+        .map(({ entry }) => entry.failureFingerprint)
+    );
+    const unresolvedGroups =
+      campaign?.status === 'completed'
+        ? incidentGroups.filter((entry) => !verifiedIncidents.has(entry.fingerprint))
+        : null;
+    const unresolved = unresolvedGroups?.length ?? null;
+    const accepted = [...verdicts.values()].filter(
+      ({ verdict }) => verdict.candidateStatus === 'ready_for_review'
+    ).length;
+    const rejected = [...verdicts.values()].filter(
+      ({ verdict }) => verdict.candidateStatus === 'rejected'
+    ).length;
+    const candidates = new Set([
+      ...verdicts.keys(),
+      ...relatedRuns.flatMap((entry) =>
+        this.store.listRepairCandidates(entry.id).map((candidate) => candidate.id)
+      ),
+    ]);
+    const cases = campaign ? this.store.listExperimentCases(campaign.id) : [];
+    const receiptRefs = receipts.map((entry) => ref('receipt', entry.id, entry.runId));
+    const durations = receipts
+      .flatMap((entry) =>
+        entry.outcome === 'completed' && entry.durationMs !== null && entry.durationMs >= 0
+          ? [entry.durationMs]
+          : []
+      )
+      .sort((a, b) => a - b);
+    const middle = Math.floor(durations.length / 2);
+    const median = durations.length
+      ? ((durations[middle] ?? 0) + (durations[Math.floor((durations.length - 1) / 2)] ?? 0)) / 2
+      : null;
+    const firstIncident = [...incidentGroups].sort(
+      (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
+    )[0];
+    const orderedUnresolved = unresolvedGroups?.sort(
+      (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
+    );
+    const priorityIncident =
+      orderedUnresolved?.find(
+        (entry) => entry.invariantId != null && priorityInvariants.includes(entry.invariantId)
+      ) ?? orderedUnresolved?.[0];
+    const finishedRepair =
+      !campaign && (run.status === 'completed' || run.status === 'failed')
+        ? repairs
+            .filter((entry) => entry.payload.finalResult)
+            .map((entry) => entry.updatedAt)
+            .sort((a, b) => Date.parse(a) - Date.parse(b))
+            .at(-1)
+        : undefined;
+    const outcome = classifyCampaign({
+      failed: campaign?.status === 'failed' || run.status === 'failed',
+      completed: campaign?.status === 'completed',
+      partial: cases.some((entry) => entry.status === 'completed'),
+      unresolved,
+      ready: accepted,
+      mandatoryEvidenceAvailable:
+        sonar === 'passed' &&
+        cases.length > 0 &&
+        cases.every((entry) => entry.status === 'completed') &&
+        !this.groups(run).some(
+          (entry) => entry.failureKind === 'infrastructure' || entry.evidenceQuality !== 'complete'
+        ),
+    });
+    const start = campaign?.createdAt ?? run.createdAt;
+    const completion =
+      campaign?.status === 'completed' || campaign?.status === 'failed'
+        ? campaign.updatedAt
+        : (finishedRepair ?? null);
+    const outcomeSources = [
+      campaignRef,
+      ...incidentGroups.map((entry) => ref('incident', entry.fingerprint)),
+      ...repairRefs,
+    ];
+    const evidence = relatedRuns.flatMap((entry) =>
+      this.store
+        .listArtifacts(entry.id)
+        .filter(
+          (item) =>
+            item.name.startsWith('repair-review-bundle-') ||
+            item.name === 'checkout-experiment-campaign-report'
+        )
+        .map((item) => ref('artifact', item.id, entry.id))
+    );
+    const limitations = [
+      'Active execution time, confirmed worker interruption totals, and runtime costs are not recorded by this projection.',
+      'Unresolved counts incidents without a verified candidate. Merge, deployment, and operational closure are not tracked here.',
+      ...(sonar === 'passed'
+        ? []
+        : [
+            'Passing SonarQube evidence is unavailable; this report does not assert campaign success.',
+          ]),
+    ];
+    const handover: Handover = {
+      version: 1,
+      id: `handover:${campaign?.id ?? run.id}`,
+      source: reportSource(run.executionMode),
+      runId: run.id,
+      campaignId: campaign?.id ?? null,
+      repository: this.store.getProject(run.projectId)?.name ?? null,
+      branch: string(run.metadata.branch) ?? null,
+      revision: run.sourceRevision,
+      start,
+      completion,
+      generatedAt:
+        [campaign?.updatedAt ?? run.createdAt, ...repairs.map((entry) => entry.updatedAt)]
+          .sort((a, b) => Date.parse(a) - Date.parse(b))
+          .at(-1) ?? run.createdAt,
+      timezone: 'UTC',
+      outcome,
+      outcomeSources,
+      headline: campaign ? 'Checkout campaign handover' : 'Repair workflow handover',
+      nextAction: unresolved
+        ? 'Review the first unresolved incident and replay its evidence.'
+        : accepted
+          ? 'Review the repair candidates and their mandatory verification results.'
+          : 'Review the campaign evidence and any missing verification before drawing conclusions.',
+      ...(priorityIncident && {
+        priorityIncident: { kind: 'incident', id: priorityIncident.fingerprint, runId: run.id },
+      }),
+      measurements: {
+        elapsedMs: measured(
+          completion ? Math.max(0, Date.parse(completion) - Date.parse(start)) : null,
+          [campaignRef]
+        ),
+        activeExecutionMs: measured(null, []),
+        workflows: measured((campaign ? 1 : 0) + repairs.length, [campaignRef, ...repairRefs]),
+        scenarios: measured(campaign ? cases.length : null, [
+          campaignRef,
+          ...cases.map((entry) => ref('scenario', entry.experimentId)),
+        ]),
+        incidents: measured(campaign ? incidentGroups.length : null, outcomeSources),
+        agentInterruptions: measured(null, []),
+        successfulRecoveries: measured(
+          receipts.filter((entry) => entry.outcome === 'completed').length,
+          receiptRefs
+        ),
+        failedRecoveries: measured(
+          receipts.filter((entry) => entry.outcome === 'failed' || entry.outcome === 'cancelled')
+            .length,
+          receiptRefs
+        ),
+        unknownRecoveries: measured(
+          receipts.filter((entry) => entry.outcome == null).length,
+          receiptRefs
+        ),
+        medianRecoveryMs: measured(median, receiptRefs),
+        repeatedWork: measured(null, []),
+        acceptedRepairs: measured(accepted, repairRefs),
+        rejectedRepairs: measured(rejected, repairRefs),
+        pendingRepairs: measured(candidates.size - accepted - rejected, repairRefs),
+        unresolvedIncidents: measured(unresolved, outcomeSources),
+        verificationMs: measured(null, []),
+      },
+      sonar,
+      tirion: relatedRuns.flatMap((entry) =>
+        this.store
+          .listExternalOperations(entry.id)
+          .filter((operation) => operation.serviceName === 'tirion')
+          .map((operation) => ({
+            status: operation.status,
+            source: ref('operation', operation.id, entry.id),
+          }))
+      ),
+      cost: null,
+      limitations,
+      timeline: [
+        { at: start, title: campaign ? 'Campaign started' : 'Run started', source: campaignRef },
+        ...(firstIncident
+          ? [
+              {
+                at: firstIncident.firstObservedAt,
+                title: 'First recorded incident',
+                source: ref('incident', firstIncident.fingerprint),
+              },
+            ]
+          : []),
+        ...receipts.flatMap((entry) => [
+          ...(entry.resumedAt
+            ? [
+                {
+                  at: entry.resumedAt,
+                  title: 'Worker recovery started',
+                  source: ref('receipt', entry.id, entry.runId),
+                },
+              ]
+            : []),
+          ...(entry.completedAt
+            ? [
+                {
+                  at: entry.completedAt,
+                  title: `Worker recovery: ${entry.outcome ?? 'outcome unavailable'}`,
+                  source: ref('receipt', entry.id, entry.runId),
+                },
+              ]
+            : []),
+        ]),
+        ...repairs.flatMap((entry) =>
+          entry.payload.finalResult
+            ? [
+                {
+                  at: entry.updatedAt,
+                  title: 'Repair verdict recorded',
+                  source: ref('repair', entry.taskId, entry.runId),
+                },
+              ]
+            : []
+        ),
+        ...(completion
+          ? [
+              {
+                at: completion,
+                title: campaign
+                  ? campaign.status === 'failed'
+                    ? 'Campaign failed'
+                    : 'Campaign completed'
+                  : run.status === 'failed'
+                    ? 'Repair run failed'
+                    : 'Repair run completed',
+                source: campaignRef,
+              },
+            ]
+          : []),
+      ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
+      evidence,
+    };
+    return {
+      handover,
+      priorityIncidentDetails: priorityIncident ? this.incident(run, priorityIncident) : undefined,
     };
   }
 }

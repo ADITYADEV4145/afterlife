@@ -271,6 +271,25 @@ function defaultEmailTransportFactory(smtpUrl: string): EmailTransport {
   });
 }
 
+export function createSmtpTextSender(smtpUrl: string, from: string, to: string) {
+  const { host, port, auth } = smtpTransportOptions(smtpUrl);
+  const mailbox = /^[^\s<>,@]+@[^\s<>,@]+\.[^\s<>,@]+$/;
+  if (!mailbox.test(from) || !mailbox.test(to)) throw new Error('Invalid Dispatch mailbox');
+  const transport = nodemailer.createTransport({
+    host,
+    port,
+    secure: true,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+    ...(auth && { auth }),
+  });
+  return async ({ subject, text }: { subject: string; text: string }) => {
+    const result = await transport.sendMail({ from, to, subject, text });
+    return result.accepted.length > 0;
+  };
+}
+
 function safeErrorCode(error: unknown): string {
   if (!(error instanceof Error)) return 'transport_error';
   if (/^status_[1-5]\d{2}$/.test(error.message)) return error.message;

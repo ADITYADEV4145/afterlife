@@ -242,7 +242,9 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
   await page.getByRole('button', { name: 'Export JSON' }).click();
   const manifest = await download;
   expect(manifest.suggestedFilename()).toContain('.json');
-  expect(JSON.parse(await readFile(await manifest.path(), 'utf8')).source).toBe('SAMPLE FIXTURE');
+  const exportedReport = JSON.parse(await readFile(await manifest.path(), 'utf8'));
+  expect(exportedReport.source).toBe('SAMPLE FIXTURE');
+  expect(exportedReport.handover).toMatchObject({ version: 1, source: 'SAMPLE' });
   const markdown = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export Markdown' }).click();
   expect(await readFile(await (await markdown).path(), 'utf8')).toContain(
@@ -421,6 +423,11 @@ test('mobile Agent Survival keeps all columns reachable in its own scroll region
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {
   await page.goto('/?sample=1&view=dispatch');
   await expect(page.getByRole('heading', { name: 'Public Redacted Digest' })).toBeVisible();
+  await page.getByRole('button', { name: 'Run send test (preview only)' }).click();
+  await expect(page.locator('#dispatch-test-payload')).toContainText('"plain_text"');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'No delivery was attempted.' })
+  ).toBeVisible();
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download SVG Social Card' }).click();
   const svg = await readFile(await (await pending).path(), 'utf8');
@@ -433,6 +440,36 @@ test('sample Dispatch downloads only redacted aggregates for the public card', a
   const html = await readFile(await (await email).path(), 'utf8');
   expect(html).toContain('The payment outlived the checkout');
   expect(html).toContain('SAMPLE FIXTURE');
+});
+
+test('Dispatch uses an in-app notification without opting in, and offers a local voice transcript', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Notification', { value: undefined, configurable: true });
+  });
+  await page.goto('/?sample=1&view=dispatch');
+  const channel = page.getByRole('combobox', { name: 'Channel', exact: true });
+  await channel.selectOption('Browser notifications');
+  await page.getByRole('button', { name: 'Enable browser notifications' }).click();
+  await expect(page.getByText(/In-app report alerts are enabled/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Disable browser notifications' })).toBeVisible();
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(page.getByText(/In-app notification:/)).toBeVisible();
+  await channel.selectOption('Voice briefing');
+  await page.getByRole('combobox', { name: 'Briefing length', exact: true }).selectOption('60');
+  await expect(page.getByText(/This concludes the morning handover/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate cloud audio' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create share link' })).toBeDisabled();
+  await page.route('**/morning-report', async (route) => {
+    const upstream = await route.fetch();
+    const report = await upstream.json();
+    await route.fulfill({ json: { ...report, handover: { ...report.handover, source: 'LIVE' } } });
+  });
+  await page.goto('/?view=dispatch');
+  await expect(
+    page.getByText('In-app notification: Your morning handover is ready.')
+  ).toBeVisible();
 });
 
 test('contract server drives fixture mode, recorded replay, and read-only settings', async ({

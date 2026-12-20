@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runConfiguredDispatch } from '@afterlife/api/dispatch';
 import {
   executionModeSchema,
   compareCodeUnits,
@@ -90,6 +91,7 @@ const COMMANDS = [
   'universes',
   'notify',
   'campaign',
+  'dispatch run-due',
 ] as const;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -1492,6 +1494,10 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
   }
 
   mkdirSync(dirname(dbPath), { recursive: true });
+  if (command === 'dispatch' && args[0] === 'run-due') {
+    writeOutput(await runConfiguredDispatch(dbPath, artifactsPath(dbPath)), json);
+    return;
+  }
   const store = new AfterlifeStore(dbPath);
   try {
     if (command === 'init') {

@@ -1,5 +1,7 @@
 # Verification matrix
 
+## Observatory
+
 Observatory is covered by the mock and real API Playwright suites in `@afterlife/web`. The live fixture kill scenario requires an isolated, running supervisor and does not run against SAMPLE.
 
 This matrix records the scope of evidence available for the accepted integration. A passing unit test verifies its assertion, not an unexecuted live workflow, fixture campaign, visual state, or external quality gate. The classification for each major feature is maintained in [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md).
@@ -40,3 +42,19 @@ The following test names were included in the recorded passing root unit run at 
 - Missing candidate SonarQube infrastructure and unavailable model credit remain blockers, not passing checks.
 
 Historical live observations are separately recorded in [SPONSOR_FEEDBACK.md](SPONSOR_FEEDBACK.md), and baseline command results are in `/home/ubuntu/baseline/SUMMARY.md`.
+ 
+## Dispatch
+
+The Dispatch device-preview inspection is scoped to the Dispatch views in SAMPLE mode; it does not establish visual verification for Observatory views. No new visual checks were run for this combined branch.
+
+| Check                                               | Expected evidence                                                                                                                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Canonical handover                                  | Source labels are distinct, measured values carry source references, missing mandatory evidence cannot produce a healthy outcome.                                                                             |
+| Public export                                       | Artifact and copy contain only explicitly allowlisted counts and fixed text; internal IDs, repository and narrative do not leak.                                                                              |
+| Outbox contract                                     | Fake Slack transport proves acceptance is not confirmed delivery, durable duplicate prevention, local delivery windows across DST, bounded handling of retryable responses and quarantine of ambiguous sends. |
+| Scheduler and WhatsApp callback                     | Injected clock checks DST-fold deduplication; a local callback request checks raw-byte signature, receipt matching and status progression.                                                                    |
+| Loopback share links                                | Tests cover hashed storage, expiry, owner-only private access and revocation. The persisted-fixture browser test creates, reads and revokes a redacted snapshot.                                              |
+| Browser notifications and voice                     | Browser test checks the in-app fallback and transcript; the ElevenLabs adapter uses a transport double for request, audio, cache and failure tests.                                                           |
+| Device previews                                     | Desktop and mobile visual inspection in SAMPLE mode.                                                                                                                                                          |
+| Provider delivery, cloud voice and sponsor activity | Unverified; no recipients contacted and no provider credentials used.                                                                                                                                         |
+| Six-hour campaign and live recovery demonstration   | Not run, per owner request.                                                                                                                                                                                   |

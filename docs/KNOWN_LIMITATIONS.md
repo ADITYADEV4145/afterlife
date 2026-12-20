@@ -32,3 +32,12 @@ These limitations preserve the difference between an application defect, an inte
 - The repair Vitest config points to `fixtures/checkout/src/repair-idempotency.regression.test.ts`, which is present only in candidate workspaces. The base checkout reports “No test files found,” and there is no root `test:repair` script; see `/home/ubuntu/baseline/SUMMARY.md`.
 - The dashboard changes in the accepted integration were not visually rendered or screenshot-verified.
 - A missing SonarQube or Vortex result is unavailable evidence, not a quality pass. The accepted fixture repair record remained `fullyVerified: false`; see [acceptance.md](acceptance.md) and [verification-policy.md](verification-policy.md).
+
+## Dispatch
+
+- Dispatch projects current persisted checkout/run evidence and does not reimplement supervisor or campaign APIs; those capabilities are supplied by Observatory.
+- Active execution time, complete interruption totals, campaign spend and end-to-end verification duration are not measured by the Dispatch projection. Coverage gaps stay visible rather than becoming zero.
+- A candidate marked ready for review is not necessarily independently verified, merged or deployed. The report cannot certify success without mandatory evidence.
+- Dashboard delivery preferences are local drafts; the scheduler is configured separately on the host. Share URLs resolve only through the loopback API. TEAM and PUBLIC links are bearer links, and revocation cannot retract a downloaded copy.
+- Provider adapters preserve uncertainty after a network failure. Acceptance never implies receipt. The system cannot automatically reconcile providers that do not offer confirmation.
+- Browser notifications require opt-in and are on-page only. Apple Messages sharing is manual. ElevenLabs is unverified and is not called unless a configured operator explicitly requests cloud audio. No live model, Tirion, sponsor-quality or external messaging run was made for the Dispatch change.

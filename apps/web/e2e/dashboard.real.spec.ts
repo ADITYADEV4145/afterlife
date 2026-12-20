@@ -88,7 +88,7 @@ for (const viewport of [
       ['topology', 'Agent Topology', campaign.id],
       ['experiments', 'Experiments Matrix', campaign.id],
       ['events', 'Black Box', campaign.id],
-      ['report', 'Checkout campaign evidence', campaign.id],
+      ['report', 'Checkout campaign handover', campaign.id],
       ['dispatch', 'Dispatch & Social Feeds', campaign.id],
       ['settings', 'Settings', campaign.id],
       ['blackout', 'Blackout Mode', campaign.id],
@@ -157,6 +157,35 @@ for (const viewport of [
         ).toHaveAttribute('href', new RegExp(campaign.id));
         await page.getByRole('button', { name: 'Inspect source diff' }).click();
         await expect(page.getByRole('region', { name: 'Recorded source diff' })).toBeVisible();
+      }
+      if (view === 'report' && viewport.width === 1440) {
+        await page.getByRole('link', { name: 'Dispatch', exact: true }).click();
+        await page
+          .getByRole('combobox', { name: 'Link visibility', exact: true })
+          .selectOption('PUBLIC');
+        await page.getByRole('button', { name: 'Create share link' }).click();
+        const link = page.getByRole('link', { name: 'Open public snapshot' });
+        const path = await link.getAttribute('href');
+        if (!path) throw new Error('Expected a share path');
+        const anonymous = await request.get(path);
+        expect(anonymous.ok()).toBe(true);
+        const snapshot = await anonymous.text();
+        expect(snapshot).toContain('[FIXTURE_TEST]');
+        expect(snapshot).not.toContain(campaign.id);
+        const shares = '/api/v1/dispatch/shares';
+        const { items } = await (await page.request.get(shares)).json();
+        expect(items).toEqual([
+          { id: expect.any(String), visibility: 'PUBLIC', expiresAt: expect.any(String) },
+        ]);
+        expect(JSON.stringify(items)).not.toContain(path);
+        expect(await (await request.get(shares)).json()).toEqual({ items: [] });
+        await page.reload();
+        await expect(page.getByText('public snapshot', { exact: true })).toBeVisible();
+        await expect(link).toHaveCount(0);
+        await page.getByRole('button', { name: 'Revoke' }).click();
+        await expect(page.getByText('public snapshot', { exact: true })).toHaveCount(0);
+        expect((await request.get(path)).status()).toBe(404);
+        await page.goto('/?' + params);
       }
       if (view === 'blackout') {
         await expect(page.getByText(/Controls require an enabled local supervisor/)).toBeVisible();

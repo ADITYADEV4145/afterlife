@@ -10,6 +10,7 @@ import type {
   RunEvent,
   Supervisor,
 } from './api/contract';
+import { measured } from '@afterlife/dashboard-contract';
 
 const original = 'sample-original';
 const runId = 'sample-checkout-run';
@@ -224,6 +225,71 @@ const receipts: Receipt[] = [
 ];
 const report: Report = {
   version: 1,
+  handover: {
+    version: 1,
+    id: 'sample-handover',
+    source: 'SAMPLE',
+    runId,
+    campaignId: null,
+    repository: project.name,
+    branch: null,
+    revision: null,
+    start: run.startedAt,
+    completion: '2026-12-19T02:05:00Z',
+    generatedAt: '2026-12-19T02:05:00Z',
+    timezone: 'UTC',
+    outcome: 'ATTENTION_REQUIRED',
+    outcomeSources: [{ kind: 'incident', id: incident.id, runId }],
+    headline: 'The payment outlived the checkout',
+    nextAction: 'Replay the authorization failure before reviewing a candidate.',
+    priorityIncident: { kind: 'incident', id: incident.id, runId },
+    measurements: {
+      elapsedMs: measured(Date.parse('2026-12-19T02:05:00Z') - Date.parse(run.startedAt), [
+        { kind: 'run', id: runId, runId },
+      ]),
+      activeExecutionMs: measured(null, []),
+      workflows: measured(null, []),
+      scenarios: measured(
+        experiments.length,
+        experiments.map((entry) => ({ kind: 'scenario', id: entry.id, runId }))
+      ),
+      incidents: measured(1, [{ kind: 'incident', id: incident.id, runId }]),
+      agentInterruptions: measured(null, []),
+      successfulRecoveries: measured(null, []),
+      failedRecoveries: measured(null, []),
+      unknownRecoveries: measured(null, []),
+      medianRecoveryMs: measured(null, []),
+      repeatedWork: measured(null, []),
+      acceptedRepairs: measured(0, [{ kind: 'repair', id: candidates[0]!.id, runId }]),
+      rejectedRepairs: measured(null, []),
+      pendingRepairs: measured(
+        candidates.length,
+        candidates.map((entry) => ({ kind: 'repair', id: entry.id, runId }))
+      ),
+      unresolvedIncidents: measured(1, [{ kind: 'incident', id: incident.id, runId }]),
+      verificationMs: measured(null, []),
+    },
+    sonar: 'unavailable',
+    tirion: [],
+    cost: null,
+    limitations: [
+      'Illustrative sample only. No provider delivery, live agent execution, or recovery was observed.',
+    ],
+    timeline: [
+      { at: run.startedAt, title: 'Campaign started', source: { kind: 'run', id: runId, runId } },
+      {
+        at: '2026-12-19T02:01:00Z',
+        title: 'Authorization failure observed',
+        source: { kind: 'incident', id: incident.id, runId },
+      },
+      {
+        at: '2026-12-19T02:05:00Z',
+        title: 'Campaign completed',
+        source: { kind: 'run', id: runId, runId },
+      },
+    ],
+    evidence: [{ kind: 'artifact', id: evidence, runId }],
+  },
   runId,
   generatedAt: '2026-12-19T02:05:00Z',
   headline: 'The payment outlived the checkout',

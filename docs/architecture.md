@@ -33,7 +33,6 @@ persisted evidence, executes bounded PHOENIX and ARGUS agents through Omega, ver
 regression before candidate repair, and isolates every candidate in a deterministic Git worktree.
 Deterministic policy evaluates measured evidence; agent claims cannot select a verdict. The workflow
 exports a review bundle and patch but never merges a candidate.
-
 ## Scope and related contracts
 
 This document describes the current Phase 01 integration. For more detailed component and data
@@ -78,7 +77,7 @@ source evidence. The sample-view boundary is described in [product-experience.md
   validates API payloads and does not turn illustrative sample data into persisted execution
   evidence.
 - **CLI** is the explicit operator entry point for fixture experiments, campaigns, repair workflows,
-  LOKI reporting, universe comparisons, evidence export, and other documented operations.
+  LOKI reporting, universe comparisons, evidence export, and the Dispatch due-run scheduler.
 
 ## Durable evidence path
 
@@ -106,3 +105,9 @@ The parallel-universe feature is another `FIXTURE_TEST` workflow over this regis
 records comparisons against the normal universe and stores replay-bundle artifacts. Its unit logic
 has tests, but no end-to-end `universes run` was executed for this delivery; see
 [IMPLEMENTATION_AUDIT.md](IMPLEMENTATION_AUDIT.md).
+
+## Morning Report and Dispatch
+
+The loopback API projects persisted records into `Report.handover`, a versioned, Zod-validated Dispatch payload with explicit evidence source and nullable measured quantities. The legacy morning-report fields remain for compatibility. The dashboard, deterministic text renderer, provider previews and SVG exports consume the handover; PUBLIC output is restricted to source, outcome and selected aggregates.
+
+The Dispatch provider interface is independent of the dashboard. The SQLite outbox keys work by report, destination, channel, schema version and purpose, claims a row before requesting delivery, and holds ambiguous outcomes pending reconciliation rather than guessing. `afterlife dispatch run-due` is a one-shot scheduler; invoke it periodically using the [Dispatch runbook](dispatch.md). The dashboard API validates WhatsApp status callbacks and stores server-redacted share snapshots. Existing CLI `notify` is unchanged.

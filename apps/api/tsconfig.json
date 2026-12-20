@@ -8,6 +8,7 @@
     { "path": "../../packages/experiments" },
     { "path": "../../packages/repair" },
     { "path": "../../apps/supervisor" },
-    { "path": "../../packages/dashboard-contract" }
+    { "path": "../../packages/dashboard-contract" },
+    { "path": "../../packages/notify" }
   ]
 }
