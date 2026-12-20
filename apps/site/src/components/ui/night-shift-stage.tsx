@@ -79,6 +79,7 @@ export function NightShiftStage({
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
+  const focusReplay = useRef(false);
   const [frame, setFrame] = useState({ t: navigator.webdriver ? 9 : 0, s: 0 });
   useLayoutEffect(() => {
     const box = scroller.current;
@@ -145,12 +146,19 @@ export function NightShiftStage({
       if ((!box.contains(anchor) && key !== 'demo') || !Object.hasOwn(targets, key)) return;
       const target = key as Target;
       event.preventDefault();
+      const keyboardReplay = target === 'demo' && event.detail === 0;
+      focusReplay.current = keyboardReplay;
       box.scrollIntoView({ block: 'start', behavior: 'instant' });
       if (window.location.hash !== hash) history.pushState(null, '', hash);
       box.scrollTo({
         top: storyStops[targets[target]] * maxScroll(),
-        behavior: still ? 'instant' : 'smooth',
+        behavior: still || keyboardReplay ? 'instant' : 'smooth',
       });
+      if (keyboardReplay) {
+        start = Math.min(start, performance.now() - 2600);
+        position = box.scrollTop / maxScroll();
+        setFrame({ t: 9, s: position });
+      }
     }
 
     const observer = new ResizeObserver(fit);
@@ -174,6 +182,11 @@ export function NightShiftStage({
   const { t, s } = frame;
   const motion = storyFrame(t, s);
   const active = s >= 0.96 ? 'morning' : s >= repairSplit ? 'repair' : 'agents';
+  useLayoutEffect(() => {
+    if (!focusReplay.current || Math.abs(frame.s - storyStops.replay) > 0.001) return;
+    focusReplay.current = false;
+    scroller.current?.querySelector<HTMLElement>('#demo')?.focus({ preventScroll: true });
+  }, [frame]);
 
   return (
     <div

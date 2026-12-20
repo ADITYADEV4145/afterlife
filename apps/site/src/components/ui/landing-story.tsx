@@ -117,7 +117,7 @@ function Replay() {
   ][state.step];
   const shown = view === 'both' ? variants : [variants[view === 'original' ? 0 : 1]];
   return (
-    <section id="demo" className="recorder glass" aria-labelledby="recorder-title">
+    <section id="demo" className="recorder glass" aria-labelledby="recorder-title" tabIndex={-1}>
       <div className="recorder-head">
         <div>
           <p className="eyebrow">
