@@ -1,5 +1,4 @@
 import {
-  handoverText,
   type Candidate,
   type Handover,
   type EvidenceReference,
@@ -7,6 +6,7 @@ import {
   type RunEvent,
 } from '../api/contract';
 import { downloadFile, evidenceLabel } from '../dispatch-artifacts';
+import { morningReportMarkdown } from '../report-markdown';
 import { Metric, Panel } from '../ui';
 
 interface CanonicalReportProps {
@@ -82,17 +82,6 @@ export function CanonicalReport({
     if (ref.kind === 'artifact') return artifact(ref.id, ref.runId);
     return link('events', undefined, ref.runId);
   };
-  const markdown = () =>
-    [
-      `# ${handover.headline}`,
-      handoverText(handover, 'PRIVATE'),
-      '## Overnight signal',
-      ...handover.timeline.map(
-        (entry) => `- ${entry.at}: ${entry.title} (${entry.source.kind}: ${entry.source.id})`
-      ),
-      '## Evidence',
-      ...handover.evidence.map((ref) => `- ${ref.kind}: ${ref.id} (run: ${ref.runId})`),
-    ].join('\n\n');
 
   return (
     <article className="stack canonical-report">
@@ -128,7 +117,18 @@ export function CanonicalReport({
           </button>
           <button
             className="button"
-            onClick={() => downloadFile('morning-report.md', 'text/markdown', markdown())}
+            onClick={() =>
+              downloadFile(
+                'morning-report.md',
+                'text/markdown',
+                morningReportMarkdown(
+                  report,
+                  handover,
+                  repairs,
+                  notes.map(({ agent, event }) => `${agent} — ${event.title}`)
+                )
+              )
+            }
           >
             Export Markdown
           </button>

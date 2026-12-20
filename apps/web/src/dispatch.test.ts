@@ -3,8 +3,21 @@ import { validateDispatchProps } from './api/dispatch';
 import { handoverText } from './api/contract';
 import { artifactLayouts, reportArt, type ArtifactLayout } from './dispatch-artifacts';
 import { sample } from './sample';
+import { morningReportMarkdown } from './report-markdown';
 
 describe('Dispatch view & contract', () => {
+  it('retains incident detail, interruption counts and recovery timing in the full report', () => {
+    const report = {
+      ...sample.report,
+      recoveryReceipts: [{ ...sample.receipts[0]!, durationMs: 1500 }],
+    };
+    const markdown = morningReportMarkdown(report, report.handover!, [], []);
+    expect(markdown).toContain('Source: SAMPLE');
+    expect(markdown).toContain('Application interruptions: 1');
+    expect(markdown).toContain('Worker interruptions: Not measured');
+    expect(markdown).toContain(report.incident!.severityReason);
+    expect(markdown).toContain('duration 1500 ms');
+  });
   it('validates dispatch props correctly', () => {
     const valid = {
       report: {
