@@ -371,6 +371,12 @@ test('incident filters survive reload and can be restored locally', async ({ pag
   await filter.fill('');
   await page.getByRole('button', { name: 'Restore filters' }).click();
   await expect(filter).toHaveValue('authorization');
+  await filter.fill('');
+  await page.getByRole('button', { name: 'Save filters' }).click();
+  await filter.fill('no matching incident');
+  await page.getByRole('button', { name: 'Restore filters' }).click();
+  await expect(filter).toHaveValue('');
+  expect(new URL(page.url()).searchParams.has('q')).toBe(false);
 });
 
 test('incident rows support j/k focus and Enter without capturing the search field', async ({

@@ -438,7 +438,7 @@ export function Incidents({
         setFeedback('Incident filters saved.');
       } else {
         const previous = localStorage.getItem('afterlife-incident-filters');
-        if (!previous) {
+        if (previous === null) {
           setFeedback('No incident filters saved.');
           return;
         }
