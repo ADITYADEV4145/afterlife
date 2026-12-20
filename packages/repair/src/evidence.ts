@@ -22,11 +22,12 @@ const APPROVED_FILE_SCOPE = [
   'fixtures/checkout/src/repair-idempotency.regression.test.ts',
 ] as const;
 
-const FORBIDDEN_FILES = [
+export const REPAIR_FORBIDDEN_FILES = [
   'packages/experiments/src/contract.ts',
   'packages/experiments/src/evaluation.ts',
   'packages/orchestration/src',
   'packages/storage/src',
+  'fixtures/checkout/src/regression-harness.ts',
   '.github/workflows',
   'sonar-project.properties',
 ] as const;
@@ -246,7 +247,7 @@ export function buildRepairEvidencePackage(options: {
     },
     relevantArtifactDigests: [...new Set(relevantArtifactDigests)].sort(compareCodeUnits),
     approvedFileScope: [...APPROVED_FILE_SCOPE],
-    forbiddenFiles: [...FORBIDDEN_FILES],
+    forbiddenFiles: [...REPAIR_FORBIDDEN_FILES],
     candidateBudget: repairBudgets(),
     executionBudget: repairBudgets(),
     acceptanceCriteria: [
