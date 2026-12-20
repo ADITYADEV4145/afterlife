@@ -39,6 +39,7 @@ export const campaignVerificationSchema = z.object({
   campaignId: z.string(),
   ok: z.boolean(),
   findings: z.array(z.string()),
+  notes: z.array(z.string()).default([]),
 });
 export const campaignExportSchema = z.object({
   campaign: z.record(z.string(), z.unknown()),

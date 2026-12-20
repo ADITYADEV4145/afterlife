@@ -12,6 +12,7 @@ export interface CampaignVerificationResult {
   readonly campaignId: string;
   readonly ok: boolean;
   readonly findings: string[];
+  readonly notes: string[];
 }
 
 function digestJson(value: unknown): string {
@@ -19,7 +20,7 @@ function digestJson(value: unknown): string {
 }
 
 function isTerminalRunStatus(status: string): boolean {
-  return ['completed', 'failed', 'cancelled'].includes(status);
+  return ['completed', 'failed', 'cancelled', 'blocked'].includes(status);
 }
 
 export function workerTerminationFinding(
@@ -58,9 +59,10 @@ export function verifyCampaign(
   campaignId: string
 ): CampaignVerificationResult {
   const findings: string[] = [];
+  const notes: string[] = [];
   const evidence = store.listCampaignEvidence(campaignId);
   if (evidence === null) {
-    return { campaignId, ok: false, findings: ['campaign_not_found'] };
+    return { campaignId, ok: false, findings: ['campaign_not_found'], notes };
   }
   const parsedConfig = campaignConfigSchema.safeParse(evidence.campaign.configJson);
   if (!parsedConfig.success) {
@@ -80,6 +82,11 @@ export function verifyCampaign(
       ...(interruptionByRun.get(interruption.runId) ?? []),
       interruption,
     ]);
+    if (interruption.evidence.restartAtSource === 'receipt_resumed_at') {
+      notes.push(
+        `restart time inferred from recovery receipt (replacement launch not registered): ${interruption.id}`
+      );
+    }
     if (!Number.isFinite(Date.parse(interruption.terminatedAt))) {
       findings.push(`interruption_missing_terminated_at:${interruption.id}`);
     }
@@ -194,7 +201,7 @@ export function verifyCampaign(
       }
     }
   }
-  return { campaignId, ok: findings.length === 0, findings };
+  return { campaignId, ok: findings.length === 0, findings, notes };
 }
 
 export function buildCampaignExport(

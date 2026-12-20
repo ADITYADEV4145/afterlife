@@ -117,6 +117,7 @@ Campaign routes are available only when `AFTERLIFE_LOCAL_DEMO=true` and the requ
 
 - **`GET /api/v1/campaigns`** and **`GET /api/v1/campaigns/:campaignId`**
   - Return campaign records with workers, interruptions, recovery receipts, and the independent `verifyCampaign` result.
+  - The verification result includes `ok`, blocking `findings`, and non-failing informational `notes`. A note may report that a restart time was inferred from the recovery receipt because the replacement launch was not registered.
 - **`GET /api/v1/campaigns/:campaignId/kill-preview`**
   - Return active registered workers as `{ id, role, pid, runId, phase }`.
 - **`POST /api/v1/campaigns/:campaignId/commands`**

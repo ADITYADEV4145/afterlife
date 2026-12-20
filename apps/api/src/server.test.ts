@@ -17,7 +17,7 @@ describe('local-demo campaign API', () => {
   let workerId = '';
   let originalLocalDemo: string | undefined;
 
-  async function start(localDemoEnabled: boolean) {
+  async function start(localDemoEnabled: boolean, withReceiptResumedAtRecovery = false) {
     originalLocalDemo = process.env.AFTERLIFE_LOCAL_DEMO;
     process.env.AFTERLIFE_LOCAL_DEMO = localDemoEnabled ? 'true' : 'false';
     directory = mkdtempSync(join(tmpdir(), 'afterlife-campaign-api-'));
@@ -107,6 +107,90 @@ describe('local-demo campaign API', () => {
         terminatedBySupervisor: false,
       },
     });
+    if (withReceiptResumedAtRecovery) {
+      const terminatedAt = new Date(Date.parse(now) + 1000).toISOString();
+      const resumedAt = new Date(Date.parse(terminatedAt) + 1000).toISOString();
+      const receiptId = randomUUID();
+      const interruptionId = randomUUID();
+      store.updateRunStatus(runId, 'completed');
+      store.finishCampaignWorker({
+        campaignId,
+        ownerId: 'api-supervisor',
+        fencingToken: 1,
+        workerId,
+        endedAt: terminatedAt,
+        exitCode: null,
+        exitSignal: 'SIGKILL',
+        terminatedBySupervisor: true,
+      });
+      store.createRecoveryReceipt({
+        id: receiptId,
+        runId,
+        workflowKind: 'experiment_campaign',
+        previousOwnerId: 'api-supervisor',
+        previousFencingToken: 1,
+        previousLeaseExpiresAt: terminatedAt,
+        newOwnerId: 'receipt-resumed-at-test',
+        newFencingToken: 2,
+        resumedFromCheckpointId: null,
+        completedStepsSkipped: [],
+        stepsExecutedAfterResume: [],
+        resumedAt,
+        completedAt: resumedAt,
+        outcome: 'completed',
+      });
+      store.createCampaignInterruption({
+        campaignId,
+        ownerId: 'api-supervisor',
+        fencingToken: 1,
+        interruption: {
+          id: interruptionId,
+          campaignId,
+          workerId,
+          runId,
+          interruptedOperation: 'scheduled_interruption',
+          lastConfirmedCheckpointSeq: null,
+          completedBefore: [],
+          terminatedAt,
+          restartAt: null,
+          recoveryConfirmedAt: null,
+          recoveryMs: null,
+          repeatedCompleted: null,
+          resumedUnfinished: null,
+          lostWork: null,
+          outcome: 'pending',
+          recoveryReceiptId: null,
+          evidence: {
+            reason: 'scheduled_interruption',
+            priorOwnerId: 'api-supervisor',
+            priorFencingToken: 1,
+          },
+        },
+      });
+      store.completeCampaignInterruption({
+        campaignId,
+        ownerId: 'api-supervisor',
+        fencingToken: 1,
+        interruptionId,
+        restartAt: resumedAt,
+        recoveryConfirmedAt: resumedAt,
+        recoveryMs: Date.parse(resumedAt) - Date.parse(terminatedAt),
+        repeatedCompleted: [],
+        resumedUnfinished: [],
+        lostWork: [],
+        outcome: 'recovered',
+        recoveryReceiptId: receiptId,
+        evidence: {
+          reason: 'scheduled_interruption',
+          priorOwnerId: 'api-supervisor',
+          priorFencingToken: 1,
+          previousFencingToken: 1,
+          newFencingToken: 2,
+          recoveryOutcome: 'completed',
+          restartAtSource: 'receipt_resumed_at',
+        },
+      });
+    }
     store.close();
 
     api = createDashboardApi(dbPath, artifactsRoot);
@@ -134,6 +218,40 @@ describe('local-demo campaign API', () => {
 
     const campaigns = await fetch(`${baseUrl}/api/v1/campaigns`);
     expect(campaigns.status).toBe(503);
+  });
+
+  it('returns receipt-inferred recovery notes from campaign collection and detail routes', async () => {
+    await start(true, true);
+    const collectionResponse = await fetch(`${baseUrl}/api/v1/campaigns`);
+    expect(collectionResponse.status).toBe(200);
+    const campaigns = await collectionResponse.json();
+    expect(campaigns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          verification: expect.objectContaining({
+            ok: true,
+            notes: [
+              expect.stringContaining(
+                'restart time inferred from recovery receipt (replacement launch not registered)'
+              ),
+            ],
+          }),
+        }),
+      ])
+    );
+
+    const detailResponse = await fetch(`${baseUrl}/api/v1/campaigns/${campaignId}`);
+    expect(detailResponse.status).toBe(200);
+    expect(await detailResponse.json()).toMatchObject({
+      verification: {
+        ok: true,
+        notes: [
+          expect.stringContaining(
+            'restart time inferred from recovery receipt (replacement launch not registered)'
+          ),
+        ],
+      },
+    });
   });
 
   it('rejects stale confirmation and active worker sets with 409', async () => {

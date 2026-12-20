@@ -56,6 +56,18 @@ export interface TirionInvocationResult {
   readonly error?: string;
 }
 
+export function parseTirionMaxModelRequests(raw: string | undefined): number {
+  if (raw === undefined) return 8;
+  if (!/^\d+$/.test(raw)) {
+    throw new Error('AFTERLIFE_TIRION_MAX_MODEL_REQUESTS must be an integer from 1 to 32.');
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 32) {
+    throw new Error('AFTERLIFE_TIRION_MAX_MODEL_REQUESTS must be an integer from 1 to 32.');
+  }
+  return value;
+}
+
 export interface TirionVortexStatus {
   readonly status: 'ready' | 'not_configured' | 'unavailable' | 'unknown';
 }

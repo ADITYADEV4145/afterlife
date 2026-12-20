@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { trustedChildPath, type RecoveryWorkflowKind, type Run } from '@afterlife/domain';
+import { parseTirionMaxModelRequests } from '@afterlife/integrations';
 import {
   AfterlifeStore,
   type CampaignCommandRecord,
@@ -22,7 +23,7 @@ import {
 } from './config.js';
 import { canSignalRegisteredWorker, readProcessStartTicks } from './process.js';
 
-const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled', 'blocked']);
 const CHILD_OUTPUT_LIMIT = 20_000;
 const RUN_CREATION_TIMEOUT_MS = 15_000;
 
@@ -133,9 +134,10 @@ export function listSignalableCampaignWorkers(
   });
 }
 
-function makeChildEnvironment(
+export function makeChildEnvironment(
   options: CampaignRuntimeOptions,
-  mode: CampaignConfig['mode']
+  mode: CampaignConfig['mode'],
+  tirionMaxModelRequests?: number
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { PATH: trustedChildPath() };
   for (const name of ['HOME', 'LANG'] as const) {
@@ -146,6 +148,9 @@ function makeChildEnvironment(
   }
   env.AFTERLIFE_DB_PATH = options.dbPath;
   env.AFTERLIFE_ARTIFACTS_DIR = options.artifactsRoot;
+  if (tirionMaxModelRequests !== undefined) {
+    env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS = String(tirionMaxModelRequests);
+  }
   if (mode === 'live' && process.env.GOOGLE_API_KEY !== undefined) {
     env.GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
   }
@@ -305,6 +310,11 @@ function reconcileStartSchedule(
   };
 }
 
+function priorFencingTokenFrom(evidence: Record<string, unknown>): number | null {
+  const token = evidence.priorFencingToken ?? evidence.previousFencingToken;
+  return typeof token === 'number' ? token : null;
+}
+
 function buildInterruption(
   owner: CampaignOwner,
   worker: CampaignWorkerRecord,
@@ -359,9 +369,9 @@ export function recordSupervisorLeaseRevocation(input: {
   readonly leaseRevokedBySupervisor: boolean;
 } {
   const priorOwnerId = input.interruption.evidence.priorOwnerId;
-  const priorFencingToken = input.interruption.evidence.priorFencingToken;
+  const priorFencingToken = priorFencingTokenFrom(input.interruption.evidence);
   let leaseRevokedBySupervisor = false;
-  if (typeof priorOwnerId === 'string' && typeof priorFencingToken === 'number') {
+  if (typeof priorOwnerId === 'string' && priorFencingToken !== null) {
     try {
       input.store.revokeWorkerLeaseForDeadOwner({
         runId: input.runId,
@@ -571,10 +581,7 @@ function pendingKillRecovery(
     scheduleEvidence: null,
     interruptAt: null,
     interruption,
-    previousFencingToken:
-      typeof interruption.evidence.priorFencingToken === 'number'
-        ? interruption.evidence.priorFencingToken
-        : null,
+    previousFencingToken: priorFencingTokenFrom(interruption.evidence),
     restartAt: null,
     recoveryDeadline: null,
     leaseExpiresAt: null,
@@ -591,7 +598,8 @@ function spawnWorkerProcess(
   role: SupervisedCampaignRole,
   runId: string,
   phase: 'start' | 'resume',
-  sourceRunId: string | null
+  sourceRunId: string | null,
+  tirionMaxModelRequests?: number
 ): {
   readonly child: ChildProcess;
   readonly readCloseResult: () => ProcessCloseResult | null;
@@ -612,7 +620,7 @@ function spawnWorkerProcess(
     ],
     {
       cwd: options.repoRoot,
-      env: makeChildEnvironment(options, owner.config.mode),
+      env: makeChildEnvironment(options, owner.config.mode, tirionMaxModelRequests),
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     }
@@ -643,7 +651,17 @@ async function registerSpawnedWorker(input: {
   readonly random: () => number;
   readonly decisionIndex: number;
   readonly interruptionAllowed: boolean;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
+  const expectedRunMode = expectedRunModeForRole(input.role, input.owner.config.mode);
+  const tirionMaxModelRequests =
+    expectedRunMode === 'live'
+      ? tirionMaxModelRequestsForWorker(
+          process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
+          input.owner.config.maxModelRequests,
+          modelRequestsUsed(input.options.store, input.owner.campaign.id)
+        )
+      : undefined;
+  if (expectedRunMode === 'live' && tirionMaxModelRequests === null) return null;
   const startedAt = new Date().toISOString();
   const spawned = spawnWorkerProcess(
     input.options,
@@ -651,7 +669,8 @@ async function registerSpawnedWorker(input: {
     input.role,
     input.runId,
     input.phase,
-    input.sourceRunId
+    input.sourceRunId,
+    tirionMaxModelRequests ?? undefined
   );
   const pid = spawned.child.pid;
   if (pid === undefined) throw new Error('Supervisor child process did not receive a PID.');
@@ -784,6 +803,59 @@ function completeInterruption(
   });
 }
 
+function blockRunForModelRequestBudget(
+  store: AfterlifeStore,
+  owner: CampaignOwner,
+  runId: string
+): void {
+  const currentRun = store.getRun(runId);
+  if (currentRun === null) return;
+  if (
+    currentRun.status !== 'running' &&
+    currentRun.status !== 'recovering' &&
+    currentRun.status !== 'blocked'
+  ) {
+    return;
+  }
+  const eventType = 'campaign.model_request_budget_exhausted';
+  if (!store.listRunEvents(runId).some((event) => event.eventType === eventType)) {
+    store.saveRunEvent({
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: new Date().toISOString(),
+      correlationId: currentRun.correlationId,
+      runId: currentRun.id,
+      sequenceNumber: (store.listRunEvents(runId).at(-1)?.sequenceNumber ?? -1) + 1,
+      eventType,
+      payload: {
+        reason: 'model_request_budget_exhausted',
+        maxModelRequests: owner.config.maxModelRequests,
+        modelRequestsUsed: modelRequestsUsed(store, owner.campaign.id),
+      },
+      sourceRevision: currentRun.sourceRevision,
+      configurationHash: currentRun.configurationHash,
+      executionMode: currentRun.executionMode,
+      attemptNumber: currentRun.attemptNumber,
+      evidenceReferences: [],
+    });
+  }
+  if (currentRun.status === 'running' || currentRun.status === 'recovering') {
+    store.updateRunStatus(runId, 'blocked');
+  }
+}
+
+function isModelBudgetBlock(store: AfterlifeStore, owner: CampaignOwner, run: Run): boolean {
+  const hasBudgetEvent = store
+    .listRunEvents(run.id)
+    .some((event) => event.eventType === 'campaign.model_request_budget_exhausted');
+  if (!hasBudgetEvent) return false;
+  if (run.status === 'running' || run.status === 'recovering') {
+    blockRunForModelRequestBudget(store, owner, run.id);
+    return true;
+  }
+  return run.status === 'blocked';
+}
+
 function recoveryAttemptsForRun(store: AfterlifeStore, campaignId: string, runId: string): number {
   return (
     store.listCampaignEvidence(campaignId)?.interruptions.filter((interruption) => {
@@ -878,13 +950,43 @@ function recoverCompletedWorker(input: {
     stepsExecutedAfterResume: receipt.stepsExecutedAfterResume,
   });
   const confirmedAt = receipt.resumedAt;
+  const terminatedAtMs = Date.parse(input.interruption.terminatedAt);
+  const resumedAtMs = Date.parse(receipt.resumedAt);
+  const isWithinRecoveryWindow = (value: string): boolean => {
+    const timestamp = Date.parse(value);
+    return (
+      Number.isFinite(terminatedAtMs) &&
+      Number.isFinite(timestamp) &&
+      Number.isFinite(resumedAtMs) &&
+      timestamp >= terminatedAtMs &&
+      timestamp <= resumedAtMs
+    );
+  };
+  const replacementStartedAt = (
+    input.store.listCampaignEvidence(input.owner.campaign.id)?.workers ?? []
+  )
+    .filter(
+      (worker) =>
+        worker.runId === input.interruption.runId &&
+        worker.id !== input.interruption.workerId &&
+        worker.phase === 'resume' &&
+        isWithinRecoveryWindow(worker.startedAt)
+    )
+    .map((worker) => worker.startedAt)
+    .sort((left, right) => Date.parse(left) - Date.parse(right))
+    .at(-1);
+  const restartAtChoice = isWithinRecoveryWindow(input.restartAt)
+    ? { restartAt: input.restartAt, restartAtSource: 'interruption' as const }
+    : replacementStartedAt !== undefined
+      ? { restartAt: replacementStartedAt, restartAtSource: 'replacement_worker' as const }
+      : { restartAt: receipt.resumedAt, restartAtSource: 'receipt_resumed_at' as const };
   const recovered =
     receipt.outcome === 'completed' &&
-    run?.status === 'completed' &&
+    (run?.status === 'completed' || run?.status === 'blocked') &&
     work.repeatedCompleted.length === 0 &&
     work.lostWork.length === 0;
   completeInterruption(input.store, input.owner, input.interruption, {
-    restartAt: input.restartAt,
+    restartAt: restartAtChoice.restartAt,
     recoveryConfirmedAt: confirmedAt,
     recoveryMs: Math.max(0, Date.parse(confirmedAt) - Date.parse(input.interruption.terminatedAt)),
     repeatedCompleted: work.repeatedCompleted,
@@ -896,6 +998,7 @@ function recoverCompletedWorker(input: {
       previousFencingToken: input.previousFencingToken,
       newFencingToken: receipt.newFencingToken,
       recoveryOutcome: receipt.outcome,
+      restartAtSource: restartAtChoice.restartAtSource,
     },
   });
 }
@@ -965,7 +1068,23 @@ function startAllowed(
 ): boolean {
   const expectedRunMode = expectedRunModeForRole(role, owner.config.mode);
   if (expectedRunMode !== 'live') return true;
-  return modelRequestsUsed(store, owner.campaign.id) < owner.config.maxModelRequests;
+  return (
+    tirionMaxModelRequestsForWorker(
+      process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
+      owner.config.maxModelRequests,
+      modelRequestsUsed(store, owner.campaign.id)
+    ) !== null
+  );
+}
+
+export function tirionMaxModelRequestsForWorker(
+  configuredValue: string | undefined,
+  maxModelRequests: number,
+  modelRequestsUsed: number
+): number | null {
+  const remaining = maxModelRequests - modelRequestsUsed;
+  if (!Number.isSafeInteger(remaining) || remaining <= 0) return null;
+  return Math.min(parseTirionMaxModelRequests(configuredValue), remaining);
 }
 
 async function launchInitialWorker(input: {
@@ -975,7 +1094,7 @@ async function launchInitialWorker(input: {
   readonly random: () => number;
   readonly decisionIndex: number;
   readonly allowed: boolean;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
   const runId = randomUUID();
   const sourceRunId =
     input.role === 'repair'
@@ -1000,7 +1119,7 @@ async function launchResumeWorker(input: {
   readonly previous: ActiveWorker;
   readonly previousFencingToken: number | null;
   readonly interruption: CampaignInterruptionRecord;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
   const restartAt = new Date().toISOString();
   const resumed = await registerSpawnedWorker({
     options: input.options,
@@ -1013,6 +1132,7 @@ async function launchResumeWorker(input: {
     decisionIndex: 0,
     interruptionAllowed: false,
   });
+  if (resumed === null) return null;
   return updateActive(resumed, {
     interruption: input.interruption,
     previousFencingToken: input.previousFencingToken,
@@ -1065,6 +1185,18 @@ export async function reconcileOnResume(
     if (pendingInterruption === null || interruptedWorker === null || interruptedRun === null) {
       return null;
     }
+    if (isModelBudgetBlock(options.store, owner, interruptedRun)) {
+      completeInterruption(options.store, owner, pendingInterruption, {
+        restartAt: null,
+        outcome: 'abandoned',
+        evidence: {
+          abandonReason: 'model_request_budget_exhausted',
+          recoveryNotStarted: true,
+          modelRequestBudgetExhausted: true,
+        },
+      });
+      return null;
+    }
     if (isTerminalRun(interruptedRun)) {
       const lease = options.store.getWorkerLease(interruptedRun.id);
       recoverCompletedWorker({
@@ -1072,9 +1204,7 @@ export async function reconcileOnResume(
         owner,
         interruption: pendingInterruption,
         previousFencingToken:
-          typeof pendingInterruption.evidence.previousFencingToken === 'number'
-            ? pendingInterruption.evidence.previousFencingToken
-            : (lease?.fencingToken ?? null),
+          priorFencingTokenFrom(pendingInterruption.evidence) ?? lease?.fencingToken ?? null,
         restartAt: pendingInterruption.restartAt ?? interruptedWorker.startedAt,
         maxAttemptsReached:
           recoveryAttemptsForRun(options.store, owner.campaign.id, interruptedRun.id) >=
@@ -1097,9 +1227,7 @@ export async function reconcileOnResume(
       interruptAt: null,
       interruption: pendingInterruption,
       previousFencingToken:
-        typeof pendingInterruption.evidence.previousFencingToken === 'number'
-          ? pendingInterruption.evidence.previousFencingToken
-          : (lease?.fencingToken ?? null),
+        priorFencingTokenFrom(pendingInterruption.evidence) ?? lease?.fencingToken ?? null,
       restartAt: null,
       recoveryDeadline: null,
       leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
@@ -1120,10 +1248,7 @@ export async function reconcileOnResume(
     ) ?? null;
   if (alive && !isTerminalRun(run)) {
     const previousFencingToken =
-      pendingInterruption !== null &&
-      typeof pendingInterruption.evidence.previousFencingToken === 'number'
-        ? pendingInterruption.evidence.previousFencingToken
-        : null;
+      pendingInterruption === null ? null : priorFencingTokenFrom(pendingInterruption.evidence);
     const signalAccepted =
       pendingInterruption?.workerId === activeWorker.id
         ? signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL')
@@ -1162,12 +1287,26 @@ export async function reconcileOnResume(
     exitSignal: null,
     terminatedBySupervisor: false,
   });
+  if (run !== null && isModelBudgetBlock(options.store, owner, run)) {
+    if (pendingInterruption !== null) {
+      completeInterruption(options.store, owner, pendingInterruption, {
+        restartAt: null,
+        outcome: 'abandoned',
+        evidence: {
+          abandonReason: 'model_request_budget_exhausted',
+          recoveryNotStarted: true,
+          modelRequestBudgetExhausted: true,
+        },
+      });
+    }
+    return null;
+  }
   if (isTerminalRun(run)) {
     if (pendingInterruption !== null) {
       const previousFencingToken =
-        typeof pendingInterruption.evidence.previousFencingToken === 'number'
-          ? pendingInterruption.evidence.previousFencingToken
-          : (options.store.getWorkerLease(ended.runId)?.fencingToken ?? null);
+        priorFencingTokenFrom(pendingInterruption.evidence) ??
+        options.store.getWorkerLease(ended.runId)?.fencingToken ??
+        null;
       recoverCompletedWorker({
         store: options.store,
         owner,
@@ -1201,9 +1340,9 @@ export async function reconcileOnResume(
     });
   }
   const previousFencingToken =
-    typeof interruption.evidence.previousFencingToken === 'number'
-      ? interruption.evidence.previousFencingToken
-      : (options.store.getWorkerLease(ended.runId)?.fencingToken ?? null);
+    priorFencingTokenFrom(interruption.evidence) ??
+    options.store.getWorkerLease(ended.runId)?.fencingToken ??
+    null;
   const lease = options.store.getWorkerLease(ended.runId);
   const leaseExpiresAt = lease === null ? Date.now() : Date.parse(lease.expiresAt);
   return {
@@ -1284,10 +1423,7 @@ async function runCampaignLoop(
           if (active?.worker.id === recovery.worker.id) {
             active = updateActive(active, {
               interruption: recovery.interruption,
-              previousFencingToken:
-                typeof recovery.interruption.evidence.priorFencingToken === 'number'
-                  ? recovery.interruption.evidence.priorFencingToken
-                  : null,
+              previousFencingToken: priorFencingTokenFrom(recovery.interruption.evidence),
               interruptAt: null,
               signalAccepted: true,
             });
@@ -1578,9 +1714,7 @@ async function runCampaignLoop(
           interruption: revocation.interruption,
           previousFencingToken:
             active.previousFencingToken ??
-            (typeof active.interruption.evidence.priorFencingToken === 'number'
-              ? active.interruption.evidence.priorFencingToken
-              : null) ??
+            priorFencingTokenFrom(active.interruption.evidence) ??
             lease?.fencingToken ??
             null,
           leaseExpiresAt: revocation.leaseRevokedBySupervisor
@@ -1793,7 +1927,23 @@ async function runCampaignLoop(
           previousFencingToken: active.previousFencingToken,
           interruption: active.interruption,
         });
-        active = resumed;
+        if (resumed === null) {
+          blockRunForModelRequestBudget(store, owner, active.runId);
+          if (active.interruption.outcome === 'pending') {
+            completeInterruption(store, owner, active.interruption, {
+              restartAt: null,
+              outcome: 'abandoned',
+              evidence: {
+                abandonReason: 'model_request_budget_exhausted',
+                recoveryNotStarted: true,
+                modelRequestBudgetExhausted: true,
+              },
+            });
+          }
+          active = null;
+        } else {
+          active = resumed;
+        }
       }
     }
 
@@ -1810,7 +1960,7 @@ async function runCampaignLoop(
         const canInterrupt =
           interruptionCount < config.maxInterruptions &&
           now - lastInterruptionAt >= config.minInterruptionIntervalMs;
-        active = await launchInitialWorker({
+        const started = await launchInitialWorker({
           options,
           owner,
           role: selected.role,
@@ -1818,8 +1968,11 @@ async function runCampaignLoop(
           decisionIndex,
           allowed: canInterrupt,
         });
-        decisionIndex += 1;
-        nextStartAt = Date.now() + config.cycleIntervalMs;
+        if (started !== null) {
+          active = started;
+          decisionIndex += 1;
+          nextStartAt = Date.now() + config.cycleIntervalMs;
+        }
       } else {
         await delay(50);
       }

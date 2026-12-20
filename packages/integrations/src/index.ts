@@ -1,6 +1,7 @@
 export {
   classifyTirionExit,
   doctorReportsMissingProvider,
+  parseTirionMaxModelRequests,
   resolveExecutable,
   TirionAdapter,
 } from './tirion.js';
