@@ -3,46 +3,13 @@ import { AfterlifeStore } from '@afterlife/storage';
 import { describe, expect, it } from 'vitest';
 import { recordRepairCandidateLifecycleState } from './lifecycle.js';
 import { repairLifecycleStateForDecision } from './policy.js';
+import { seedRepairTestFixture } from './test-fixtures.js';
 
 function makeStore() {
   const store = new AfterlifeStore(':memory:');
-  const runId = randomUUID();
-  const projectId = randomUUID();
-  const taskId = randomUUID();
-  const now = new Date().toISOString();
-  store.saveProject({
-    id: projectId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    name: 'Repair lifecycle test',
-    sourceRevision: 'a'.repeat(40),
-    configurationHash: 'b'.repeat(64),
-    evidenceReferences: [],
-  });
-  store.saveRun({
-    id: runId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    projectId,
-    status: 'created',
-    executionMode: 'fixture_test',
-    sequenceNumber: 0,
-    sourceRevision: 'a'.repeat(40),
-    configurationHash: 'b'.repeat(64),
-    attemptNumber: 1,
-    evidenceReferences: [],
+  const { taskId } = seedRepairTestFixture(store, {
+    projectName: 'Repair lifecycle test',
     metadata: { workflowType: 'repair' },
-  });
-  store.createRepairWorkflow({
-    taskId,
-    runId,
-    failureFingerprint: 'c'.repeat(64),
-    status: 'planned',
-    payload: {},
-    createdAt: now,
-    updatedAt: now,
   });
   return { store, taskId };
 }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
+import { seedRepairTestFixture } from '@afterlife/repair/test-fixtures';
 import { readProcessStartTicks } from '@afterlife/supervisor';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDashboardApi } from './server.js';
@@ -187,49 +188,21 @@ describe('repair history API', () => {
     const directory = mkdtempSync(join(tmpdir(), 'afterlife-repair-history-api-'));
     const dbPath = join(directory, 'afterlife.sqlite');
     const store = new AfterlifeStore(dbPath);
-    const runId = randomUUID();
-    const projectId = randomUUID();
-    const taskId = randomUUID();
     const candidateId = randomUUID();
     const now = '2026-12-20T12:00:00.000Z';
+    let runId = '';
+    let taskId = '';
     try {
-      store.saveProject({
-        id: projectId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        name: 'Repair history API fixture',
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        evidenceReferences: [],
-      });
-      store.saveRun({
-        id: runId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        projectId,
-        status: 'created',
-        executionMode: 'fixture_test',
-        sequenceNumber: 0,
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        attemptNumber: 1,
-        evidenceReferences: [],
-        metadata: {},
-      });
-      store.createRepairWorkflow({
-        taskId,
-        runId,
-        failureFingerprint: 'c'.repeat(64),
-        status: 'planned',
-        payload: {
+      const fixture = seedRepairTestFixture(store, {
+        now,
+        projectName: 'Repair history API fixture',
+        workflowPayload: {
           task: { executionMode: 'fixture_test' },
           finalResult: { candidates: [{ candidateId, verdict: { blockingReasons: [] } }] },
         },
-        createdAt: now,
-        updatedAt: now,
       });
+      runId = fixture.runId;
+      taskId = fixture.taskId;
       store.appendRepairWorkflowEvent({
         taskId,
         sequenceNumber: 0,

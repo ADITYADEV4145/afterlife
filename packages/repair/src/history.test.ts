@@ -2,48 +2,21 @@ import { randomUUID } from 'node:crypto';
 import { AfterlifeStore } from '@afterlife/storage';
 import { describe, expect, it } from 'vitest';
 import { buildRepairHistory } from './history.js';
+import { seedRepairTestFixture } from './test-fixtures.js';
 
 describe('repair history projection', () => {
   it('returns ordered lifecycle, checks, PHOENIX review, and bounded Tirion evidence', () => {
     const store = new AfterlifeStore(':memory:');
-    const runId = randomUUID();
-    const projectId = randomUUID();
-    const taskId = randomUUID();
     const candidateId = randomUUID();
     const noRetryCandidateId = randomUUID();
     const now = '2026-12-20T12:00:00.000Z';
+    let runId = '';
+    let taskId = '';
     try {
-      store.saveProject({
-        id: projectId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        name: 'History fixture',
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        evidenceReferences: [],
-      });
-      store.saveRun({
-        id: runId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        projectId,
-        status: 'created',
-        executionMode: 'fixture_test',
-        sequenceNumber: 0,
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        attemptNumber: 1,
-        evidenceReferences: [],
-        metadata: {},
-      });
-      store.createRepairWorkflow({
-        taskId,
-        runId,
-        failureFingerprint: 'c'.repeat(64),
-        status: 'planned',
-        payload: {
+      const fixture = seedRepairTestFixture(store, {
+        now,
+        projectName: 'History fixture',
+        workflowPayload: {
           task: { executionMode: 'fixture_test' },
           finalResult: {
             candidates: [
@@ -56,9 +29,9 @@ describe('repair history projection', () => {
             ],
           },
         },
-        createdAt: now,
-        updatedAt: now,
       });
+      runId = fixture.runId;
+      taskId = fixture.taskId;
       store.appendRepairWorkflowEvent({
         taskId,
         sequenceNumber: 0,

@@ -118,6 +118,95 @@ describe('kill_all_agents command handling', () => {
     return { campaignId, ownerId, fencingToken, workers };
   }
 
+  function applyKillAll(
+    campaignId: string,
+    ownerId: string,
+    fencingToken: number,
+    workers: readonly CampaignWorkerRecord[]
+  ) {
+    const command = store!.enqueueCampaignCommand({
+      campaignId,
+      ownerId,
+      fencingToken,
+      command: 'kill_all_agents',
+      requestedBy: 'test',
+      expectedWorkerIds: workers.map((worker) => worker.id),
+    });
+    return applyKillAllAgentsCommand({
+      store: store!,
+      campaignId,
+      ownerId,
+      fencingToken,
+      command,
+      processControl: {
+        readStartTicks: (pid) => String(pid),
+        signal: () => true,
+      },
+    });
+  }
+
+  function createPendingInterruption(
+    target: CampaignWorkerRecord,
+    ownerId: string,
+    fencingToken: number,
+    now: string,
+    evidence: Record<string, unknown> = {
+      reason: 'kill_all_agents',
+      priorOwnerId: 'worker-0',
+      priorFencingToken: 1,
+    }
+  ): CampaignInterruptionRecord {
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId: target.campaignId,
+      workerId: target.id,
+      runId: target.runId,
+      interruptedOperation: 'kill_all_agents',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: now,
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence,
+    };
+    store!.createCampaignInterruption({
+      campaignId: target.campaignId,
+      ownerId,
+      fencingToken,
+      interruption,
+    });
+    return interruption;
+  }
+
+  function finishWorkers(
+    workers: readonly CampaignWorkerRecord[],
+    ownerId: string,
+    fencingToken: number,
+    now: string,
+    targetWorkerId: string,
+    exitCode: number | null,
+    exitSignal: NodeJS.Signals | null
+  ): void {
+    for (const worker of workers) {
+      store!.finishCampaignWorker({
+        campaignId: worker.campaignId,
+        ownerId,
+        fencingToken,
+        workerId: worker.id,
+        endedAt: now,
+        exitCode,
+        exitSignal,
+        terminatedBySupervisor: worker.id === targetWorkerId,
+      });
+    }
+  }
+
   it('signals every guarded active worker, records per-worker results, and keeps the campaign running', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const command = store!.enqueueCampaignCommand({
@@ -239,25 +328,7 @@ describe('kill_all_agents command handling', () => {
     );
     expect(signalableWorkers.map((worker) => worker.id)).toEqual([workers[0]?.id]);
 
-    const command = store!.enqueueCampaignCommand({
-      campaignId,
-      ownerId,
-      fencingToken,
-      command: 'kill_all_agents',
-      requestedBy: 'test',
-      expectedWorkerIds: workers.map((worker) => worker.id),
-    });
-    const result = applyKillAllAgentsCommand({
-      store: store!,
-      campaignId,
-      ownerId,
-      fencingToken,
-      command,
-      processControl: {
-        readStartTicks: (pid) => String(pid),
-        signal: () => true,
-      },
-    });
+    const result = applyKillAll(campaignId, ownerId, fencingToken, workers);
     const recovery = result.recoveries[0];
     expect(recovery).toBeDefined();
     const recorded = recordSupervisorLeaseRevocation({
@@ -278,25 +349,7 @@ describe('kill_all_agents command handling', () => {
 
   it('keeps the lease expiry fallback when the fenced revocation fails', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
-    const command = store!.enqueueCampaignCommand({
-      campaignId,
-      ownerId,
-      fencingToken,
-      command: 'kill_all_agents',
-      requestedBy: 'test',
-      expectedWorkerIds: workers.map((worker) => worker.id),
-    });
-    const result = applyKillAllAgentsCommand({
-      store: store!,
-      campaignId,
-      ownerId,
-      fencingToken,
-      command,
-      processControl: {
-        readStartTicks: (pid) => String(pid),
-        signal: () => true,
-      },
-    });
+    const result = applyKillAll(campaignId, ownerId, fencingToken, workers);
     const recovery = result.recoveries[0];
     expect(recovery).toBeDefined();
     const leaseBefore = store!.getWorkerLease(recovery!.worker.runId);
@@ -421,38 +474,8 @@ describe('kill_all_agents command handling', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const target = workers[0]!;
     const now = new Date().toISOString();
-    const interruption: CampaignInterruptionRecord = {
-      id: randomUUID(),
-      campaignId,
-      workerId: target.id,
-      runId: target.runId,
-      interruptedOperation: 'kill_all_agents',
-      lastConfirmedCheckpointSeq: null,
-      completedBefore: [],
-      terminatedAt: now,
-      restartAt: null,
-      recoveryConfirmedAt: null,
-      recoveryMs: null,
-      repeatedCompleted: null,
-      resumedUnfinished: null,
-      lostWork: null,
-      outcome: 'pending',
-      recoveryReceiptId: null,
-      evidence: { reason: 'kill_all_agents', priorOwnerId: 'worker-0', priorFencingToken: 1 },
-    };
-    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
-    for (const worker of workers) {
-      store!.finishCampaignWorker({
-        campaignId,
-        ownerId,
-        fencingToken,
-        workerId: worker.id,
-        endedAt: now,
-        exitCode: null,
-        exitSignal: 'SIGKILL',
-        terminatedBySupervisor: worker.id === target.id,
-      });
-    }
+    const interruption = createPendingInterruption(target, ownerId, fencingToken, now);
+    finishWorkers(workers, ownerId, fencingToken, now, target.id, null, 'SIGKILL');
     const campaign = store!.getSupervisedCampaign(campaignId)!;
     const reconciled = await reconcileOnResume(
       {
@@ -478,38 +501,8 @@ describe('kill_all_agents command handling', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const target = workers[0]!;
     const now = new Date().toISOString();
-    const interruption: CampaignInterruptionRecord = {
-      id: randomUUID(),
-      campaignId,
-      workerId: target.id,
-      runId: target.runId,
-      interruptedOperation: 'kill_all_agents',
-      lastConfirmedCheckpointSeq: null,
-      completedBefore: [],
-      terminatedAt: now,
-      restartAt: null,
-      recoveryConfirmedAt: null,
-      recoveryMs: null,
-      repeatedCompleted: null,
-      resumedUnfinished: null,
-      lostWork: null,
-      outcome: 'pending',
-      recoveryReceiptId: null,
-      evidence: { reason: 'kill_all_agents', priorOwnerId: 'worker-0', priorFencingToken: 1 },
-    };
-    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
-    for (const worker of workers) {
-      store!.finishCampaignWorker({
-        campaignId,
-        ownerId,
-        fencingToken,
-        workerId: worker.id,
-        endedAt: now,
-        exitCode: 0,
-        exitSignal: null,
-        terminatedBySupervisor: worker.id === target.id,
-      });
-    }
+    const interruption = createPendingInterruption(target, ownerId, fencingToken, now);
+    finishWorkers(workers, ownerId, fencingToken, now, target.id, 0, null);
     const processStartTicks = readProcessStartTicks(process.pid);
     if (processStartTicks === null)
       throw new Error('A live Linux process is required for this test.');
@@ -559,41 +552,11 @@ describe('kill_all_agents command handling', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const target = workers[0]!;
     const now = new Date().toISOString();
-    const interruption: CampaignInterruptionRecord = {
-      id: randomUUID(),
-      campaignId,
-      workerId: target.id,
-      runId: target.runId,
-      interruptedOperation: 'kill_all_agents',
-      lastConfirmedCheckpointSeq: null,
-      completedBefore: [],
-      terminatedAt: now,
-      restartAt: null,
-      recoveryConfirmedAt: null,
-      recoveryMs: null,
-      repeatedCompleted: null,
-      resumedUnfinished: null,
-      lostWork: null,
-      outcome: 'pending',
-      recoveryReceiptId: null,
-      evidence: {
-        reason: 'kill_all_agents',
-        previousFencingToken: 1,
-      },
-    };
-    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
-    for (const worker of workers) {
-      store!.finishCampaignWorker({
-        campaignId,
-        ownerId,
-        fencingToken,
-        workerId: worker.id,
-        endedAt: now,
-        exitCode: null,
-        exitSignal: 'SIGKILL',
-        terminatedBySupervisor: worker.id === target.id,
-      });
-    }
+    const interruption = createPendingInterruption(target, ownerId, fencingToken, now, {
+      reason: 'kill_all_agents',
+      previousFencingToken: 1,
+    });
+    finishWorkers(workers, ownerId, fencingToken, now, target.id, null, 'SIGKILL');
     const replacement: CampaignWorkerRecord = {
       ...target,
       id: randomUUID(),
