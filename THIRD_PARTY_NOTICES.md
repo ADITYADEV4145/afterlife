@@ -11,3 +11,8 @@ The public Vite workspace uses dependencies already present in the dashboard loc
 The original [Manrope](apps/site/public/licenses/manrope.txt) and
 [Geist](apps/site/public/licenses/geist.txt) font license and attribution texts ship with the
 static output under `licenses/`. No runtime CDN is used.
+
+The public landing choreography is adapted from the Floo landing-scroll reference
+supplied with this project. The scene artwork (`shift-sky.svg`, `shift-grass.svg`,
+and `shift-rock.svg` under `apps/site/src/components/ui/`) is original vector artwork
+created for AFTERLIFE. No Floo imagery, icons, or remote font files are bundled.

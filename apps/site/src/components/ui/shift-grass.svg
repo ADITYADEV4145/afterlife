@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1408 234">
+  <defs>
+    <linearGradient id="meadow" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#899366"/><stop offset=".58" stop-color="#546445"/><stop offset="1" stop-color="#2e4535"/>
+    </linearGradient>
+    <filter id="flecks">
+      <feTurbulence type="fractalNoise" baseFrequency=".17 .56" numOctaves="3" seed="29"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+      <feBlend in2="SourceGraphic" mode="soft-light"/>
+    </filter>
+    <pattern id="blades" width="141" height="94" patternUnits="userSpaceOnUse">
+      <path d="m10 94 3-32m3 32 14-23m19 23-6-48m9 48 12-29m10 29 4-48m5 48 18-31m9 31-8-64m12 64 19-44m3 44 2-15" stroke="#c6b977" opacity=".51" fill="none"/>
+      <path d="m0 94 5-44m18 44 3-62m6 62 10-32m15 32-2-48m13 48 10-69m10 69-2-37m5 37 9-51m21 51 4-53m4 53 9-25" stroke="#263d30" opacity=".66" fill="none"/>
+    </pattern>
+  </defs>
+  <path d="M0 88c143-25 224-44 348-30 108 13 189 82 345 81 128-1 229-34 348-69 112-32 222-41 367-12v176H0Z" fill="url(#meadow)" filter="url(#flecks)"/>
+  <path d="M0 136c156-61 299-45 440-6 117 33 254 49 416 25 182-27 350-100 552-54v133H0Z" fill="url(#blades)"/>
+  <path d="M0 183c200-42 319-18 517 8 171 22 322 8 524-27 148-25 262-13 367 4v66H0Z" fill="url(#blades)" opacity=".75"/>
+</svg>

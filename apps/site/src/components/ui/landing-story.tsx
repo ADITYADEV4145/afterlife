@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useState } from 'react';
 import evidence from '../../checkout-evidence.json';
 import { beats, finalStep, initialReplay, replayReducer } from '../../replay';
+import { NightShiftStage } from './night-shift-stage';
 
 const repo = 'https://github.com/ADITYADEV4145/afterlife';
 const sources = repo + '/blob/' + evidence.original.sourceRevision;
@@ -303,60 +304,15 @@ export function LandingStory() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <header className="masthead">
-        <a className="brand" href="#main">
-          <Pulse /> AFTERLIFE
-        </a>
-        <a className="header-link" href="#investigation">
-          How it works
-        </a>
-        <a className="header-link" href="#quickstart">
-          Quickstart
-        </a>
-        <a className="header-end" href={repo}>
-          GitHub ↗
-        </a>
-      </header>
       <main id="main">
-        <section className="hero">
-          <div className="hero-copy">
-            <p className="eyebrow">
-              <span className="indicator" /> Reliability after dark
-            </p>
-            <h1>
-              Your software dies a thousand times tonight,
-              <br /> <em>so it survives tomorrow.</em>
-            </h1>
-            <p className="lede">
-              An autonomous reliability engineer that discovers failures, prepares repairs and
-              verifies recovery while you sleep.
-            </p>
-            <div className="hero-actions">
-              <a className="button light" href="#demo">
-                Try the demo <span aria-hidden="true">↘</span>
-              </a>
-              <a className="button" href={repo}>
-                View on GitHub <span aria-hidden="true">↗</span>
-              </a>
-            </div>
-            <a className="report-link" href="#morning">
-              Read a morning report <span aria-hidden="true">→</span>
-            </a>
-          </div>
-          <Replay />
-          <div className="hero-foot">
-            <span>Open source · WeMakeDevs Night Shift</span>
-            <a href="#failure">Follow the night shift ↓</a>
-          </div>
-        </section>
+        <NightShiftStage replay={<Replay />} morning={<Morning />} repo={repo} />
         <div className="story">
           <aside className="story-rail glass">
             <p className="eyebrow">
               <Pulse /> The night shift
             </p>
             <h2>
-              From failure
-              <br /> to morning.
+              From failure <span>to morning.</span>
             </h2>
             <div className="story-stage" aria-hidden="true">
               <svg viewBox="0 0 250 42" fill="none">
