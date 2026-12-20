@@ -22,8 +22,25 @@ Existing components and classes convey system state: `Status` badges use semanti
 
 No redesign, new palette, or logo asset is introduced by this document.
 
-## Morning Report and Dispatch
+## Morning Report, Dispatch, and Share Studio
 
-Morning Report and Dispatch use the existing dashboard's warm glass surfaces, light and dark theme tokens, Manrope, Bricolage Grotesque and Geist Mono. They reuse the pill navigation, button, panel and metric primitives rather than installing a separate editorial theme.
+Morning Report, Dispatch, and Share Studio use the existing dashboard's warm glass surfaces,
+light and dark theme tokens, Manrope, Bricolage Grotesque, and Geist Mono. They reuse the pill
+navigation, button, panel, and metric primitives rather than installing a separate dashboard theme.
 
-The report puts source, outcome and the next action first. An ordered execution line links recorded observations to evidence. Dispatch pairs configuration with a device-width preview and shows a distinct redacted attachment. On narrow screens the panels stack; hover is not required to see actions or labels.
+The report puts source, outcome, and the next action first. An ordered execution line links
+recorded observations to evidence. Dispatch pairs configuration with a device-width preview and
+shows a distinct redacted attachment. Share Studio reuses the existing shell, panels, controls,
+and focus treatment. Its social cards place the source label at the top; the morning card uses
+the existing paper-like report surface. On narrow screens the panels stack; hover is not required
+to see actions or labels.
+
+## Public launch site
+
+The standalone site uses a warm glass rail, an execution line, and mint/peach outcome colors.
+Statuses also have text labels. The intro and anchor movement respect reduced motion; on narrow
+screens the story rail becomes a chapter index above the story, without scaled text. The source
+label stays visible in the replay card and evidence surface.
+
+Manrope and Geist Mono are delivered directly by the built app. The illustration and marks are
+original SVG/CSS; no runtime CDN, stock art, tracking, or remote font is required.

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 697 601">
+  <defs>
+    <linearGradient id="basin" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#aac8da"/><stop offset=".66" stop-color="#dae6de"/><stop offset="1" stop-color="#c6ae87"/>
+    </linearGradient>
+    <linearGradient id="stone" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#e1d3b9"/><stop offset=".45" stop-color="#a1937e"/><stop offset="1" stop-color="#595f54"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence type="fractalNoise" baseFrequency=".19" numOctaves="4" seed="44"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+  </defs>
+  <path fill="url(#basin)" d="M0 0h697v601H0z"/>
+  <path d="M0 236l62-35 48 15 45-18 92 77 64 9 74-36 70 21 87-59 55 8 100 62v321H0Z" fill="#7e9796" opacity=".58"/>
+  <path d="M0 316l71-13 73 43 76-8 95 61 117 15 91-67 109-34 65 28v260H0Z" fill="#718a7a"/>
+  <path d="M0 440l96-18 93 22 98 30 104-18 93-31 91-11 122 35v152H0Z" fill="#6e7856"/>
+  <path d="m5 606 59-98 55-27 58-60 68 6 31-19 72 17 64 39 37 1 28 50 45 18 31 73Z" fill="url(#stone)"/>
+  <path d="m64 508 55-27 58-60 68 6-104 67-56 60Zm181-81 31-19 72 17 64 39-73 2-38-26Zm-118 110 125-55 87-16-52 41-19 61-139 38Z" fill="#e2d1b3" opacity=".39"/>
+  <path d="m412 464 37 1 28 50 45 18 31 73H306l58-78-25-62Zm-127 43-21 63-139 36H5l80-52 42-17-15 43Z" fill="#424d48" opacity=".48"/>
+  <path d="M0 0h697v601H0z" filter="url(#grain)" opacity=".22" style="mix-blend-mode:multiply"/>
+</svg>

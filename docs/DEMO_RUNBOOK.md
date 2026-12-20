@@ -10,7 +10,7 @@ This runbook lists commands exposed by `apps/cli/src/bin.ts`. The top-level list
 | ----------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `LIVE`            | Explicit workflows that use configured real model/provider integrations.                        | Fixture or replay evidence.                       |
 | `FIXTURE_TEST`    | Local deterministic checkout fixtures, supervisor fixture workers, and LOKI fixture candidates. | A live application result.                        |
-| `RECORDED_REPLAY` | A workflow consuming saved responses without a new live provider request.                       | A new live provider call.                         |
+| `RECORDED_REPLAY` | A workflow displaying saved responses or captured fixture observations without a new live request. | A new live provider call.                         |
 | `SAMPLE`          | The illustrative web-only `?sample=1` view.                                                     | A run, experiment, campaign, or recovery receipt. |
 
 The labels remain distinct in output and reports. A supervisor campaign may have a top-level mode and a role-specific run mode; `experiment_campaign` workers always use `FIXTURE_TEST`. The CLI prints that role-specific mode when it differs from the campaign mode.
@@ -77,3 +77,50 @@ Open the web application's explicit `?sample=1` view for the `SAMPLE` label. It 
 3. Open Dispatch, change its privacy and device controls, and inspect the output before copying. The send test is preview-only and will not contact a recipient.
 4. Preview and download public SVGs in Social, Square, Portrait or Story layouts. The public image does not contain run IDs, repository or incident descriptions.
 5. For recorded local fixture evidence, use the [dashboard setup in README](../README.md) with an existing fixture database. Do not represent sample screenshots or fixture records as live delivery or sponsor results.
+## Public site replay and Share Studio
+
+### Public replay
+
+Run `npm ci --ignore-scripts` and `npm run dev -w @afterlife/site` from the repository root.
+Open the URL that Vite prints and choose **Try the demo**. Pause or resume, jump to the
+interruption, switch versions, and restart. **Inspect evidence** shows ordered events,
+experiment/attempt IDs and the source digests. **Read a morning report** opens the captured
+report extract. Playback is paced for readability, not a measurement.
+
+### Provenance and reproduction
+
+The [public extract](../apps/site/src/checkout-evidence.json) is a projection of the first
+recorded `after_payment_commit` attempt in each of two bounded, local `seeded_teaching` campaigns
+with seed 42. The first ran at revision `49855989d83c32b7a05552e557343470a6777175`. The second
+ran at that revision in a detached working tree after applying only the checked-in
+[fixture candidate patch](../packages/repair/fixtures/seeded-intent-idempotency.patch). Their
+fixture revision digests differ as expected. The first campaign used the default repetitions;
+the patched campaign used `--repetitions 1`. The comparison is limited to the matching
+interruption case; the labels are **RECORDED_REPLAY** of **FIXTURE_TEST**.
+
+For each worktree, with distinct absolute SQLite and artifact paths, use these existing
+commands. Use `--repetitions 1` on the patched worktree as above. Your new experiment and
+attempt IDs will differ.
+
+```bash
+npm run build
+npm run dev -- experiment checkout --variant seeded_teaching --seed 42 --json --output ./evidence/campaign.json
+npm run dev -- evidence <experiment-id> --output ./evidence
+```
+
+Find `<experiment-id>` in the output case whose boundary is `after_payment_commit`. The
+evidence command verifies stored artifact digests before exporting. The public extract preserves
+event sequence numbers, event types, timestamps, boundary/snapshot labels, source digests, and
+snapshot counts of logical intents, successful payments and orders. It excludes request IDs,
+payments, environment paths and raw payloads. Evidence digests refer to the original artifacts,
+not the public projection. The original campaign's Morning Report was read from
+`/api/v1/runs/:id/morning-report` and reduced to public fields.
+
+### Share Studio
+
+Run `npm run dev -w @afterlife/web` and open
+`http://127.0.0.1:3000/?view=share-studio&sample=1` for a dashboard-only **SAMPLE** preview.
+For persisted evidence, run the loopback API and select a completed campaign in the dashboard.
+Choose the report, template, platform and aspect ratio; review the image and copy before enabling
+downloads. No external transmission is needed. Platform composers are unavailable for SAMPLE.
+The live model, voice, and publication workflows are not part of the demo.

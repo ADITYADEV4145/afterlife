@@ -75,3 +75,17 @@ The versions below are from `package-lock.json`; the license values are the `lic
 ## SQLite
 
 Storage uses Node's built-in `node:sqlite`; it is not a separately installed npm package. The installed tooling inventory in `/home/ubuntu/baseline/versions.txt` records that `sqlite3` and `better-sqlite3` are not installed.
+
+## Public site and artwork
+
+The static site uses React and React DOM, Manrope, and Geist Mono already listed above. Vite and
+its React plugin are MIT-licensed build tools; TypeScript is Apache-2.0-licensed build tooling.
+The original [Manrope](apps/site/public/licenses/manrope.txt) and
+[Geist](apps/site/public/licenses/geist.txt) license and attribution texts ship with the static
+output under `licenses/`. No runtime CDN is used.
+
+The public landing choreography is adapted from the Floo landing-scroll reference supplied with
+this project. The scene artwork (`shift-sky.svg`, `shift-grass.svg`, and `shift-rock.svg` under
+`apps/site/src/components/ui/`) is original vector artwork created for AFTERLIFE. No Floo imagery,
+icons, or remote font files are bundled. The dashboard continues to use Lucide's `Box` icon rather
+than a separate tracked logo image.

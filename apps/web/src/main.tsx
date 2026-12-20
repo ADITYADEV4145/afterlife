@@ -50,6 +50,9 @@ const CampaignEvidence = lazy(() =>
 const Dispatch = lazy(() =>
   import('./views/dispatch').then(({ Dispatch }) => ({ default: Dispatch }))
 );
+const ShareStudio = lazy(() =>
+  import('./views/share-studio').then(({ ShareStudio }) => ({ default: ShareStudio }))
+);
 const Experiments = lazy(() =>
   import('./views/operations').then(({ Experiments }) => ({ default: Experiments }))
 );
@@ -110,13 +113,14 @@ const nav: { id: string; label: string; icon?: IconName }[] = [
   { id: 'blackout', label: 'Blackout Mode' },
   { id: 'report', label: 'Morning Reports' },
   { id: 'dispatch', label: 'Dispatch', icon: 'arrow' },
+  { id: 'share-studio', label: 'Share Studio', icon: 'arrow' },
   { id: 'integrations', label: 'Integrations', icon: 'plug' },
   { id: 'settings', label: 'Settings' },
 ];
 const navGroups = [
   ['Workspace', ['overview', 'incidents', 'campaigns', 'repairs', 'replay', 'agents', 'topology']],
   ['Observability', ['events', 'experiments', 'verification', 'blackout']],
-  ['Reporting', ['report', 'dispatch']],
+  ['Reporting', ['report', 'dispatch', 'share-studio']],
   ['Administration', ['integrations', 'settings']],
 ] as const;
 const navigationShortcuts: Record<string, string> = {
@@ -1094,6 +1098,23 @@ function App() {
                   report={data?.report ?? null}
                   isSample={isSample}
                   mode={run?.mode ?? 'live'}
+                />
+              </Suspense>
+            )}
+            {view === 'share-studio' && (
+              <Suspense fallback={loadingView}>
+                <ShareStudio
+                  key={run?.id}
+                  run={run}
+                  runs={isSample ? [sample.run] : (index?.runs ?? [])}
+                  report={data?.report ?? null}
+                  isSample={isSample}
+                  sampleReplay={
+                    isSample
+                      ? sample.replay.find((item) => item.incidentId === data?.report?.incident?.id)
+                      : undefined
+                  }
+                  campaignLink={(id) => link('share-studio', undefined, id)}
                 />
               </Suspense>
             )}

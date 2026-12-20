@@ -12,3 +12,14 @@ Built: evidence-attributed canonical handover, the glass Morning Report and Disp
 Not a live launch: see [integration status](INTEGRATION_STATUS.md) and [known limitations](KNOWN_LIMITATIONS.md). Historical repository evidence remains in the [root status file](../STATUS.md).
 
 See [Morning Report and Dispatch architecture](architecture.md#morning-report-and-dispatch) for the reporting and delivery boundaries.
+
+## Public launch
+
+Phase 04 adds a separate static site, a no-key checkout replay, the original README banner and
+developer entry point, and Share Studio in the dashboard. The existing dashboard layout and visual
+language remain unchanged. The replay uses curated local fixture records and a persisted Morning
+Report extract.
+
+See [verification](VERIFICATION_MATRIX.md), [limitations](KNOWN_LIMITATIONS.md), and the root
+[project status](../STATUS.md). Launch readiness does not imply unattended campaign, provider, or
+event acceptance.

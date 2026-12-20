@@ -41,3 +41,21 @@ These limitations preserve the difference between an application defect, an inte
 - Dashboard delivery preferences are local drafts; the scheduler is configured separately on the host. Share URLs resolve only through the loopback API. TEAM and PUBLIC links are bearer links, and revocation cannot retract a downloaded copy.
 - Provider adapters preserve uncertainty after a network failure. Acceptance never implies receipt. The system cannot automatically reconcile providers that do not offer confirmation.
 - Browser notifications require opt-in and are on-page only. Apple Messages sharing is manual. ElevenLabs is unverified and is not called unless a configured operator explicitly requests cloud audio. No live model, Tirion, sponsor-quality or external messaging run was made for the Dispatch change.
+
+## Public site and Share Studio
+
+- The public replay is a bounded synthetic checkout observation, not live traffic, a benchmark,
+  or evidence that all workloads preserve business state. Playback time is not runtime. A passing
+  fixture comparison does not certify a production repair; quality-gate and sponsor status remain
+  separate.
+- The landing uses a recorded Morning Report extract, not a synthesized audio briefing. Voice and
+  video exports are unimplemented in these launch surfaces.
+- Share Studio can select the one Morning Report exposed by the existing API for a run. It cannot
+  invent missing recovery or candidate snapshots; these display as **Not reported**. Local preview
+  approval is not a server-side editorial approval or scheduling workflow.
+- Share Studio does not verify ownership of optional X handles. Confirm them manually before
+  including them. SAMPLE composers are disabled. LinkedIn's composer accepts the public repository
+  URL; paste the independently copied caption yourself.
+- The PR #4 launch changes did not modify the supervisor, LOKI, repair lifecycle/history, or
+  parallel-universe APIs; those capabilities are included here through the Observatory integration.
+  No deployment to hosting was performed for this combined branch.

@@ -40,3 +40,29 @@ At the original Dispatch audit base, the supervisor, lifecycle-history, universe
 The Dispatch CLI can enqueue and drain due live-source reports using server-side destination settings. Its outbox retains delivery identity, retries, and WhatsApp status updates across restarts. The loopback API creates revocable, expiring snapshots with server-side visibility. Browser notifications are opt-in and on-page; voice can use device speech or the ElevenLabs adapter. Provider delivery and cloud synthesis remain unverified against live services.
 
 The original Dispatch baseline recorded passing `typecheck`, `lint`, `format:check`, and build. Its workspace tests required built package exports; before typecheck, a clean-tree test attempt produced package-resolution errors. After typecheck/build, the recorded baseline passed 148 root unit tests and 13 dashboard workspace tests. These historical counts are not results for the combined branch.
+## Launch branch scope and provenance
+
+The PR #4 launch branch was audited against base `4985598`. Its public replay is a bounded
+projection of two recorded `FIXTURE_TEST` attempts, presented as `RECORDED_REPLAY`; this does not
+verify the general experiment engine or represent live traffic. The existing Omega, recovery,
+candidate-isolation, and Dispatch classifications above remain scoped to their cited evidence.
+
+| Launch surface                                  | Classification                               | Evidence and scope                                                                                       |
+| ----------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Curated public checkout replay                 | Implemented and locally verified for its data | Two bounded fixture recordings and the evidence projection tests; playback pacing is not runtime.        |
+| Static public site and Share Studio             | Implemented; local checks only               | `apps/site` and dashboard share projections; see [verification matrix](VERIFICATION_MATRIX.md).           |
+| Live models, Tirion, quality gate, and delivery | Live verification not established            | No live provider, voice, publication, or external messaging workflow was run for the launch.             |
+| Video generation and campaign-wide acceptance  | Not implemented or not executed               | See [known limitations](KNOWN_LIMITATIONS.md); launch evidence does not establish six-hour acceptance.    |
+
+The launch used the existing npm workspace, React/Vite toolchain, and dashboard API. No
+`AGENTS.md`, `CONTRIBUTING.md`, deployment configuration, or legacy `site/index.html` was tracked
+on its base branch; `apps/site` is the separate build target, and no legacy landing file was
+deleted. Supervisor, LOKI, and comparison/history APIs were outside that launch branch's scope;
+they are included here through the Observatory integration.
+
+The earliest Git root commits visible on the launch base are dated December 19, 2026. The official
+[Night Shift rules](https://www.wemakedevs.org/hackathons/nightshift/rules) say the event ran
+December 17–23 IST and requires project code, agents, and the SonarQube project to be created
+during the event. Repository creation and root commit timestamps do not establish the creation
+date of any predecessor work or the SonarQube project. Review provenance with the organizers;
+no eligibility claim is made here.
