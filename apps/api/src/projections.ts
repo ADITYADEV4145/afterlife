@@ -601,9 +601,16 @@ export class DashboardData {
       )
       .map((entry) => entry.id);
     const dashboardRun = this.run(run);
+    const { handover, priorityIncidentDetails } = this.handover(
+      campaignRun,
+      canonicalCampaign,
+      relatedRuns,
+      recoveryReceipts
+    );
     return {
       version: 1,
-      handover: this.handover(campaignRun, canonicalCampaign, relatedRuns, recoveryReceipts),
+      handover,
+      ...(priorityIncidentDetails && { priorityIncidentDetails }),
       repairCandidates: relatedRuns.flatMap((entry) =>
         this.candidates(entry).map((candidate) => ({ runId: entry.id, candidate }))
       ),
@@ -663,7 +670,7 @@ export class DashboardData {
     campaign: ReturnType<DashboardData['campaign']>,
     relatedRuns: StoredRun[],
     receipts: Receipt[]
-  ): Handover {
+  ): { handover: Handover; priorityIncidentDetails: Incident | undefined } {
     const ref = (
       kind: EvidenceReference['kind'],
       id: string,
@@ -769,7 +776,7 @@ export class DashboardData {
             'Passing SonarQube evidence is unavailable; this report does not assert campaign success.',
           ]),
     ];
-    return {
+    const handover: Handover = {
       version: 1,
       id: `handover:${campaign?.id ?? run.id}`,
       source: reportSource(run.executionMode),
@@ -895,6 +902,10 @@ export class DashboardData {
           : []),
       ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)),
       evidence,
+    };
+    return {
+      handover,
+      priorityIncidentDetails: priorityIncident ? this.incident(run, priorityIncident) : undefined,
     };
   }
 }

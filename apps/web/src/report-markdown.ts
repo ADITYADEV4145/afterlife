@@ -6,6 +6,15 @@ const milliseconds = (value: number | null) => (value === null ? 'Not measured' 
 const list = (rows: string[]) =>
   rows.length ? rows.map((row) => `- ${row}`).join('\n') : 'None recorded.';
 
+export function morningReportIncident(report: Report, handover: Handover) {
+  const priority = handover.priorityIncident;
+  if (!priority) return report.incident;
+  if (report.priorityIncidentDetails?.id === priority.id) return report.priorityIncidentDetails;
+  return report.runId === priority.runId && report.incident?.id === priority.id
+    ? report.incident
+    : null;
+}
+
 export function morningReportMarkdown(
   report: Report,
   handover: Handover,
@@ -13,7 +22,8 @@ export function morningReportMarkdown(
   agentNotes: string[]
 ) {
   const { measurements: data } = handover;
-  const { incident, stats } = report;
+  const incident = morningReportIncident(report, handover);
+  const { stats } = report;
   return (
     [
       `# ${handover.headline}`,
@@ -45,7 +55,9 @@ export function morningReportMarkdown(
               `Fingerprint: ${incident.fingerprint}`,
               `Reproduction: ${incident.reproduction}`,
             ])
-          : 'None recorded for the selected run.'
+          : handover.priorityIncident
+            ? 'Details unavailable for the priority incident.'
+            : 'None recorded for the selected run.'
       }`,
       `## Repairs\n${list(
         repairs.map(

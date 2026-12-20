@@ -340,6 +340,7 @@ export const reportSchema = z.object({
     acceptedForReview: z.number().nonnegative().nullable(),
   }),
   incident: incidentSchema.nullable(),
+  priorityIncidentDetails: incidentSchema.optional(),
   verified: z.object({
     title: z.string(),
     evidence: z.array(z.string()),

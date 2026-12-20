@@ -6,7 +6,7 @@ import {
   type RunEvent,
 } from '../api/contract';
 import { downloadFile, evidenceLabel } from '../dispatch-artifacts';
-import { morningReportMarkdown } from '../report-markdown';
+import { morningReportIncident, morningReportMarkdown } from '../report-markdown';
 import { Metric, Panel } from '../ui';
 
 interface CanonicalReportProps {
@@ -41,6 +41,8 @@ export function CanonicalReport({
   link,
 }: CanonicalReportProps) {
   const { measurements: data, runId } = handover;
+  const incident = morningReportIncident(report, handover);
+  const incidentRunId = handover.priorityIncident?.runId ?? report.runId;
   const date = new Intl.DateTimeFormat(undefined, {
     dateStyle: 'long',
     timeZone: handover.timezone,
@@ -172,10 +174,10 @@ export function CanonicalReport({
         </Panel>
         <Panel title="What failed">
           <div className="dispatch-form">
-            {report.incident && (
+            {incident && (
               <p>
-                <a href={link('incident', report.incident.id, runId)}>{report.incident.title}</a> —{' '}
-                {report.incident.severityReason}
+                <a href={link('incident', incident.id, incidentRunId)}>{incident.title}</a> —{' '}
+                {incident.severityReason}
               </p>
             )}
             <p>

@@ -6,6 +6,20 @@ import { sample } from './sample';
 import { morningReportMarkdown } from './report-markdown';
 
 describe('Dispatch view & contract', () => {
+  it('exports the reproduction of the priority incident, not the selected run’s first incident', () => {
+    const handover = sample.report.handover!;
+    const priority = handover.priorityIncident!;
+    const incident = sample.report.incident!;
+    const report = {
+      ...sample.report,
+      runId: 'linked-repair',
+      incident: { ...incident, id: 'different-incident', reproduction: 'Wrong steps' },
+      priorityIncidentDetails: { ...incident, id: priority.id, reproduction: 'Priority steps' },
+    };
+    const markdown = morningReportMarkdown(report, handover, [], []);
+    expect(markdown).toContain('Reproduction: Priority steps');
+    expect(markdown).not.toContain('Wrong steps');
+  });
   it('retains incident detail, interruption counts and recovery timing in the full report', () => {
     const report = {
       ...sample.report,

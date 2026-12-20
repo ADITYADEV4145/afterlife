@@ -53,7 +53,7 @@ const group = (fingerprint: string, firstObservedAt: string): ExperimentFailureG
   classification: 'reproducible',
   evidenceQuality: 'complete',
   sourceRevision: campaignRun.sourceRevision,
-  payload: {},
+  payload: { reproductionConfiguration: { scenario: `Replay ${fingerprint}` } },
 });
 
 function fixture() {
@@ -143,5 +143,8 @@ describe('dashboard handover projection', () => {
     expect(data.report(repairRun)?.incident).toBeNull();
     expect(data.report(campaignRun)?.handover?.priorityIncident).toEqual(expected);
     expect(data.report(repairRun)?.handover?.priorityIncident).toEqual(expected);
+    const details = { id: expected.id, reproduction: 'Replay first-unresolved' };
+    expect(data.report(campaignRun)?.priorityIncidentDetails).toMatchObject(details);
+    expect(data.report(repairRun)?.priorityIncidentDetails).toMatchObject(details);
   });
 });
