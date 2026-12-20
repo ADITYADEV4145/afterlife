@@ -848,23 +848,12 @@ function isModelBudgetBlock(store: AfterlifeStore, owner: CampaignOwner, run: Ru
   const hasBudgetEvent = store
     .listRunEvents(run.id)
     .some((event) => event.eventType === 'campaign.model_request_budget_exhausted');
-  if (hasBudgetEvent && (run.status === 'running' || run.status === 'recovering')) {
+  if (!hasBudgetEvent) return false;
+  if (run.status === 'running' || run.status === 'recovering') {
     blockRunForModelRequestBudget(store, owner, run.id);
     return true;
   }
-  if (run.status !== 'blocked') return false;
-  if (hasBudgetEvent) return true;
-  if (
-    tirionMaxModelRequestsForWorker(
-      process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
-      owner.config.maxModelRequests,
-      modelRequestsUsed(store, owner.campaign.id)
-    ) === null
-  ) {
-    blockRunForModelRequestBudget(store, owner, run.id);
-    return true;
-  }
-  return false;
+  return run.status === 'blocked';
 }
 
 function recoveryAttemptsForRun(store: AfterlifeStore, campaignId: string, runId: string): number {

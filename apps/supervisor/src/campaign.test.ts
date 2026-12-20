@@ -907,13 +907,32 @@ describe('campaign model request budgeting', () => {
     );
   });
 
-  it('restores an exhausted-budget event and abandons a pending interruption on takeover', async () => {
+  it('completes an event-first budget block when takeover finds the run status unchanged', async () => {
     const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
     addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
     const now = new Date().toISOString();
     const interruption = createBudgetInterruption(campaignId, runId, workerId, now);
     finishBudgetWorker(campaignId, workerId, now);
-    store!.updateRunStatus(runId, 'blocked');
+    store!.saveRunEvent({
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: now,
+      correlationId: runId,
+      runId,
+      sequenceNumber: 0,
+      eventType: 'campaign.model_request_budget_exhausted',
+      payload: {
+        reason: 'model_request_budget_exhausted',
+        maxModelRequests: 3,
+        modelRequestsUsed: 3,
+      },
+      sourceRevision: 'fixture',
+      configurationHash,
+      executionMode: 'live',
+      attemptNumber: 1,
+      evidenceReferences: [],
+    });
+    expect(store!.getRun(runId)?.status).toBe('running');
     const campaign = store!.getSupervisedCampaign(campaignId)!;
 
     const reconciled = await reconcileOnResume(
@@ -940,6 +959,11 @@ describe('campaign model request budgeting', () => {
         payload: expect.objectContaining({ reason: 'model_request_budget_exhausted' }),
       })
     );
+    expect(
+      store!
+        .listRunEvents(runId)
+        .filter((event) => event.eventType === 'campaign.model_request_budget_exhausted')
+    ).toHaveLength(1);
     const campaignInterruptions = store!.listCampaignEvidence(campaignId)!.interruptions;
     expect(campaignInterruptions).toContainEqual(
       expect.objectContaining({
@@ -958,7 +982,8 @@ describe('campaign model request budgeting', () => {
   });
 
   it('links a repair recovery receipt for a blocked run during takeover', async () => {
-    const { campaignId, runId, workerId } = setupLiveCampaign();
+    const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
     const now = new Date().toISOString();
     const interruption = createBudgetInterruption(campaignId, runId, workerId, now);
     finishBudgetWorker(campaignId, workerId, now);
