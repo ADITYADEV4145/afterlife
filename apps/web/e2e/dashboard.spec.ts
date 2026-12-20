@@ -380,11 +380,11 @@ test('incident filters survive reload and can be restored locally', async ({ pag
 });
 
 test('tabbing past unchanged elapsed bounds does not pin the timeline', async ({ page }) => {
-  await page.goto('/?sample=1');
+  await page.goto('/?sample=1&view=events');
   await page.getByText('Set elapsed range', { exact: true }).click();
   const start = page.getByRole('spinbutton', { name: 'Start (seconds)' });
   const end = page.getByRole('spinbutton', { name: 'End (seconds)' });
-  await start.focus();
+  await start.click();
   await start.press('Tab');
   await expect(end).toBeFocused();
   await end.press('Tab');
