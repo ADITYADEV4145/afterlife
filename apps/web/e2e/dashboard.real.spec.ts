@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   listOf,
   runSchema,
@@ -219,6 +220,7 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
   if (!id) return;
   test.setTimeout(150000);
   const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
+  const targetAttempt = Number(process.env.AFTERLIFE_KILL_ON_ATTEMPT ?? 0);
   const base = '/api/v1/campaigns/' + id;
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },
@@ -263,7 +265,7 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
       await expect(page.getByText(worker.id, { exact: true })).toBeVisible();
       await expect(mobile.getByText(worker.id, { exact: true })).toBeVisible();
     }
-    if (output) {
+    if (output && !targetAttempt) {
       await page.screenshot({
         path: join(output, 'kill-confirmation-1440.png'),
         fullPage: true,
@@ -279,6 +281,45 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
       (response) =>
         response.url().endsWith(base + '/commands') && response.request().method() === 'POST'
     );
+    const dbPath = process.env.AFTERLIFE_DB_PATH;
+    const worker = workers[0];
+    let interruptedAttemptId: string | undefined;
+    if (targetAttempt > 0) {
+      if (!dbPath) throw new Error('Targeted fixture kill requires AFTERLIFE_DB_PATH');
+      await page.route(
+        '**' + base + '/commands',
+        async (route) => {
+          const db = new DatabaseSync(dbPath, { readOnly: true });
+          try {
+            const findAttempt = db.prepare(`
+            SELECT a.attempt_id AS id
+            FROM experiment_case_attempts a JOIN experiment_cases c USING (experiment_id)
+            WHERE c.run_id = ? AND c.boundary_id = 'after_order_persist'
+              AND a.attempt_number = ? AND a.status = 'claimed'
+              AND (SELECT count(*) FROM experiment_cases
+                   WHERE run_id = c.run_id AND status = 'completed') >= 7
+          `);
+            await expect
+              .poll(
+                () => {
+                  const id = findAttempt.get(worker.runId, targetAttempt)?.id;
+                  if (typeof id === 'string') interruptedAttemptId = id;
+                  return id;
+                },
+                {
+                  intervals: [20],
+                  timeout: 40000,
+                }
+              )
+              .toEqual(expect.any(String));
+            await route.continue();
+          } finally {
+            db.close();
+          }
+        },
+        { times: 1 }
+      );
+    }
     await desktopKill.click();
     const acknowledged = await submitted;
     expect(acknowledged.status()).toBe(202);
@@ -303,7 +344,6 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
     expect((await stale).status()).toBe(409);
     await expect(mobile.getByText(/The preview is stale \(409\)/)).toBeVisible();
 
-    const worker = workers[0];
     await expect
       .poll(
         async () => {
@@ -313,12 +353,57 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
         { timeout: 100000 }
       )
       .toBe('recovered');
+    const finalCampaign = campaignExportSchema.parse(await (await request.get(base)).json());
+    const interruption = finalCampaign.interruptions.find(({ workerId }) => workerId === worker.id);
+    expect(finalCampaign.workers.find(({ id }) => id === worker.id)).toMatchObject({
+      exitSignal: 'SIGKILL',
+    });
     const receipts = listOf(receiptSchema).parse(
       await (await request.get('/api/v1/runs/' + worker.runId + '/receipts')).json()
     ).items;
-    const receipt = receipts.find((item) => item.outcome === 'completed');
+    const receipt = receipts.find((item) => item.id === interruption?.recoveryReceiptId);
+    expect(receipt?.outcome).toBe('completed');
     expect(receipt?.previousFencingToken).toEqual(expect.any(Number));
     expect(receipt?.fencingToken).toBe(receipt!.previousFencingToken! + 1);
+    if (targetAttempt > 0 && dbPath) {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const interrupted = db
+          .prepare('SELECT status, result_json FROM experiment_case_attempts WHERE attempt_id = ?')
+          .get(interruptedAttemptId!);
+        expect(interrupted?.status).toBe('interrupted');
+        expect(JSON.parse(String(interrupted?.result_json))).toMatchObject({
+          reason: 'abandoned_worker_loss',
+        });
+        const cases = db
+          .prepare('SELECT status FROM experiment_cases WHERE run_id = ?')
+          .all(worker.runId);
+        expect(cases.length).toBeGreaterThan(0);
+        expect(cases.filter(({ status }) => status !== 'completed')).toEqual([]);
+        console.log('Verified targeted fixture attempt', {
+          targetAttempt,
+          interruptedAttemptId,
+          caseCount: cases.length,
+        });
+      } finally {
+        db.close();
+      }
+    }
+    if (output) {
+      await expect(page.getByRole('link', { name: /Inspect recorded recovery/ })).toBeVisible();
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({
+          path: join(output, 'agent-survival-acknowledged-' + width + '.png'),
+          fullPage: true,
+          style: screenshotStyle,
+        });
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
     const recovered = new URL('/?view=blackout&run=' + worker.runId, page.url()).href;
     for (const [target, width] of [
       [page, 1440],
@@ -338,6 +423,9 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
     console.log('Verified local fixture recovery', {
       campaign: id,
       workers,
+      replacementWorkers: finalCampaign.workers
+        .filter(({ runId, phase }) => runId === worker.runId && phase === 'resume')
+        .map(({ id, pid, phase }) => ({ id, pid, phase })),
       commandId: command.id,
       receipt,
     });

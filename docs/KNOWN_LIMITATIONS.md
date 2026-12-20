@@ -5,6 +5,7 @@
 - Persisted runs may lack repair history or replay bundles. Recorded operations do not provide intermediate business snapshots.
 - The Execution Signal uses retained event timestamps; it does not infer complete durations from point observations. Related events require recorded common evidence.
 - Local fixture recovery does not verify live sponsor execution or sustained-load performance.
+- The verified post-kill recovery covered one worker and one abandoned fixture attempt; it does not establish recovery after the configured worker-loss limit is exhausted. The live browser test requires an isolated campaign and remains skipped in unseeded runs.
 
 These limitations preserve the difference between an application defect, an integration defect, a provider limitation, and missing evidence. The underlying observations are copied with their citations in [SPONSOR_FEEDBACK.md](SPONSOR_FEEDBACK.md).
 
