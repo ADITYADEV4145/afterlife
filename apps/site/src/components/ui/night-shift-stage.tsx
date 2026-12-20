@@ -91,6 +91,7 @@ export function NightShiftStage({
     let start = performance.now();
     let position = 0;
     let raf = 0;
+    let restoreRaf = 0;
 
     function tick(now: number) {
       raf = 0;
@@ -127,6 +128,15 @@ export function NightShiftStage({
       wake();
     }
 
+    function restoreChapter(event: PopStateEvent) {
+      cancelAnimationFrame(restoreRaf);
+      const saved = event.state?.nightShiftReturn as { hash: string; top: number } | undefined;
+      if (!saved || saved.hash !== window.location.hash) return;
+      restoreRaf = requestAnimationFrame(() =>
+        window.scrollTo({ top: saved.top, behavior: 'instant' })
+      );
+    }
+
     function jump(event: MouseEvent) {
       if (
         !box ||
@@ -148,8 +158,18 @@ export function NightShiftStage({
       event.preventDefault();
       const keyboardReplay = target === 'demo' && event.detail === 0;
       focusReplay.current = keyboardReplay;
-      box.scrollIntoView({ block: 'start', behavior: 'instant' });
+      cancelAnimationFrame(restoreRaf);
+      const chapter = !box.contains(anchor) && anchor.closest('section[id]');
+      if (chapter) {
+        const chapterHash = `#${chapter.id}`;
+        history.replaceState(
+          { ...history.state, nightShiftReturn: { hash: chapterHash, top: window.scrollY } },
+          '',
+          chapterHash
+        );
+      }
       if (window.location.hash !== hash) history.pushState(null, '', hash);
+      box.scrollIntoView({ block: 'start', behavior: 'instant' });
       box.scrollTo({
         top: storyStops[targets[target]] * maxScroll(),
         behavior: still || keyboardReplay ? 'instant' : 'smooth',
@@ -166,15 +186,18 @@ export function NightShiftStage({
     box.addEventListener('scroll', wake, { passive: true });
     media.addEventListener('change', fit);
     window.addEventListener('hashchange', followHash);
+    window.addEventListener('popstate', restoreChapter);
     document.addEventListener('click', jump);
     fit();
     followHash();
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(restoreRaf);
       observer.disconnect();
       box.removeEventListener('scroll', wake);
       media.removeEventListener('change', fit);
       window.removeEventListener('hashchange', followHash);
+      window.removeEventListener('popstate', restoreChapter);
       document.removeEventListener('click', jump);
     };
   }, []);
