@@ -810,34 +810,61 @@ function blockRunForModelRequestBudget(
 ): void {
   const currentRun = store.getRun(runId);
   if (currentRun === null) return;
-  const run =
-    currentRun.status === 'running' || currentRun.status === 'recovering'
-      ? store.updateRunStatus(runId, 'blocked')
-      : currentRun.status === 'blocked'
-        ? currentRun
-        : null;
-  if (run === null) return;
+  if (
+    currentRun.status !== 'running' &&
+    currentRun.status !== 'recovering' &&
+    currentRun.status !== 'blocked'
+  ) {
+    return;
+  }
   const eventType = 'campaign.model_request_budget_exhausted';
-  if (store.listRunEvents(runId).some((event) => event.eventType === eventType)) return;
-  store.saveRunEvent({
-    id: randomUUID(),
-    schemaVersion: 1,
-    createdAt: new Date().toISOString(),
-    correlationId: run.correlationId,
-    runId: run.id,
-    sequenceNumber: (store.listRunEvents(runId).at(-1)?.sequenceNumber ?? -1) + 1,
-    eventType,
-    payload: {
-      reason: 'model_request_budget_exhausted',
-      maxModelRequests: owner.config.maxModelRequests,
-      modelRequestsUsed: modelRequestsUsed(store, owner.campaign.id),
-    },
-    sourceRevision: run.sourceRevision,
-    configurationHash: run.configurationHash,
-    executionMode: run.executionMode,
-    attemptNumber: run.attemptNumber,
-    evidenceReferences: [],
-  });
+  if (!store.listRunEvents(runId).some((event) => event.eventType === eventType)) {
+    store.saveRunEvent({
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: new Date().toISOString(),
+      correlationId: currentRun.correlationId,
+      runId: currentRun.id,
+      sequenceNumber: (store.listRunEvents(runId).at(-1)?.sequenceNumber ?? -1) + 1,
+      eventType,
+      payload: {
+        reason: 'model_request_budget_exhausted',
+        maxModelRequests: owner.config.maxModelRequests,
+        modelRequestsUsed: modelRequestsUsed(store, owner.campaign.id),
+      },
+      sourceRevision: currentRun.sourceRevision,
+      configurationHash: currentRun.configurationHash,
+      executionMode: currentRun.executionMode,
+      attemptNumber: currentRun.attemptNumber,
+      evidenceReferences: [],
+    });
+  }
+  if (currentRun.status === 'running' || currentRun.status === 'recovering') {
+    store.updateRunStatus(runId, 'blocked');
+  }
+}
+
+function isModelBudgetBlock(store: AfterlifeStore, owner: CampaignOwner, run: Run): boolean {
+  const hasBudgetEvent = store
+    .listRunEvents(run.id)
+    .some((event) => event.eventType === 'campaign.model_request_budget_exhausted');
+  if (hasBudgetEvent && (run.status === 'running' || run.status === 'recovering')) {
+    blockRunForModelRequestBudget(store, owner, run.id);
+    return true;
+  }
+  if (run.status !== 'blocked') return false;
+  if (hasBudgetEvent) return true;
+  if (
+    tirionMaxModelRequestsForWorker(
+      process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
+      owner.config.maxModelRequests,
+      modelRequestsUsed(store, owner.campaign.id)
+    ) === null
+  ) {
+    blockRunForModelRequestBudget(store, owner, run.id);
+    return true;
+  }
+  return false;
 }
 
 function recoveryAttemptsForRun(store: AfterlifeStore, campaignId: string, runId: string): number {
@@ -936,7 +963,7 @@ function recoverCompletedWorker(input: {
   const confirmedAt = receipt.resumedAt;
   const recovered =
     receipt.outcome === 'completed' &&
-    run?.status === 'completed' &&
+    (run?.status === 'completed' || run?.status === 'blocked') &&
     work.repeatedCompleted.length === 0 &&
     work.lostWork.length === 0;
   completeInterruption(input.store, input.owner, input.interruption, {
@@ -1138,11 +1165,15 @@ export async function reconcileOnResume(
     if (pendingInterruption === null || interruptedWorker === null || interruptedRun === null) {
       return null;
     }
-    if (interruptedRun.status === 'blocked') {
+    if (isModelBudgetBlock(options.store, owner, interruptedRun)) {
       completeInterruption(options.store, owner, pendingInterruption, {
         restartAt: null,
         outcome: 'abandoned',
-        evidence: { recoveryNotStarted: true, runBlocked: true },
+        evidence: {
+          abandonReason: 'model_request_budget_exhausted',
+          recoveryNotStarted: true,
+          modelRequestBudgetExhausted: true,
+        },
       });
       return null;
     }
@@ -1236,12 +1267,16 @@ export async function reconcileOnResume(
     exitSignal: null,
     terminatedBySupervisor: false,
   });
-  if (run?.status === 'blocked') {
+  if (run !== null && isModelBudgetBlock(options.store, owner, run)) {
     if (pendingInterruption !== null) {
       completeInterruption(options.store, owner, pendingInterruption, {
         restartAt: null,
         outcome: 'abandoned',
-        evidence: { recoveryNotStarted: true, runBlocked: true },
+        evidence: {
+          abandonReason: 'model_request_budget_exhausted',
+          recoveryNotStarted: true,
+          modelRequestBudgetExhausted: true,
+        },
       });
     }
     return null;

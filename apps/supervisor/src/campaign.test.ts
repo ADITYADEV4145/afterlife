@@ -781,28 +781,12 @@ describe('campaign model request budgeting', () => {
     });
   }
 
-  it('counts live Tirion model steps toward the campaign limit without agent invocations', () => {
-    const { campaignId, runId, configurationHash } = setupLiveCampaign();
-    addTirionOperation(runId, configurationHash, 'tirion:regression', { model_steps: 2 });
-    addTirionOperation(runId, configurationHash, 'tirion:candidate', {
-      tirionResult: { modelRequests: 1 },
-    });
-
-    expect(store!.listAgentInvocations(runId)).toHaveLength(0);
-    expect(modelRequestsUsed(store!, campaignId)).toBe(3);
-  });
-
-  it('charges one request for a live Tirion operation without recorded model steps', () => {
-    const { campaignId, runId, configurationHash } = setupLiveCampaign();
-    addTirionOperation(runId, configurationHash, 'tirion:unreported-count', {});
-
-    expect(modelRequestsUsed(store!, campaignId)).toBe(1);
-  });
-
-  it('blocks a live run and records why when its exhausted budget prevents recovery', async () => {
-    const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
-    addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
-    const now = new Date().toISOString();
+  function createBudgetInterruption(
+    campaignId: string,
+    runId: string,
+    workerId: string,
+    now: string
+  ): CampaignInterruptionRecord {
     const interruption: CampaignInterruptionRecord = {
       id: randomUUID(),
       campaignId,
@@ -832,6 +816,10 @@ describe('campaign model request budgeting', () => {
       fencingToken: 1,
       interruption,
     });
+    return interruption;
+  }
+
+  function finishBudgetWorker(campaignId: string, workerId: string, now: string): void {
     store!.finishCampaignWorker({
       campaignId,
       ownerId: 'live-budget-owner',
@@ -842,6 +830,32 @@ describe('campaign model request budgeting', () => {
       exitSignal: 'SIGKILL',
       terminatedBySupervisor: true,
     });
+  }
+
+  it('counts live Tirion model steps toward the campaign limit without agent invocations', () => {
+    const { campaignId, runId, configurationHash } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:regression', { model_steps: 2 });
+    addTirionOperation(runId, configurationHash, 'tirion:candidate', {
+      tirionResult: { modelRequests: 1 },
+    });
+
+    expect(store!.listAgentInvocations(runId)).toHaveLength(0);
+    expect(modelRequestsUsed(store!, campaignId)).toBe(3);
+  });
+
+  it('charges one request for a live Tirion operation without recorded model steps', () => {
+    const { campaignId, runId, configurationHash } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:unreported-count', {});
+
+    expect(modelRequestsUsed(store!, campaignId)).toBe(1);
+  });
+
+  it('blocks a live run and records why when its exhausted budget prevents recovery', async () => {
+    const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
+    const now = new Date().toISOString();
+    const interruption = createBudgetInterruption(campaignId, runId, workerId, now);
+    finishBudgetWorker(campaignId, workerId, now);
 
     const controller = new AbortController();
     const saveRunEvent = store!.saveRunEvent.bind(store!);
@@ -890,6 +904,110 @@ describe('campaign model request budgeting', () => {
     artifactsRoot = mkdtempSync(join(tmpdir(), 'afterlife-supervisor-budget-'));
     expect(verifyCampaign(store!, artifactsRoot, campaignId).findings).not.toContain(
       `run_not_terminal_or_flagged:${runId}`
+    );
+  });
+
+  it('restores an exhausted-budget event and abandons a pending interruption on takeover', async () => {
+    const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
+    const now = new Date().toISOString();
+    const interruption = createBudgetInterruption(campaignId, runId, workerId, now);
+    finishBudgetWorker(campaignId, workerId, now);
+    store!.updateRunStatus(runId, 'blocked');
+    const campaign = store!.getSupervisedCampaign(campaignId)!;
+
+    const reconciled = await reconcileOnResume(
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+      },
+      {
+        campaign,
+        ownerId: campaign.supervisorOwnerId,
+        fencingToken: campaign.supervisorFencingToken,
+        config: campaignConfigSchema.parse(campaign.configJson),
+      }
+    );
+
+    expect(reconciled).toBeNull();
+    expect(store!.getRun(runId)?.status).toBe('blocked');
+    expect(store!.listRunEvents(runId)).toContainEqual(
+      expect.objectContaining({
+        eventType: 'campaign.model_request_budget_exhausted',
+        payload: expect.objectContaining({ reason: 'model_request_budget_exhausted' }),
+      })
+    );
+    const campaignInterruptions = store!.listCampaignEvidence(campaignId)!.interruptions;
+    expect(campaignInterruptions).toContainEqual(
+      expect.objectContaining({
+        id: interruption.id,
+        outcome: 'abandoned',
+        evidence: expect.objectContaining({
+          reason: 'scheduled_interruption',
+          abandonReason: 'model_request_budget_exhausted',
+          recoveryNotStarted: true,
+        }),
+      })
+    );
+    expect(
+      campaignInterruptions.filter((entry) => entry.evidence.reason === 'scheduled_interruption')
+    ).toHaveLength(1);
+  });
+
+  it('links a repair recovery receipt for a blocked run during takeover', async () => {
+    const { campaignId, runId, workerId } = setupLiveCampaign();
+    const now = new Date().toISOString();
+    const interruption = createBudgetInterruption(campaignId, runId, workerId, now);
+    finishBudgetWorker(campaignId, workerId, now);
+    store!.updateRunStatus(runId, 'blocked');
+    const receiptId = randomUUID();
+    store!.createRecoveryReceipt({
+      id: receiptId,
+      runId,
+      workflowKind: 'repair',
+      previousOwnerId: 'live-budget-owner',
+      previousFencingToken: 1,
+      previousLeaseExpiresAt: now,
+      newOwnerId: 'repair-resume-owner',
+      newFencingToken: 2,
+      resumedFromCheckpointId: null,
+      completedStepsSkipped: [],
+      stepsExecutedAfterResume: [],
+      resumedAt: now,
+      completedAt: now,
+      outcome: 'completed',
+    });
+    const campaign = store!.getSupervisedCampaign(campaignId)!;
+
+    await reconcileOnResume(
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+      },
+      {
+        campaign,
+        ownerId: campaign.supervisorOwnerId,
+        fencingToken: campaign.supervisorFencingToken,
+        config: campaignConfigSchema.parse(campaign.configJson),
+      }
+    );
+
+    const recovered = store!
+      .listCampaignEvidence(campaignId)!
+      .interruptions.find((entry) => entry.id === interruption.id);
+    expect(recovered).toMatchObject({
+      outcome: 'recovered',
+      recoveryReceiptId: receiptId,
+    });
+    expect(recovered?.evidence).not.toHaveProperty('recoveryNotStarted');
+    expect(store!.listRecoveryReceipts(runId)).toContainEqual(
+      expect.objectContaining({ id: receiptId, outcome: 'completed' })
     );
   });
 
