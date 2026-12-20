@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   executionModeSchema,
   sonarStatusSchema,
@@ -14,8 +16,27 @@ import {
   type ReplayFrame,
 } from './replay';
 import { mergeEvents } from './api/client';
+import { sample } from './sample';
+import { NightSummary } from './views/overview';
 
 describe('dashboard schemas and replay logic', () => {
+  it.each([
+    ['live', 'Last night:', 'LIVE'],
+    ['fixture_test', 'Fixture campaign:', 'TEST FIXTURE'],
+    ['recorded_replay', 'Recorded replay:', 'RECORDED REPLAY'],
+  ] as const)('uses the %s briefing prefix and keeps the mode badge', (mode, prefix, badge) => {
+    const html = renderToStaticMarkup(
+      createElement(NightSummary, {
+        run: { ...sample.run, mode },
+        mode: badge,
+        sample: false,
+      })
+    );
+    expect(html).toContain(`<strong>${prefix}</strong>`);
+    expect(html).toContain(badge);
+    if (mode !== 'live') expect(html).not.toContain('Last night:');
+  });
+
   it('executionModeSchema exact accepted and invalid statuses', () => {
     expect(executionModeSchema.parse('live')).toBe('live');
     expect(executionModeSchema.parse('fixture_test')).toBe('fixture_test');

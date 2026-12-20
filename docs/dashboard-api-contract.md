@@ -40,6 +40,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
   - Body: `{ projectId, mode, idempotencyKey }`. Return the created or already accepted Run. Enforce registered project approval; repeated identical keys do not start new runs.
 - **`GET /api/v1/runs/:runId/summary`**
   - Retrieve summary metrics and state for a specific run.
+  - `experimentsWithViolations` counts distinct experiment cases with at least one violated evaluation. The legacy `confirmedFailures` field counts application failure groups.
   - `invariantViolations` counts persisted violated evaluations, not distinct failure groups. `repairsReadyForReview` counts final ready-for-review candidate verdicts for the run or its linked same-mode repair runs. Missing evidence is reported as `null`.
 - **`GET /api/v1/runs/:runId/events`**
   - Retrieve historical events for a run. The optional `after` query takes a persisted event ID from the selected run.

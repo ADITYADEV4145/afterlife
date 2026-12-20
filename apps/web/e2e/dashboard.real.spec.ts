@@ -57,7 +57,24 @@ for (const viewport of [
       await expect(page.getByText('Stream connected', { exact: true })).toBeVisible();
       if (view === 'overview') {
         await expect(page.locator('.signal-label')).toContainText(/[1-9]\d* retained/);
-        await expect(page.getByLabel('Night summary')).toContainText(/Last night:/);
+        const summary = page.getByLabel('Night summary');
+        await expect(summary).toContainText('Fixture campaign:');
+        const broken = summary.getByRole('button', {
+          name: `${campaign.metrics.experimentsWithViolations} broke an invariant`,
+        });
+        await expect(broken).toBeVisible();
+        await broken.focus();
+        await expect(summary.getByRole('tooltip')).toHaveText(
+          'Distinct experiment cases with at least one recorded violated evaluation.'
+        );
+        await broken.blur();
+        if (viewport.width === 1440) {
+          await page.getByRole('button', { name: 'Failure groups' }).hover();
+          await expect(page.getByRole('tooltip')).toHaveText(
+            'Number of distinct recorded application failure groups.'
+          );
+          await page.mouse.move(0, 0);
+        }
         const attention = page.getByRole('region', { name: 'Requires attention' });
         await expect(attention.getByRole('heading', { name: /I1 Payment uniqueness/ })).toHaveCount(
           1
@@ -89,7 +106,10 @@ for (const viewport of [
         await expect(page.locator('.worker-stages')).toHaveCount(0);
       }
       const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
-      if (output)
+      if (
+        output &&
+        (view === 'overview' || view === 'blackout' || !process.env.AFTERLIFE_FOCUSED_SCREENSHOTS)
+      )
         await page.screenshot({
           path: join(output, `${view}-${viewport.width}.png`),
           fullPage: true,

@@ -1,9 +1,46 @@
 import type { Experiment, Incident, Run } from '../api/contract';
-import { Empty, Icon, RecordedCount, Status } from '../ui';
+import { Empty, Icon, MetricHint, RecordedCount, Status } from '../ui';
+
+const briefingPrefix = {
+  live: 'Last night:',
+  fixture_test: 'Fixture campaign:',
+  recorded_replay: 'Recorded replay:',
+} satisfies Record<Run['mode'], string>;
 
 export function NightSummary({ run, mode, sample }: { run: Run; mode: string; sample: boolean }) {
-  const { experimentsCompleted, invariantViolations, repairsReadyForReview } = run.metrics;
+  const {
+    experimentsCompleted,
+    experimentsWithViolations,
+    invariantViolations,
+    repairsReadyForReview,
+  } = run.metrics;
   const animate = !sample && run.mode !== 'recorded_replay';
+  const metrics = [
+    [
+      experimentsCompleted,
+      'experiments',
+      'Experiment count',
+      'Number of completed experiment cases.',
+    ],
+    [
+      experimentsWithViolations,
+      'broke an invariant',
+      'Experiments with violations',
+      'Distinct experiment cases with at least one recorded violated evaluation.',
+    ],
+    [
+      invariantViolations,
+      'invariant violations',
+      'Invariant violations',
+      'Number of violated invariant evaluations across all recorded attempts.',
+    ],
+    [
+      repairsReadyForReview,
+      'repairs ready for review',
+      'Repairs ready for review',
+      'Candidates with a final ready-for-review verdict.',
+    ],
+  ] as const;
   return (
     <section className="night-summary" aria-label="Night summary">
       <div className="row">
@@ -16,32 +53,25 @@ export function NightSummary({ run, mode, sample }: { run: Run; mode: string; sa
         />
       </div>
       <p>
-        <strong>{sample ? 'Sample:' : 'Last night:'}</strong>{' '}
-        {experimentsCompleted == null ? (
-          'experiment count not recorded'
-        ) : (
-          <>
-            <RecordedCount value={experimentsCompleted} animate={animate} /> experiments
-          </>
-        )}
-        ,{' '}
-        {invariantViolations == null ? (
-          'violation count not recorded'
-        ) : (
-          <>
-            <RecordedCount value={invariantViolations} animate={animate} /> violations
-          </>
-        )}
-        ,{' '}
-        {repairsReadyForReview == null ? (
-          'repair review readiness not recorded'
-        ) : (
-          <>
-            <RecordedCount value={repairsReadyForReview} animate={animate} /> repairs ready for
-            review
-          </>
-        )}
-        .
+        <strong>{sample ? 'Sample:' : briefingPrefix[run.mode]}</strong>{' '}
+        {metrics.map(([value, label, missingLabel, definition], index) => (
+          <span className="briefing-metric" key={label}>
+            {index > 0 && (
+              <span className="briefing-separator" aria-hidden="true">
+                ·
+              </span>
+            )}
+            <MetricHint definition={definition}>
+              {value == null ? (
+                `${missingLabel} not recorded`
+              ) : (
+                <>
+                  <RecordedCount value={value} animate={animate} /> {label}
+                </>
+              )}
+            </MetricHint>
+          </span>
+        ))}
       </p>
     </section>
   );

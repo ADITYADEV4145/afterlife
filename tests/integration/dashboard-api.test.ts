@@ -53,12 +53,14 @@ describe('dashboard API with persisted worker evidence', () => {
         });
         expect((await read('/projects')).items).not.toHaveLength(0);
         expect((await read('/runs')).items).toHaveLength(2);
-        expect(await read(campaignPath + '/summary')).toMatchObject({
+        const summary = await read(campaignPath + '/summary');
+        expect(summary).toMatchObject({
           mode: 'fixture_test',
           status: 'completed',
           checkpoint: expect.any(String),
           agents: expect.arrayContaining([expect.objectContaining({ id: 'ATLAS' })]),
           metrics: {
+            experimentsWithViolations: expect.any(Number),
             invariantViolations: expect.any(Number),
             repairsReadyForReview: expect.any(Number),
           },
@@ -85,6 +87,11 @@ describe('dashboard API with persisted worker evidence', () => {
         }
 
         const { items: experiments } = await read(campaignPath + '/experiments');
+        expect(summary.metrics.experimentsWithViolations).toBe(
+          experiments.filter((entry: { evaluations: { outcome: string }[] }) =>
+            entry.evaluations.some((evaluation) => evaluation.outcome === 'violated')
+          ).length
+        );
         expect(await read(campaignPath + '/experiments/' + experiments[0].id)).toEqual(
           experiments[0]
         );

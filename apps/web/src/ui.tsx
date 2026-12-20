@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState, type ReactNode } from 'react';
 
 export type IconName =
   | 'logo'
@@ -294,6 +294,20 @@ export function Status({ value, label, className = '' }: StatusProps) {
     >
       <span className="status-dot" aria-hidden="true" />
       <span>{displayLabel}</span>
+    </span>
+  );
+}
+
+export function MetricHint({ children, definition }: { children: ReactNode; definition: string }) {
+  const id = useId();
+  return (
+    <span className="metric-hint">
+      <button type="button" aria-describedby={id}>
+        {children}
+      </button>
+      <span role="tooltip" id={id}>
+        {definition}
+      </span>
     </span>
   );
 }

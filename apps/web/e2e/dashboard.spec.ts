@@ -66,11 +66,35 @@ test('sample incident scrubs measured state and preserves a deep link', async ({
 });
 
 test('sample blackout cannot mutate; report exports its manifest', async ({ page }) => {
+  if (process.env.AFTERLIFE_FOCUSED_SCREENSHOTS) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.addInitScript(() => localStorage.setItem('afterlife-theme', 'dark'));
+  }
   await page.goto('/?sample=1&view=blackout');
+  await expect(page.getByRole('banner').getByText('SAMPLE FIXTURE')).toBeVisible();
   await expect(page.getByText('No recorded worker interruption or resume sequence.')).toBeVisible();
   await expect(page.locator('.worker-stages')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Interrupt agents', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Restore worker', exact: true })).toBeDisabled();
+  const receipt = page.getByRole('article').filter({ hasText: 'sample-reconciliation-receipt' });
+  await expect(receipt).toContainText('4 → 5');
+  await expect(receipt).toContainText('2026-12-19T02:00:08.000Z');
+  await expect(receipt).toContainText('sample-checkpoint-authorization');
+  await expect(receipt.getByRole('heading', { name: 'Skipped steps' }).locator('..')).toContainText(
+    'Authorize payment'
+  );
+  await expect(
+    receipt.getByRole('heading', { name: 'Re-executed steps' }).locator('..')
+  ).toContainText('Reconcile order');
+  if (process.env.AFTERLIFE_FOCUSED_SCREENSHOTS) {
+    await page.evaluate(() => document.fonts.ready);
+    await receipt.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: join(process.env.AFTERLIFE_FOCUSED_SCREENSHOTS, 'blackout-sample-1440.png'),
+      fullPage: true,
+    });
+  }
   await page.getByRole('link', { name: 'Morning Report', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'The payment outlived the checkout' })
@@ -312,10 +336,10 @@ for (const [size, width, height] of [
       page.getByRole('button', { name: 'Interrupt agents', exact: true })
     ).toBeDisabled();
     await screenshot('blackout-sample');
-    await expect(page.getByText('Receipt ID: sample-reconciliation-receipt')).toBeVisible();
-    await page.getByText('Reconciled operation identities').click();
-    if (size === 'desktop')
-      await page.getByText('Receipt ID: sample-reconciliation-receipt').scrollIntoViewIfNeeded();
+    const receiptId = page.getByText('sample-reconciliation-receipt', { exact: true });
+    await expect(receiptId).toBeVisible();
+    await page.getByText('Worker and operation evidence').click();
+    if (size === 'desktop') await receiptId.scrollIntoViewIfNeeded();
     await screenshot('recovery-receipt-sample');
     await page.goto('/?sample=1&view=incidents');
     await expect(page.getByRole('link', { name: 'Open recorded replay' })).toBeVisible();

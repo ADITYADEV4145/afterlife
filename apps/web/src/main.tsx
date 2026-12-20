@@ -4,7 +4,7 @@ import './styles.css';
 import './black-box.css';
 import './workspace.css';
 import { CommandMenu, type Command } from './commands';
-import { Empty, Icon, Panel, RecordedCount, Status, type IconName } from './ui';
+import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
 import type {
   Candidate,
@@ -600,22 +600,41 @@ function App() {
                 <dl className="operational-summary">
                   {(
                     [
-                      ['Campaign', run?.status],
+                      ['Campaign', run?.status, 'Recorded execution status of the selected run.'],
                       [
                         'Runtime',
                         run?.elapsedMs == null ? null : `${(run.elapsedMs / 1000).toFixed(1)} s`,
+                        'Time from run creation to the recorded workflow finish.',
                       ],
-                      ['Scenarios', run?.metrics.experimentsCompleted],
-                      ['Confirmed failures', run?.metrics.confirmedFailures],
-                      ['Verified repairs', run?.metrics.verifiedRepairs],
-                      ['Review decisions', run?.metrics.unresolvedDecisions],
+                      [
+                        'Scenarios',
+                        run?.metrics.experimentsCompleted,
+                        'Number of completed experiment cases.',
+                      ],
+                      [
+                        'Failure groups',
+                        run?.metrics.confirmedFailures,
+                        'Number of distinct recorded application failure groups.',
+                      ],
+                      [
+                        'Verified repairs',
+                        run?.metrics.verifiedRepairs,
+                        'Number of candidates with a verified verdict on this run.',
+                      ],
+                      [
+                        'Review decisions',
+                        run?.metrics.unresolvedDecisions,
+                        'Number of candidates with a pending or inconclusive verdict on this run.',
+                      ],
                     ] as const
-                  ).map(([label, value]) => (
+                  ).map(([label, value, definition]) => (
                     <div
                       key={label}
-                      data-critical={label === 'Confirmed failures' && Number(value) > 0}
+                      data-critical={label === 'Failure groups' && Number(value) > 0}
                     >
-                      <dt>{label}</dt>
+                      <dt>
+                        <MetricHint definition={definition}>{label}</MetricHint>
+                      </dt>
                       <dd>
                         {typeof value === 'number' ? (
                           <RecordedCount

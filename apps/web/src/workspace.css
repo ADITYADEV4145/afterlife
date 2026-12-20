@@ -160,13 +160,102 @@ body {
 }
 .night-summary > p {
   margin-block-start: 8px;
-  max-inline-size: 36ch;
   font-size: var(--type-display);
   line-height: 1.25;
   letter-spacing: -0.025em;
 }
 .night-summary .recorder-count {
   color: var(--accent-cyan);
+}
+.briefing-metric {
+  display: inline-block;
+}
+.briefing-separator {
+  margin-inline: 4px;
+}
+.metric-hint {
+  position: relative;
+  display: inline-block;
+  max-inline-size: 100%;
+}
+.metric-hint > button {
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-decoration: underline dotted var(--text-dim);
+  text-underline-offset: 4px;
+  cursor: help;
+}
+.metric-hint > [role='tooltip'] {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  inline-size: 152px;
+  padding: 8px;
+  border: 1px solid var(--border-active);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--type-body);
+  line-height: 1.4;
+  letter-spacing: normal;
+  visibility: hidden;
+}
+.metric-hint:is(:hover, :focus-within) > [role='tooltip'] {
+  visibility: visible;
+}
+.operational-summary > div:nth-last-child(-n + 2) .metric-hint > [role='tooltip'] {
+  inset-inline: auto 0;
+}
+.recovery-receipt {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--border-dim);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow-wrap: anywhere;
+}
+.recovery-receipt header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+}
+.receipt-instruments,
+.receipt-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+.receipt-instruments > div,
+.receipt-steps > section {
+  padding: 8px 12px;
+  border: 1px solid var(--border-dim);
+  border-radius: 8px;
+  background: var(--bg-primary);
+}
+.receipt-instruments dt,
+.receipt-steps h4 {
+  color: var(--text-muted);
+  font-size: var(--type-label);
+}
+.receipt-instruments dd,
+.receipt-steps :is(p, ul) {
+  margin: 4px 0 0;
+}
+.receipt-steps ul {
+  padding-inline-start: 16px;
+  list-style: disc;
+}
+.receipt-instruments time {
+  font-family: var(--font-mono);
 }
 .attention-group {
   display: grid;

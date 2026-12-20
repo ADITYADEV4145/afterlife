@@ -141,6 +141,16 @@ export class DashboardData {
     });
     const campaign = this.campaign(run);
     const cases = campaign ? this.store.listExperimentCases(campaign.id) : [];
+    const violations = campaign
+      ? this.store
+          .listExperimentInvariantEvaluations(campaign.id)
+          .filter((entry) => entry.outcome === 'violated')
+      : null;
+    const violatingExperiments = new Set<string>();
+    for (const attemptId of new Set(violations?.map((entry) => entry.attemptId))) {
+      const attempt = this.store.getExperimentCaseAttempt(attemptId);
+      if (attempt) violatingExperiments.add(attempt.experimentId);
+    }
     const groups = this.groups(run).filter((group) => group.failureKind === 'application');
     const candidates = this.candidates(run);
     const repairRuns = campaign
@@ -179,11 +189,8 @@ export class DashboardData {
           : null,
         experimentsDeclared: campaign ? cases.length : null,
         confirmedFailures: campaign ? groups.length : null,
-        invariantViolations: campaign
-          ? this.store
-              .listExperimentInvariantEvaluations(campaign.id)
-              .filter((entry) => entry.outcome === 'violated').length
-          : null,
+        experimentsWithViolations: violations ? violatingExperiments.size : null,
+        invariantViolations: violations?.length ?? null,
         repairsReadyForReview: completedRepairs.length
           ? completedRepairs
               .flatMap((entry) => rows(record(entry.payload.finalResult).candidates))

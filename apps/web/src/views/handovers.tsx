@@ -238,29 +238,77 @@ export function Blackout({
         ) : (
           <div className="space-y-3">
             {receipts.map((receipt) => (
-              <div
-                key={receipt.id}
-                className="receipt p-4 border rounded-md bg-card space-y-2 text-sm"
-              >
-                <div className="flex justify-between items-center font-medium">
-                  <span>Receipt ID: {receipt.id}</span>
-                  <span className="text-xs text-muted-foreground">Run: {receipt.runId}</span>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-muted-foreground">
-                  <div>Checkpoint: {receipt.checkpoint || 'None'}</div>
-                  <div>Workflow: {receipt.workflowId || 'None'}</div>
-                  <div>Previous worker: {receipt.previousWorkerId ?? 'Not recorded'}</div>
-                  <div>New worker: {receipt.newWorkerId ?? 'Not recorded'}</div>
+              <article key={receipt.id} className="recovery-receipt">
+                <header>
+                  <h3>Recovery receipt</h3>
+                  <code>{receipt.id}</code>
+                </header>
+                <dl className="receipt-instruments">
                   <div>
-                    Duration: {receipt.durationMs !== null ? `${receipt.durationMs}ms` : 'N/A'}
+                    <dt>Fencing token</dt>
+                    <dd>
+                      <code>
+                        {receipt.previousFencingToken == null && receipt.fencingToken == null
+                          ? 'Not recorded'
+                          : `${receipt.previousFencingToken ?? 'Not recorded'} → ${receipt.fencingToken ?? 'Not recorded'}`}
+                      </code>
+                    </dd>
                   </div>
                   <div>
-                    Duplicates:{' '}
-                    {receipt.duplicateEffects !== null ? receipt.duplicateEffects : 'N/A'}
+                    <dt>Previous owner expiry</dt>
+                    <dd>
+                      {receipt.previousOwnerExpiresAt ? (
+                        <time dateTime={receipt.previousOwnerExpiresAt}>
+                          {receipt.previousOwnerExpiresAt}
+                        </time>
+                      ) : (
+                        'Not recorded'
+                      )}
+                    </dd>
                   </div>
+                  <div>
+                    <dt>Resumed checkpoint</dt>
+                    <dd>
+                      <code>{receipt.checkpoint ?? 'Not recorded'}</code>
+                    </dd>
+                  </div>
+                </dl>
+                <div className="receipt-steps">
+                  {(
+                    [
+                      ['Skipped steps', receipt.skippedSteps],
+                      ['Re-executed steps', receipt.reexecutedSteps],
+                    ] as const
+                  ).map(([title, steps]) => (
+                    <section key={title}>
+                      <h4>{title}</h4>
+                      {steps?.length ? (
+                        <ul>
+                          {steps.map((step, index) => (
+                            <li key={`${index}:${step}`}>{step}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p>{steps ? 'None recorded' : 'Not recorded'}</p>
+                      )}
+                    </section>
+                  ))}
                 </div>
                 <details>
-                  <summary>Reconciled operation identities</summary>
+                  <summary>Worker and operation evidence</summary>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-muted-foreground">
+                    <div>Run: {receipt.runId}</div>
+                    <div>Workflow: {receipt.workflowId ?? 'Not recorded'}</div>
+                    <div>Previous worker: {receipt.previousWorkerId ?? 'Not recorded'}</div>
+                    <div>New worker: {receipt.newWorkerId ?? 'Not recorded'}</div>
+                    <div>
+                      Duration: {receipt.durationMs !== null ? `${receipt.durationMs}ms` : 'N/A'}
+                    </div>
+                    <div>
+                      Duplicates:{' '}
+                      {receipt.duplicateEffects !== null ? receipt.duplicateEffects : 'N/A'}
+                    </div>
+                  </div>
                   <dl>
                     {(
                       [
@@ -303,7 +351,7 @@ export function Blackout({
                     </span>
                   )}
                 </div>
-              </div>
+              </article>
             ))}
           </div>
         )}
