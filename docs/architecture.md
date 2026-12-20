@@ -33,3 +33,9 @@ persisted evidence, executes bounded PHOENIX and ARGUS agents through Omega, ver
 regression before candidate repair, and isolates every candidate in a deterministic Git worktree.
 Deterministic policy evaluates measured evidence; agent claims cannot select a verdict. The workflow
 exports a review bundle and patch but never merges a candidate.
+
+## Morning Report and Dispatch
+
+The loopback API projects persisted records into `Report.handover`, a versioned, Zod-validated Dispatch payload with explicit evidence source and nullable measured quantities. The legacy morning-report fields remain for compatibility. The dashboard, deterministic text renderer, provider previews and SVG exports consume the handover; PUBLIC output is restricted to source, outcome and selected aggregates.
+
+The Dispatch provider interface is independent of the dashboard. The SQLite outbox keys work by report, destination, channel, schema version and purpose, claims a row before requesting delivery, and holds ambiguous outcomes pending reconciliation rather than guessing. `afterlife dispatch run-due` is a one-shot scheduler; invoke it periodically using the [Dispatch runbook](dispatch.md). The dashboard API validates WhatsApp status callbacks and stores server-redacted share snapshots. Existing CLI `notify` is unchanged.

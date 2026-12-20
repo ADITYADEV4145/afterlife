@@ -1,314 +1,473 @@
-import React, { useState } from 'react';
-import type { Report, ExecutionMode } from '../api/contract';
-import { Empty, Panel, Status, Metric } from '../ui';
+import { createElement, useState } from 'react';
+import {
+  channelMessage,
+  chatMessagePayload,
+  handoverText,
+  reportPrivacySchema,
+  type Handover,
+  type ReportPrivacy,
+} from '../api/contract';
+import {
+  artifactLayouts,
+  artifactUrl,
+  downloadFile,
+  evidenceLabel,
+  reportArt,
+  type ArtifactLayout,
+} from '../dispatch-artifacts';
+import { Empty, Panel } from '../ui';
+import type { DispatchProps } from '../api/dispatch';
+import { DispatchShares } from './dispatch-share';
+import {
+  BrowserNotifications,
+  savedNotificationPreference,
+  useReportNotification,
+  VoiceBriefing,
+} from './dispatch-local';
 
-export interface DispatchProps {
-  report: Report | null;
-  isSample: boolean;
-  mode: ExecutionMode;
+const channels = [
+  {
+    id: 'slack',
+    name: 'Slack',
+    state: 'UNCONFIGURED',
+    detail: 'Block Kit preview. No connected workspace.',
+  },
+  {
+    id: 'discord',
+    name: 'Discord',
+    state: 'UNCONFIGURED',
+    detail: 'Embed preview. No connected webhook.',
+  },
+  {
+    id: 'whatsapp',
+    name: 'WhatsApp Business',
+    state: 'UNCONFIGURED',
+    detail: 'An approved template and Business Cloud credentials are required.',
+  },
+  {
+    id: 'email',
+    name: 'Email',
+    state: 'PREVIEW_ONLY',
+    detail: 'Download the HTML email. No account connected.',
+  },
+  {
+    id: 'messages',
+    name: 'Apple Messages',
+    state: 'MANUAL_SHARE_REQUIRED',
+    detail: 'Copy and paste into Messages on your device.',
+  },
+  {
+    id: 'browser',
+    name: 'Browser notifications',
+    state: 'PREVIEW_ONLY',
+    detail: 'Opt in to local device notifications or use the in-app fallback.',
+  },
+  {
+    id: 'voice',
+    name: 'Voice briefing',
+    state: 'PREVIEW_ONLY',
+    detail: 'Use local device speech or explicitly generate cloud audio when configured.',
+  },
+  {
+    id: 'image',
+    name: 'Report images',
+    state: 'PREVIEW_ONLY',
+    detail: 'Download a public, redacted SVG. Nothing is published.',
+  },
+] as const;
+
+const frequencies = [
+  'Campaign completion',
+  'Scheduled morning digest',
+  'Critical unresolved incident',
+  'Recovery failure',
+  'Repair ready for review',
+  'Weekly reliability summary',
+] as const;
+const defaults = {
+  timezone: 'UTC',
+  quietStart: '22:00',
+  quietEnd: '07:00',
+  morning: '08:00',
+  privacy: 'TEAM' as ReportPrivacy,
+  frequency: [] as string[],
+};
+type Preferences = typeof defaults;
+
+function savedPreferences(): Preferences {
+  try {
+    const value = JSON.parse(localStorage.getItem('afterlife.dispatch.preferences') ?? '{}');
+    const times = ['quietStart', 'quietEnd', 'morning'] as const;
+    const result = { ...defaults };
+    for (const key of times) {
+      if (typeof value[key] === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value[key]))
+        result[key] = value[key];
+    }
+    if (typeof value.timezone === 'string') {
+      new Intl.DateTimeFormat('en', { timeZone: value.timezone });
+      result.timezone = value.timezone;
+    }
+    result.privacy = reportPrivacySchema.safeParse(value.privacy).data ?? defaults.privacy;
+    if (Array.isArray(value.frequency))
+      result.frequency = frequencies.filter((name) => value.frequency.includes(name));
+    return result;
+  } catch {
+    return defaults;
+  }
 }
 
-export function Dispatch({ report, isSample, mode }: DispatchProps) {
-  const stats = report?.stats || {
-    applicationInterruptions: null,
-    workerInterruptions: null,
-    uniqueDefects: null,
-    repeatedFailures: null,
-    candidates: null,
-    acceptedForReview: null,
-  };
-
-  const watermark =
-    isSample || mode === 'fixture_test'
-      ? 'SAMPLE FIXTURE / FIXTURE TEST'
-      : mode === 'recorded_replay'
-        ? 'RECORDED REPLAY'
-        : 'LIVE';
-
-  const [copiedEmail, setCopiedEmail] = useState('');
-  const [channel, setChannel] = useState('Slack');
-  if (!report)
+export function Dispatch({ report, isSample }: DispatchProps) {
+  if (!report?.handover) {
     return (
       <Empty
         title="Dispatch unavailable"
-        description="No Morning Report is recorded for this run."
+        description="No canonical Morning Report is recorded for this run."
       />
     );
+  }
+  return (
+    <DispatchWorkspace
+      key={report.runId}
+      report={report.handover}
+      runId={report.runId}
+      isSample={isSample}
+    />
+  );
+}
 
-  // Public/social & SVG aggregate check & formatting
-  const uniqueDefects =
-    stats.uniqueDefects !== null && stats.uniqueDefects !== undefined
-      ? stats.uniqueDefects
-      : 'Not measured';
-  const candidates =
-    stats.candidates !== null && stats.candidates !== undefined ? stats.candidates : 'Not measured';
-  const acceptedForReview =
-    stats.acceptedForReview !== null && stats.acceptedForReview !== undefined
-      ? stats.acceptedForReview
-      : 'Not measured';
-  const applicationInterruptions =
-    stats.applicationInterruptions !== null && stats.applicationInterruptions !== undefined
-      ? stats.applicationInterruptions
-      : 'Not measured';
-  const workerInterruptions = stats.workerInterruptions ?? 'Not measured';
+function DispatchWorkspace({
+  report,
+  runId,
+  isSample,
+}: {
+  report: Handover;
+  runId: string;
+  isSample: boolean;
+}) {
+  const [channelIndex, setChannelIndex] = useState(0);
+  const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [layout, setLayout] = useState<ArtifactLayout>('Social');
+  const [preferences, setPreferences] = useState(savedPreferences);
+  const [status, setStatus] = useState('');
+  const [showPayload, setShowPayload] = useState(false);
+  const [notifications, setNotifications] = useState(savedNotificationPreference);
+  useReportNotification(report, notifications, setStatus);
+  const channel = channels[channelIndex] ?? channels[0];
+  const privacy = channel.name === 'Report images' ? 'PUBLIC' : preferences.privacy;
+  const message = channelMessage(channel.id, handoverText(report, privacy));
+  const previewPayload =
+    channel.id === 'slack' || channel.id === 'discord'
+      ? chatMessagePayload(channel.id, message)
+      : { channel: channel.id, message };
 
-  // SVG social card generation
-  const downloadSvg = () => {
-    const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-      <rect width="1200" height="630" fill="#0f172a"/>
-      <text x="80" y="100" fill="#38bdf8" font-family="sans-serif" font-size="28" font-weight="bold">${watermark}</text>
-      <text x="80" y="180" fill="#f8fafc" font-family="sans-serif" font-size="44" font-weight="bold">Reliability &amp; Execution Digest</text>
-      <rect x="80" y="240" width="1040" height="300" fill="#1e293b" rx="16"/>
-      <text x="130" y="320" fill="#94a3b8" font-family="sans-serif" font-size="22">UNIQUE DEFECTS</text>
-      <text x="130" y="380" fill="#38bdf8" font-family="sans-serif" font-size="40" font-weight="bold">${uniqueDefects}</text>
-      <text x="480" y="320" fill="#94a3b8" font-family="sans-serif" font-size="22">CANDIDATES</text>
-      <text x="480" y="380" fill="#38bdf8" font-family="sans-serif" font-size="40" font-weight="bold">${candidates}</text>
-      <text x="830" y="320" fill="#94a3b8" font-family="sans-serif" font-size="22">ACCEPTED</text>
-      <text x="830" y="380" fill="#38bdf8" font-family="sans-serif" font-size="40" font-weight="bold">${acceptedForReview}</text>
-      <text x="130" y="470" fill="#94a3b8" font-family="sans-serif" font-size="22">Worker interruptions: ${workerInterruptions}</text>
-    </svg>`;
-    const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'dispatch-social-card.svg';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  function updatePreferences(next: Preferences) {
+    setPreferences(next);
+    try {
+      localStorage.setItem('afterlife.dispatch.preferences', JSON.stringify(next));
+    } catch {
+      setStatus('Preferences could not be saved on this device.');
+    }
+  }
 
-  const handlePrivateEmailExport = async () => {
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied preview. No message was sent.');
+    } catch {
+      setStatus('Clipboard unavailable. Select and copy the preview text.');
+    }
+  }
+
+  async function email() {
     try {
       const { render } = await import('@react-email/render');
-      const emailElement = React.createElement(
-        'div',
-        { style: { fontFamily: 'sans-serif', padding: '20px', color: '#111' } },
-        React.createElement('h2', null, 'Private Morning Report & Engineering Summary'),
-        React.createElement('p', null, `Watermark: ${watermark}`),
-        React.createElement('hr', null),
-        report
-          ? React.createElement(
-              'div',
-              null,
-              React.createElement(
-                'p',
-                null,
-                React.createElement('strong', null, 'Headline: '),
-                report.headline
-              ),
-              React.createElement(
-                'p',
-                null,
-                React.createElement('strong', null, 'Summary: '),
-                report.summary
-              ),
-              React.createElement(
-                'p',
-                null,
-                React.createElement('strong', null, 'Sonar: '),
-                report.sonar
-              )
-            )
-          : React.createElement('p', null, 'No report attached (real empty state).')
+      const html = await render(
+        createElement(
+          'main',
+          null,
+          createElement('p', null, evidenceLabel(report.source) + ' · PRIVATE'),
+          createElement('h1', null, report.headline),
+          createElement(
+            'pre',
+            { style: { whiteSpace: 'pre-wrap' } },
+            handoverText(report, 'PRIVATE')
+          )
+        )
       );
-      const html = await render(emailElement);
-      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'private-morning-report.html';
-      a.click();
-      URL.revokeObjectURL(url);
-      setCopiedEmail('Private email HTML generated via React-Email render successfully!');
-    } catch (err) {
-      setCopiedEmail('Error rendering private email: ' + String(err));
+      downloadFile('private-morning-report.html', 'text/html', html);
+      setStatus('Private email downloaded. No message was sent.');
+    } catch {
+      setStatus('Could not render the email. Try copying the preview instead.');
     }
-  };
+  }
 
   return (
     <div className="stack dispatch-view">
-      <div
-        className="toolbar"
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-      >
-        <h2>Dispatch & Social Feeds</h2>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <span
-            style={{
-              fontSize: '12px',
-              padding: '4px 8px',
-              background: 'var(--bg-subtle, #334155)',
-              color: '#38bdf8',
-              borderRadius: '4px',
-              fontWeight: 'bold',
-            }}
-          >
-            {watermark}
-          </span>
-          <Status value={isSample ? 'fixture' : mode} label={isSample ? 'Sample Data' : mode} />
-        </div>
-      </div>
-
-      <div
-        className="metrics"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-          gap: '12px',
-        }}
-      >
-        <Metric label="Unique Defects" value={uniqueDefects} detail="Allowlisted aggregate count" />
-        <Metric label="Candidates" value={candidates} detail="Allowlisted aggregate count" />
-        <Metric label="Accepted" value={acceptedForReview} detail="Allowlisted aggregate count" />
-        <Metric
-          label="App Interruptions"
-          value={applicationInterruptions}
-          detail="Allowlisted aggregate count"
-        />
-      </div>
-
-      <div className="stack">
-        <Panel title="Internal Engineering Preview & Private Email">
-          <div className="workflow">
-            {report ? (
-              <>
-                <p>
-                  <strong>Headline:</strong> {report.headline}
-                </p>
-                <p>
-                  <strong>Summary:</strong> {report.summary}
-                </p>
-                <p>
-                  <strong>Sonar Status:</strong> {report.sonar}
-                </p>
-              </>
-            ) : (
-              <div
-                style={{
-                  padding: '24px',
-                  textAlign: 'center',
-                  color: 'var(--text-muted, #94a3b8)',
-                }}
-              >
-                <p>
-                  <strong>Real Empty State:</strong> No report attached.
-                </p>
-                <p style={{ fontSize: '13px' }}>
-                  Private preview & email export handle null reports gracefully without fake
-                  fallback data.
-                </p>
+      <header className="page-head">
+        <div className="eyebrow">Morning handover · Dispatch</div>
+        <h1>Prepare the morning dispatch</h1>
+        <p>Choose a channel, review exactly what it includes, and export when it is ready.</p>
+      </header>
+      <div className="dispatch-grid">
+        <div className="stack">
+          <Panel title="Channels" label="DELIVERY OFF">
+            <div className="dispatch-form">
+              <label className="filter-field">
+                Channel
+                <select
+                  value={channel.name}
+                  onChange={(event) => {
+                    setChannelIndex(
+                      channels.findIndex((entry) => entry.name === event.target.value)
+                    );
+                    setStatus('');
+                  }}
+                >
+                  {channels.map((entry) => (
+                    <option key={entry.name}>{entry.name}</option>
+                  ))}
+                </select>
+              </label>
+              <dl className="dispatch-readiness">
+                <div>
+                  <dt>Connection</dt>
+                  <dd>{channel.state.replaceAll('_', ' ').toLowerCase()}</dd>
+                </div>
+                <div>
+                  <dt>Destination</dt>
+                  <dd>Not connected</dd>
+                </div>
+                <div>
+                  <dt>Last successful delivery</dt>
+                  <dd>Not verified</dd>
+                </div>
+                <div>
+                  <dt>Recent failures</dt>
+                  <dd>No delivery history connected</dd>
+                </div>
+              </dl>
+              <p className="muted">{channel.detail}</p>
+            </div>
+          </Panel>
+          <Panel title="Delivery preferences" label="LOCAL DRAFT">
+            <div className="dispatch-form">
+              <label className="filter-field">
+                Privacy
+                <select
+                  value={preferences.privacy}
+                  onChange={(event) =>
+                    updatePreferences({
+                      ...preferences,
+                      privacy: reportPrivacySchema.parse(event.target.value),
+                    })
+                  }
+                >
+                  <option value="PRIVATE">Private · engineering detail</option>
+                  <option value="TEAM">Team · concise handover</option>
+                  <option value="PUBLIC">Public · aggregate only</option>
+                </select>
+              </label>
+              <label className="filter-field">
+                Timezone
+                <select
+                  value={preferences.timezone}
+                  onChange={(event) =>
+                    updatePreferences({ ...preferences, timezone: event.target.value })
+                  }
+                >
+                  {[
+                    ...new Set([
+                      'UTC',
+                      preferences.timezone,
+                      ...Intl.supportedValuesOf('timeZone'),
+                    ]),
+                  ].map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="dispatch-times">
+                {(
+                  [
+                    ['quietStart', 'Quiet from'],
+                    ['quietEnd', 'Quiet until'],
+                    ['morning', 'Morning digest'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="filter-field">
+                    {label}
+                    <input
+                      type="time"
+                      required
+                      value={preferences[key]}
+                      onChange={(event) => {
+                        if (event.target.value)
+                          updatePreferences({ ...preferences, [key]: event.target.value });
+                      }}
+                    />
+                  </label>
+                ))}
               </div>
-            )}
-            <div
-              style={{
-                marginTop: '16px',
-                display: 'flex',
-                gap: '12px',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-              }}
-            >
-              <button className="button primary" onClick={handlePrivateEmailExport}>
+              <fieldset className="dispatch-events">
+                <legend>Notification triggers</legend>
+                {frequencies.map((frequency) => (
+                  <label key={frequency}>
+                    <input
+                      type="checkbox"
+                      checked={preferences.frequency.includes(frequency)}
+                      onChange={(event) =>
+                        updatePreferences({
+                          ...preferences,
+                          frequency: event.target.checked
+                            ? [...preferences.frequency, frequency]
+                            : preferences.frequency.filter((entry) => entry !== frequency),
+                        })
+                      }
+                    />
+                    {frequency}
+                  </label>
+                ))}
+              </fieldset>
+              <small className="muted">
+                Settings are saved on this device. They do not schedule or send messages.
+              </small>
+            </div>
+          </Panel>
+        </div>
+        <div className="stack">
+          <Panel title="Message preview" label={evidenceLabel(report.source)}>
+            <div className="dispatch-form">
+              <div className="dispatch-preview-controls">
+                <div>
+                  <span className="eyebrow">Selected report</span>
+                  <p>{report.headline}</p>
+                </div>
+                <div role="group" aria-label="Preview device" className="dispatch-actions">
+                  <button
+                    className="button"
+                    type="button"
+                    aria-pressed={device === 'desktop'}
+                    onClick={() => setDevice('desktop')}
+                  >
+                    Desktop
+                  </button>
+                  <button
+                    className="button"
+                    type="button"
+                    aria-pressed={device === 'mobile'}
+                    onClick={() => setDevice('mobile')}
+                  >
+                    Mobile
+                  </button>
+                </div>
+              </div>
+              <div className={`dispatch-device ${device}`}>
+                <div className="dispatch-device-bar">
+                  <strong>{channel.name}</strong>
+                  <span>{privacy} · PREVIEW</span>
+                </div>
+                <pre>{message}</pre>
+              </div>
+              {channel.state === 'UNCONFIGURED' && (
+                <p className="muted">Not configured. No delivery is available for this channel.</p>
+              )}
+              <div className="dispatch-actions">
+                <button className="button primary" type="button" onClick={() => void copy(message)}>
+                  Copy preview
+                </button>
+                <button
+                  className="button"
+                  type="button"
+                  aria-expanded={showPayload}
+                  aria-controls="dispatch-test-payload"
+                  onClick={() => {
+                    setShowPayload(!showPayload);
+                    setStatus(
+                      showPayload ? '' : 'Send test rendered locally. No delivery was attempted.'
+                    );
+                  }}
+                >
+                  Run send test (preview only)
+                </button>
+                {channel.id === 'browser' && (
+                  <BrowserNotifications
+                    enabled={notifications}
+                    setEnabled={setNotifications}
+                    onStatus={setStatus}
+                  />
+                )}
+              </div>
+              {channel.id === 'voice' && (
+                <VoiceBriefing
+                  report={report}
+                  privacy={privacy}
+                  runId={runId}
+                  isSample={isSample}
+                  onStatus={setStatus}
+                />
+              )}
+              <div id="dispatch-test-payload" hidden={!showPayload} className="dispatch-device">
+                <pre>{JSON.stringify(previewPayload, null, 2)}</pre>
+              </div>
+              <button className="button" type="button" onClick={() => void email()}>
                 Generate React-Email Private HTML Email
               </button>
-              {copiedEmail && (
-                <span style={{ fontSize: '13px', color: 'var(--success, #38bdf8)' }}>
-                  {copiedEmail}
-                </span>
-              )}
-            </div>
-          </div>
-        </Panel>
-
-        <Panel title="Downloads">
-          <div className="workflow" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-            <button className="button primary" onClick={downloadSvg}>
-              Download SVG Social Card
-            </button>
-          </div>
-        </Panel>
-
-        <Panel title="Channel preview">
-          <div className="workflow">
-            <label className="filter-field">
-              Channel
-              <select value={channel} onChange={(event) => setChannel(event.target.value)}>
-                <option>Slack</option>
-                <option>Discord</option>
-                <option>Email</option>
-                <option>WhatsApp Business</option>
-                <option>Voice briefing</option>
-              </select>
-            </label>
-            {channel === 'Email' ? (
-              <p>
-                {report.headline} — {report.summary}
+              <p role="status" className="dispatch-status">
+                {status}
               </p>
-            ) : channel === 'Slack' || channel === 'Discord' ? (
-              <pre
-                style={{
-                  background: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  padding: '12px',
-                  borderRadius: '6px',
-                  whiteSpace: 'pre-wrap',
-                  overflowWrap: 'anywhere',
-                }}
+            </div>
+          </Panel>
+          <DispatchShares report={report} runId={runId} isSample={isSample} />
+          <Panel title="Public Redacted Digest" label="ATTACHMENT PREVIEW">
+            <div className="dispatch-form">
+              <p className="muted">
+                Only source, outcome and aggregate counts are included. Repository and evidence
+                identifiers stay private.
+              </p>
+              <label className="filter-field">
+                Image layout
+                <select
+                  value={layout}
+                  onChange={(event) => {
+                    if (Object.hasOwn(artifactLayouts, event.target.value))
+                      setLayout(event.target.value as ArtifactLayout);
+                  }}
+                >
+                  {Object.entries(artifactLayouts).map(([name, [width, height]]) => (
+                    <option key={name} value={name}>
+                      {name} · {width} × {height}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <img
+                className="dispatch-artifact"
+                src={artifactUrl(report, layout)}
+                alt={`Redacted ${layout.toLowerCase()} report card, ${evidenceLabel(report.source)}`}
+              />
+              <button
+                className="button"
+                type="button"
+                onClick={() => void copy(handoverText(report, 'PUBLIC'))}
               >
-                {`Reliability & Execution Digest\nSource: ${watermark}\nUnique defects: ${uniqueDefects}\nCandidates: ${candidates}\nAccepted for review: ${acceptedForReview}`}
-              </pre>
-            ) : (
-              <p>Not configured. No delivery is available for this channel.</p>
-            )}
-            <p className="muted">
-              {channel === 'Email'
-                ? 'Private preview · manual export'
-                : 'Preview only · nothing sent'}
-            </p>
-          </div>
-        </Panel>
-
-        <Panel title="Public redacted digest">
-          <div className="workflow">
-            <p>
-              Public redacted digest strictly featuring allowlisted nullable aggregate counts plus
-              hardcoded labels. No report headline, timestamp, or IDs are exposed.
-            </p>
-            <ul>
-              <li>Unique Defects: {uniqueDefects}</li>
-              <li>Candidates Evaluated: {candidates}</li>
-              <li>Accepted for Review: {acceptedForReview}</li>
-            </ul>
-          </div>
-        </Panel>
-
-        <Panel title="X and LinkedIn drafts">
-          <div className="workflow">
-            <div style={{ marginBottom: '16px' }}>
-              <strong>X (Twitter) Draft:</strong>
-              <p style={{ fontStyle: 'italic' }}>
-                [{watermark}] AFTERLIFE reliability digest. Candidates: {candidates}. Unique
-                defects: {uniqueDefects}.
-              </p>
+                Copy public text
+              </button>
+              <button
+                className="button"
+                type="button"
+                onClick={() =>
+                  downloadFile(
+                    `afterlife-${layout.toLowerCase()}.svg`,
+                    'image/svg+xml',
+                    reportArt(report, layout)
+                  )
+                }
+              >
+                Download SVG {layout} Card
+              </button>
             </div>
-            <div>
-              <strong>LinkedIn Draft:</strong>
-              <p style={{ fontStyle: 'italic' }}>
-                [{watermark}] AFTERLIFE reliability digest. Application interruptions:{' '}
-                {applicationInterruptions}. Unique defects: {uniqueDefects}. Candidates accepted for
-                review: {acceptedForReview}.
-              </p>
-            </div>
-          </div>
-        </Panel>
-
-        <Panel title="Voice and WhatsApp readiness">
-          <div className="workflow">
-            <p style={{ color: 'var(--text-muted, #666)' }}>
-              Voice & WhatsApp integration: <strong>Not Configured</strong> (Voice/WhatsApp not
-              configured).
-            </p>
-          </div>
-        </Panel>
+          </Panel>
+        </div>
       </div>
     </div>
   );

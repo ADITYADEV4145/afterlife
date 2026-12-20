@@ -85,7 +85,7 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/receipts`**
   - Retrieve persisted worker recovery receipts. Replacement fencing tokens, checkpoint, steps skipped or executed after resume, and outcome come from the receipt. Resume and completion events reference the receipt. Lease expiry does not by itself identify what stopped the old worker.
 - **`GET /api/v1/runs/:runId/morning-report`**
-  - Retrieve the morning report manifest (v1 canonical counts).
+  - Retrieve the morning report manifest. The optional `handover` object contains the v1 Dispatch schema: source mode, outcome and outcome references, nullable measurements with confidence and originating record IDs, timeline, evidence, and explicit limitations. Legacy fields remain available.
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
   - Access scoped and integrity-checked build/run artifacts. A repair patch artifact returns its original envelope unless requested with `?format=diff`.
 
