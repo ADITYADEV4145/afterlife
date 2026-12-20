@@ -263,6 +263,7 @@ test('blackout stages an observed interruption and later resume, with a static r
   const digest = 'abc123'.repeat(10) + 'abcd';
   const unnamed = 'def456'.repeat(10) + 'defa';
   const campaignId = 'test-supervised-campaign';
+  const experiment = { ...sample.experiments[0], id: digest, boundary: 'before_payment_commit' };
   const receipt = {
     ...sample.receipts[0],
     resumedAt: sample.run.startedAt,
@@ -290,7 +291,7 @@ test('blackout stages an observed interruption and later resume, with a static r
   );
   await page.route('**/experiments', (route) =>
     route.fulfill({
-      json: { items: [{ ...sample.experiments[0], id: digest }], nextCursor: null },
+      json: { items: [experiment], nextCursor: null },
     })
   );
   await page.route('**/supervisor', async (route) => {
@@ -340,9 +341,9 @@ test('blackout stages an observed interruption and later resume, with a static r
   await expect(page.getByText(/^Completed external operations:/)).toBeVisible();
   const card = page.getByRole('article').filter({ hasText: receipt.id });
   const step = card.getByText(digest.slice(0, 12), { exact: true }).locator('../..');
-  await expect(step).toContainText(
-    `${sample.experiments[0].class} · ${sample.experiments[0].boundary}`
-  );
+  const label = step.locator('.receipt-step-label');
+  await expect(label).toHaveText(`${experiment.class} · ${experiment.boundary}`);
+  await expect(label.locator('wbr')).toHaveCount(2);
   await expect(step.getByText(digest.slice(0, 12), { exact: true })).toHaveAttribute(
     'title',
     digest
@@ -355,6 +356,18 @@ test('blackout stages an observed interruption and later resume, with a static r
     await page.setViewportSize({ width, height: 900 });
     const actions = card.locator('.receipt-step-digest');
     await expect(actions).toHaveCount(2);
+    expect(
+      await step.evaluate((row, isMobile) => {
+        const label = row.querySelector('.receipt-step-label')!.getBoundingClientRect();
+        const actions = row.querySelector('.receipt-step-digest')!.getBoundingClientRect();
+        if (isMobile) {
+          return label.width === row.getBoundingClientRect().width && label.bottom <= actions.top;
+        }
+        return (
+          label.right <= actions.left && label.top < actions.bottom && label.bottom > actions.top
+        );
+      }, width === 390)
+    ).toBe(true);
     expect(
       await actions.evaluateAll((groups) => {
         const rightEdges = groups.map((group) => group.getBoundingClientRect().right);

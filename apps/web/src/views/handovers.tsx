@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import type { Experiment, Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
 import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
@@ -21,10 +21,25 @@ function ReceiptStep({ step, name }: { step: string; name?: string }) {
   const [copyStatus, setCopyStatus] = useState('');
   if (!/^[a-f0-9]{64}$/i.test(step)) return <li>{step}</li>;
   const digest = step.slice(0, 12);
+  const labelParts = name?.split('_');
   return (
     <li>
       <div className="receipt-step">
-        {name && <span>{name}</span>}
+        {labelParts && (
+          <span className="receipt-step-label">
+            {labelParts.map((part, index) => (
+              <Fragment key={index}>
+                {part}
+                {index < labelParts.length - 1 && (
+                  <>
+                    {'_'}
+                    <wbr />
+                  </>
+                )}
+              </Fragment>
+            ))}
+          </span>
+        )}
         <span className="receipt-step-digest">
           <code title={step}>{digest}</code>
           <button
