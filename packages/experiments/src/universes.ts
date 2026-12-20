@@ -12,6 +12,7 @@ import {
   type UniverseName,
   type UniverseObservation,
 } from '@afterlife/dashboard-contract';
+import { compareCodeUnits } from '@afterlife/domain';
 import type {
   AfterlifeStore,
   ExperimentInvariantEvaluationRecord,
@@ -25,11 +26,10 @@ import {
   type CheckoutBoundaryId,
   type CheckoutVariant,
 } from './contract.js';
-import { digestJson } from './canonical.js';
+import { canonicalJson, digestJson } from './canonical.js';
 import {
   checkoutSnapshotSchema,
   checkoutStateProjection,
-  compareCheckoutSnapshots,
   evaluateCheckoutInvariants,
   type CheckoutSnapshot,
   type InvariantEvaluationRecord,
@@ -616,12 +616,63 @@ export function buildUniverseComparisonTable(
   if (normal?.observedSnapshot === null || normal === undefined) {
     throw new Error('The normal universe snapshot is required for business equivalence.');
   }
+  const businessEffectsProjection = (snapshot: CheckoutSnapshot) => {
+    const sorted = <T>(values: readonly T[]) =>
+      [...values].sort((left, right) =>
+        compareCodeUnits(canonicalJson(left), canonicalJson(right))
+      );
+    return {
+      payments: sorted(
+        snapshot.payments.map(({ intentId, customerId, amountMinor, currency, status }) => ({
+          intentId,
+          customerId,
+          amountMinor,
+          currency,
+          status,
+        }))
+      ),
+      orders: sorted(
+        snapshot.orders.map(({ intentId, customerId, sku, quantity, amountMinor, status }) => ({
+          intentId,
+          customerId,
+          sku,
+          quantity,
+          amountMinor,
+          status,
+        }))
+      ),
+      inventory: sorted(
+        snapshot.inventory.map(
+          ({
+            sku,
+            initialUnits,
+            availableUnits,
+            committedUnits,
+            discardedUnits,
+            restockedUnits,
+          }) => ({
+            sku,
+            availableUnitsChange: availableUnits - initialUnits,
+            committedUnits,
+            discardedUnits,
+            restockedUnits,
+          })
+        )
+      ),
+      confirmations: sorted(
+        snapshot.confirmations.map(({ intentId, status }) => ({ intentId, status }))
+      ),
+    };
+  };
+  const normalEffects = digestJson(businessEffectsProjection(normal.observedSnapshot!));
   return entries.map((entry) => {
     const businessEquivalent =
       entry.observedSnapshot === null
         ? null
-        : compareCheckoutSnapshots(normal.observedSnapshot!, entry.observedSnapshot)
-            .businessEquivalent;
+        : normalEffects ===
+          digestJson(
+            businessEffectsProjection(checkoutSnapshotSchema.parse(entry.observedSnapshot))
+          );
     const observed = universeObservationSchema.parse({
       ...entry.observed,
       businessEquivalent,
