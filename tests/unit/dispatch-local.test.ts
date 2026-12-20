@@ -36,9 +36,18 @@ describe('Dispatch share snapshots', () => {
         )
       );
       expect(shares.revoke(teamLink.token, undefined)).toBe(false);
-      expect(shares.revoke(teamLink.token, privateLink.owner)).toBe(true);
+      expect(shares.list(undefined, 20)).toEqual([]);
+      expect(shares.list(privateLink.owner, 20)).toContainEqual({
+        id: teamLink.id,
+        visibility: 'TEAM',
+        expires: 1010,
+      });
+      expect(shares.read(teamLink.id, privateLink.owner, 20)).toBeUndefined();
+      expect(shares.revokeById(teamLink.id, undefined, 20)).toBe(false);
+      expect(shares.revokeById(teamLink.id, privateLink.owner, 20)).toBe(true);
       expect(shares.read(teamLink.token, undefined, 20)).toBeUndefined();
       expect(shares.read(publicLink.token, undefined, 1010)).toBeUndefined();
+      expect(shares.list(privateLink.owner, 1010)).toEqual([]);
     } finally {
       db.close();
       shares.close();

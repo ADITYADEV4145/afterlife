@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Handover, ReportPrivacy } from '../api/contract';
 import { Panel } from '../ui';
 
-type Share = { path: string; expiresAt: string; visibility: ReportPrivacy };
+type Share = { id: string; expiresAt: string; visibility: ReportPrivacy };
+const endpoint = '/api/v1/dispatch/shares';
 
 export function DispatchShares({
   report,
@@ -15,43 +16,49 @@ export function DispatchShares({
 }) {
   const [visibility, setVisibility] = useState<ReportPrivacy>('TEAM');
   const [hours, setHours] = useState(24);
-  const key = 'afterlife.dispatch.shares.' + runId;
-  const [links, setLinks] = useState<Share[]>(() => {
-    try {
-      const saved: Share[] = JSON.parse(sessionStorage.getItem(key) ?? '[]');
-      return saved.filter(
-        (link) =>
-          /^\/api\/v1\/dispatch\/shares\/[\w-]{43}$/.test(link.path) &&
-          Date.parse(link.expiresAt) > Date.now()
-      );
-    } catch {
-      return [];
-    }
-  });
+  const [links, setLinks] = useState<Share[]>([]);
+  const [issuedPaths, setIssuedPaths] = useState<Record<string, string>>({});
   const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(!isSample);
 
-  function remember(next: Share[]) {
-    setLinks(next);
-    try {
-      sessionStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      setStatus('Keep this tab open to manage its links.');
-    }
-  }
+  useEffect(() => {
+    if (isSample) return;
+    const controller = new AbortController();
+    void fetch(endpoint, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Share list unavailable');
+        const { items } = (await response.json()) as { items: Share[] };
+        if (!controller.signal.aborted) setLinks(items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStatus('The loopback API could not load active links.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [isSample]);
 
   async function change(link?: Share) {
     setBusy(true);
     try {
-      const response = await fetch(link ? link.path + '/revoke' : '/api/v1/dispatch/shares', {
+      const response = await fetch(link ? `${endpoint}/manage/${link.id}/revoke` : endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(link ? {} : { runId, visibility, hours }),
       });
       if (!response.ok) throw new Error('Share request failed');
-      setStatus(link ? 'Share link revoked.' : 'Share link created.');
-      if (link) remember(links.filter((item) => item !== link));
-      else remember([...links, { ...(await response.json()), visibility } as Share]);
+      if (link) {
+        setLinks((previous) => previous.filter((item) => item.id !== link.id));
+        setStatus('Share link revoked.');
+      } else {
+        const { id, path, expiresAt } = (await response.json()) as Share & { path: string };
+        setIssuedPaths((previous) => ({ ...previous, [id]: path }));
+        setLinks((previous) => [...previous, { id, expiresAt, visibility }]);
+        setStatus(
+          'Share link created. Copy its URL now; it will not be shown again after reopening.'
+        );
+      }
     } catch {
       setStatus('The loopback API could not update this link.');
     } finally {
@@ -94,34 +101,43 @@ export function DispatchShares({
           Create share link
         </button>
         {isSample && <small className="muted">Open a stored report to create a share link.</small>}
-        {links.map((link) => (
-          <div key={link.path} className="dispatch-actions">
-            <a href={link.path} target="_blank" rel="noreferrer">
-              Open {link.visibility.toLowerCase()} snapshot
-            </a>
-            <button
-              className="button"
-              type="button"
-              onClick={() =>
-                void navigator.clipboard.writeText(new URL(link.path, location.origin).href).then(
-                  () => setStatus('Share link copied.'),
-                  () => setStatus('Clipboard unavailable; copy the snapshot URL.')
-                )
-              }
-            >
-              Copy link
-            </button>
-            <button
-              className="button"
-              type="button"
-              disabled={busy}
-              onClick={() => void change(link)}
-            >
-              Revoke
-            </button>
-            <small className="muted">Expires {new Date(link.expiresAt).toLocaleString()}</small>
-          </div>
-        ))}
+        {links.map((link) => {
+          const path = issuedPaths[link.id];
+          return (
+            <div key={link.id} className="dispatch-actions">
+              {path ? (
+                <a href={path} target="_blank" rel="noreferrer">
+                  Open {link.visibility.toLowerCase()} snapshot
+                </a>
+              ) : (
+                <span>{link.visibility.toLowerCase()} snapshot</span>
+              )}
+              {path && (
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() =>
+                    void navigator.clipboard.writeText(new URL(path, location.origin).href).then(
+                      () => setStatus('Share link copied.'),
+                      () => setStatus('Clipboard unavailable; copy the snapshot URL.')
+                    )
+                  }
+                >
+                  Copy link
+                </button>
+              )}
+              <button
+                className="button"
+                type="button"
+                disabled={busy}
+                onClick={() => void change(link)}
+              >
+                Revoke
+              </button>
+              <small className="muted">Expires {new Date(link.expiresAt).toLocaleString()}</small>
+            </div>
+          );
+        })}
         <p role="status" className="dispatch-status">
           {status}
         </p>

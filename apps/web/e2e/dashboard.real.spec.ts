@@ -151,8 +151,18 @@ for (const viewport of [
         const snapshot = await anonymous.text();
         expect(snapshot).toContain('[FIXTURE_TEST]');
         expect(snapshot).not.toContain(campaign.id);
-        await page.getByRole('button', { name: 'Revoke' }).click();
+        const shares = '/api/v1/dispatch/shares';
+        const { items } = await (await page.request.get(shares)).json();
+        expect(items).toEqual([
+          { id: expect.any(String), visibility: 'PUBLIC', expiresAt: expect.any(String) },
+        ]);
+        expect(JSON.stringify(items)).not.toContain(path);
+        expect(await (await request.get(shares)).json()).toEqual({ items: [] });
+        await page.reload();
+        await expect(page.getByText('public snapshot', { exact: true })).toBeVisible();
         await expect(link).toHaveCount(0);
+        await page.getByRole('button', { name: 'Revoke' }).click();
+        await expect(page.getByText('public snapshot', { exact: true })).toHaveCount(0);
         expect((await request.get(path)).status()).toBe(404);
         await page.goto('/?' + params);
       }

@@ -157,6 +157,15 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string, env = 
     if (resource === 'dispatch' && id === 'shares') {
       response.setHeader('Referrer-Policy', 'no-referrer');
       const owner = shareOwner(request.headers.cookie);
+      if (method === 'GET' && route.length === 2) {
+        const records = shares.list(owner, Date.now());
+        const items = records.map(({ id, visibility, expires }) => ({
+          id,
+          visibility,
+          expiresAt: new Date(expires).toISOString(),
+        }));
+        return json(response, { items });
+      }
       if (method === 'POST' && route.length === 2) {
         const { runId, visibility, hours } = record(await body(request, host));
         const privacy = reportPrivacySchema.safeParse(visibility);
@@ -178,6 +187,7 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string, env = 
         return json(
           response,
           {
+            id: result.id,
             path: `/api/v1/dispatch/shares/${result.token}`,
             expiresAt: new Date(result.expires).toISOString(),
           },
@@ -197,6 +207,18 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string, env = 
       if (method === 'POST' && route.length === 4 && collection && itemId === 'revoke') {
         await body(request, host);
         if (!shares.revoke(collection, owner)) throw new HttpError(404, 'Not found');
+        response.writeHead(204);
+        return response.end();
+      }
+      if (
+        method === 'POST' &&
+        route.length === 5 &&
+        collection === 'manage' &&
+        itemId &&
+        action === 'revoke'
+      ) {
+        await body(request, host);
+        if (!shares.revokeById(itemId, owner, Date.now())) throw new HttpError(404, 'Not found');
         response.writeHead(204);
         return response.end();
       }

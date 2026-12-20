@@ -41,7 +41,7 @@ The loopback callback is `/api/v1/dispatch/whatsapp-webhook`. Set `AFTERLIFE_DIS
 
 ## Local sharing, notifications, and voice
 
-Use Dispatch to create a 1-hour to 7-day snapshot from stored evidence. PRIVATE also requires the issuing browser's HttpOnly owner cookie; TEAM is a bearer link for the summary and next action; PUBLIC is a bearer link with only allowlisted aggregates and fixed labels. The issuing browser can revoke a link; invalid, expired and revoked links return 404. Links stay on the local API—there is no hosted sharing service or Team authentication. Keep snapshots and copied URLs within their intended audience.
+Use Dispatch to create a 1-hour to 7-day snapshot from stored evidence. PRIVATE also requires the issuing browser's HttpOnly owner cookie; TEAM is a bearer link for the summary and next action; PUBLIC is a bearer link with only allowlisted aggregates and fixed labels. Copy the URL when it is issued. Reopening Dispatch in the issuing browser lists visibility and expiry for all its active links and lets you revoke them, but it does not recover their URLs. Invalid, expired and revoked links return 404. Links stay on the local API—there is no hosted sharing service or Team authentication. Keep snapshots and copied URLs within their intended audience.
 
 Browser notifications are opt-in and appear for completed LIVE reports seen in Dispatch while it is open. The fallback is an in-app notice. Mobile browsers that require a service worker may use only the fallback. No background push is registered.
 
