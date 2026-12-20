@@ -29,15 +29,39 @@ import type {
   UniverseComparisonResponse,
 } from './api/contract';
 import { sample } from './sample';
-import { CampaignEvidence, Experiments, Incidents, Repairs } from './views/operations';
-import { Blackout, MorningReport } from './views/handovers';
-import { Dispatch } from './views/dispatch';
-import { Activity } from './views/activity';
-import { Campaigns } from './views/campaigns';
-import { Agents } from './views/agents';
-import { Integrations } from './views/integrations';
 import { Attention, NightSummary } from './views/overview';
 
+const Activity = lazy(() =>
+  import('./views/activity').then(({ Activity }) => ({ default: Activity }))
+);
+const Agents = lazy(() => import('./views/agents').then(({ Agents }) => ({ default: Agents })));
+const Blackout = lazy(() =>
+  import('./views/handovers').then(({ Blackout }) => ({ default: Blackout }))
+);
+const Campaigns = lazy(() =>
+  import('./views/campaigns').then(({ Campaigns }) => ({ default: Campaigns }))
+);
+const CampaignEvidence = lazy(() =>
+  import('./views/operations').then(({ CampaignEvidence }) => ({ default: CampaignEvidence }))
+);
+const Dispatch = lazy(() =>
+  import('./views/dispatch').then(({ Dispatch }) => ({ default: Dispatch }))
+);
+const Experiments = lazy(() =>
+  import('./views/operations').then(({ Experiments }) => ({ default: Experiments }))
+);
+const Incidents = lazy(() =>
+  import('./views/operations').then(({ Incidents }) => ({ default: Incidents }))
+);
+const Integrations = lazy(() =>
+  import('./views/integrations').then(({ Integrations }) => ({ default: Integrations }))
+);
+const MorningReport = lazy(() =>
+  import('./views/handovers').then(({ MorningReport }) => ({ default: MorningReport }))
+);
+const Repairs = lazy(() =>
+  import('./views/operations').then(({ Repairs }) => ({ default: Repairs }))
+);
 const AgentTopology = lazy(() => import('./views/topology'));
 const ReplayView = lazy(() =>
   import('./views/replay').then(({ ReplayView }) => ({ default: ReplayView }))
@@ -55,6 +79,7 @@ const CampaignSurvival = lazy(() =>
     default: CampaignSurvival,
   }))
 );
+const loadingView = <p role="status">Loading dashboard view…</p>;
 type Index = { health: Health; projects: Project[]; runs: Run[] };
 type Data = {
   run: Run;
@@ -810,14 +835,16 @@ function App() {
                   </Empty>
                 ) : (
                   <>
-                    <Activity
-                      key={run?.id}
-                      compact
-                      events={data.events}
-                      artifact={artifact}
-                      startedAt={run?.startedAt}
-                      initialId={eventId}
-                    />
+                    <Suspense fallback={<p role="status">Loading Execution Signal…</p>}>
+                      <Activity
+                        key={run?.id}
+                        compact
+                        events={data.events}
+                        artifact={artifact}
+                        startedAt={run?.startedAt}
+                        initialId={eventId}
+                      />
+                    </Suspense>
                     <Attention
                       incidents={data.incidents}
                       experiments={data.experiments}
@@ -849,10 +876,12 @@ function App() {
               </details>
             ) : null}
             {view === 'experiments' && (
-              <Experiments experiments={data?.experiments ?? []} link={link} />
+              <Suspense fallback={loadingView}>
+                <Experiments experiments={data?.experiments ?? []} link={link} />
+              </Suspense>
             )}
             {view === 'campaigns' && (
-              <>
+              <Suspense fallback={loadingView}>
                 <Campaigns
                   runs={isSample ? [sample.run] : (index?.runs ?? [])}
                   projects={isSample ? [sample.project] : (index?.projects ?? [])}
@@ -869,7 +898,7 @@ function App() {
                 {run && project && incidentId !== 'new' && (
                   <CampaignEvidence run={run} project={project} link={link} />
                 )}
-              </>
+              </Suspense>
             )}
             {view === 'events' && (
               <>
@@ -879,24 +908,28 @@ function App() {
                     <p>Inspect the retained evidence stream and export a sanitized event index.</p>
                   </div>
                 </header>
-                <Activity
-                  key={run?.id}
-                  events={data?.events ?? []}
-                  initialId={eventId ?? incidentId}
-                  artifact={artifact}
-                  startedAt={run?.startedAt}
-                />
+                <Suspense fallback={loadingView}>
+                  <Activity
+                    key={run?.id}
+                    events={data?.events ?? []}
+                    initialId={eventId ?? incidentId}
+                    artifact={artifact}
+                    startedAt={run?.startedAt}
+                  />
+                </Suspense>
               </>
             )}
             {(view === 'incidents' || view === 'incident') && (
-              <Incidents
-                incidents={data?.incidents ?? []}
-                link={link}
-                selectedId={incidentId}
-                artifact={artifact}
-                fullPage={view === 'incident'}
-                events={data?.events ?? []}
-              />
+              <Suspense fallback={loadingView}>
+                <Incidents
+                  incidents={data?.incidents ?? []}
+                  link={link}
+                  selectedId={incidentId}
+                  artifact={artifact}
+                  fullPage={view === 'incident'}
+                  events={data?.events ?? []}
+                />
+              </Suspense>
             )}
             {(view === 'repairs' || view === 'verification') && (
               <>
@@ -909,13 +942,15 @@ function App() {
                     />
                   </Suspense>
                 )}
-                <Repairs
-                  candidates={data?.candidates ?? []}
-                  selectedId={incidentId}
-                  link={link}
-                  artifact={artifact}
-                  readArtifact={readArtifact}
-                />
+                <Suspense fallback={loadingView}>
+                  <Repairs
+                    candidates={data?.candidates ?? []}
+                    selectedId={incidentId}
+                    link={link}
+                    artifact={artifact}
+                    readArtifact={readArtifact}
+                  />
+                </Suspense>
               </>
             )}
             {view === 'replay' && run && (
@@ -950,25 +985,29 @@ function App() {
                     />
                   </Suspense>
                 )}
-                <WorkerControl
-                  key={run?.id ?? 'none'}
-                  run={run}
-                  supervisor={data?.supervisor ?? null}
-                  receipts={data?.receipts ?? []}
-                  events={isSample ? [] : (data?.events ?? [])}
-                  allowed={!isSample && !!index?.health.localDemoEnabled}
-                  refresh={refresh}
-                />
+                <Suspense fallback={loadingView}>
+                  <WorkerControl
+                    key={run?.id ?? 'none'}
+                    run={run}
+                    supervisor={data?.supervisor ?? null}
+                    receipts={data?.receipts ?? []}
+                    events={isSample ? [] : (data?.events ?? [])}
+                    allowed={!isSample && !!index?.health.localDemoEnabled}
+                    refresh={refresh}
+                  />
+                </Suspense>
               </>
             )}
             {view === 'report' && (
-              <MorningReport
-                report={data?.report ?? null}
-                artifact={artifact}
-                source={mode}
-                events={data?.events ?? []}
-                link={link}
-              />
+              <Suspense fallback={loadingView}>
+                <MorningReport
+                  report={data?.report ?? null}
+                  artifact={artifact}
+                  source={mode}
+                  events={data?.events ?? []}
+                  link={link}
+                />
+              </Suspense>
             )}
             {view === 'topology' && (
               <Suspense fallback={<p role="status">Loading agent topology…</p>}>
@@ -984,21 +1023,29 @@ function App() {
                     recoveryLink={(runId) => link('blackout', undefined, runId)}
                   />
                 </Suspense>
-                <Agents
-                  run={run}
-                  supervisor={data?.supervisor ?? null}
-                  selectedId={incidentId}
-                  link={link}
-                />
+                <Suspense fallback={loadingView}>
+                  <Agents
+                    run={run}
+                    supervisor={data?.supervisor ?? null}
+                    selectedId={incidentId}
+                    link={link}
+                  />
+                </Suspense>
               </>
             )}
-            {view === 'integrations' && <Integrations run={run} sample={isSample} link={link} />}
+            {view === 'integrations' && (
+              <Suspense fallback={loadingView}>
+                <Integrations run={run} sample={isSample} link={link} />
+              </Suspense>
+            )}
             {view === 'dispatch' && (
-              <Dispatch
-                report={data?.report ?? null}
-                isSample={isSample}
-                mode={run?.mode ?? 'live'}
-              />
+              <Suspense fallback={loadingView}>
+                <Dispatch
+                  report={data?.report ?? null}
+                  isSample={isSample}
+                  mode={run?.mode ?? 'live'}
+                />
+              </Suspense>
             )}
             {view === 'settings' && (
               <>

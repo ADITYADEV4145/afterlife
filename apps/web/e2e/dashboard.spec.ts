@@ -3,6 +3,37 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sample } from '../src/sample';
 
+test('loads incident code on navigation and keeps the workspace available while it loads', async ({
+  page,
+}) => {
+  const incidentModule = '**/src/views/operations.tsx';
+  const requests: string[] = [];
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname));
+  await page.goto('/?sample=1&view=overview');
+  await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();
+  expect(requests).not.toContain('/src/views/operations.tsx');
+
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(incidentModule, async (route) => {
+    await ready;
+    await route.continue();
+  });
+  const incidents = page.getByRole('link', { name: 'Incidents', exact: true }).first();
+  try {
+    await incidents.click();
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Loading dashboard view' })
+    ).toBeVisible();
+    await expect(incidents).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('heading', { name: 'Incidents', exact: true })).toBeVisible();
+});
+
 test('glass theme follows the system and keeps evidence colors readable', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/?sample=1&view=experiments');
