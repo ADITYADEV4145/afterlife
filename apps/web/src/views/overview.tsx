@@ -56,11 +56,6 @@ export function NightSummary({ run, mode, sample }: { run: Run; mode: string; sa
         <strong>{sample ? 'Sample:' : briefingPrefix[run.mode]}</strong>{' '}
         {metrics.map(([value, label, missingLabel, definition], index) => (
           <span className="briefing-metric" key={label}>
-            {index > 0 && (
-              <span className="briefing-separator" aria-hidden="true">
-                ·
-              </span>
-            )}
             <MetricHint definition={definition}>
               {value == null ? (
                 `${missingLabel} not recorded`
@@ -70,6 +65,11 @@ export function NightSummary({ run, mode, sample }: { run: Run; mode: string; sa
                 </>
               )}
             </MetricHint>
+            {index < metrics.length - 1 && (
+              <span className="briefing-separator" aria-hidden="true">
+                ·
+              </span>
+            )}
           </span>
         ))}
       </p>

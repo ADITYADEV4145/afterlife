@@ -3,10 +3,153 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { AfterlifeStore } from '@afterlife/storage';
 import { describe, expect, it } from 'vitest';
 import { createDashboardApi } from '../../apps/api/src/server.js';
 
 describe('dashboard API with persisted worker evidence', () => {
+  it('serves an observed replacement lease and receipt from store records', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'afterlife-dashboard-receipts-'));
+    const dbPath = join(directory, 'afterlife.sqlite');
+    const store = new AfterlifeStore(dbPath);
+    const runId = 'recovered-fixture';
+    const projectId = 'receipt-project';
+    const evidence = {
+      schemaVersion: 1 as const,
+      createdAt: '2026-03-30T12:00:00.000Z',
+      correlationId: runId,
+      sourceRevision: 'fixture-revision',
+      configurationHash: 'a'.repeat(64),
+      evidenceReferences: [],
+    };
+    try {
+      store.saveProject({ ...evidence, id: projectId, name: 'Receipt project' });
+      store.saveRun({
+        ...evidence,
+        id: runId,
+        projectId,
+        status: 'created',
+        sequenceNumber: 0,
+        executionMode: 'fixture_test',
+        attemptNumber: 1,
+        metadata: {},
+      });
+      store.acquireWorkerLease({
+        runId,
+        ownerId: 'first-worker',
+        leaseDurationMs: 1000,
+        now: evidence.createdAt,
+      });
+      const resumedAt = '2026-03-30T12:00:02.000Z';
+      const replacement = store.acquireWorkerLease({
+        runId,
+        ownerId: 'replacement-worker',
+        leaseDurationMs: 1000,
+        now: resumedAt,
+      });
+      if (!replacement) throw new Error('Expected an expired lease to be replaced');
+      const receipt = store.createRecoveryReceipt({
+        id: 'persisted-receipt',
+        runId,
+        workflowKind: 'agent_review',
+        previousOwnerId: replacement.previousOwnerId,
+        previousFencingToken: replacement.previousFencingToken,
+        previousLeaseExpiresAt: replacement.previousLeaseExpiresAt,
+        newOwnerId: replacement.ownerId,
+        newFencingToken: replacement.fencingToken,
+        resumedFromCheckpointId: 'checkpoint-before-interruption',
+        completedStepsSkipped: ['atlas'],
+        stepsExecutedAfterResume: [],
+        resumedAt,
+        completedAt: null,
+        outcome: null,
+      });
+      const completedAt = '2026-03-30T12:00:02.500Z';
+      store.completeRecoveryReceipt(receipt.id, {
+        completedAt,
+        outcome: 'completed',
+        stepsExecutedAfterResume: ['chaos'],
+      });
+      for (const [sequenceNumber, eventType, payload] of [
+        [
+          0,
+          'worker.lease_acquired',
+          {
+            fencingToken: replacement.fencingToken,
+            previousFencingToken: replacement.previousFencingToken,
+            previousLeaseExpired: replacement.previousLeaseExpired,
+          },
+        ],
+        [1, 'worker.resume_started', { receiptId: receipt.id }],
+        [2, 'worker.recovery_receipt', { receiptId: receipt.id, outcome: 'completed' }],
+      ] as const) {
+        store.saveRunEvent({
+          ...evidence,
+          id: eventType,
+          createdAt: sequenceNumber === 2 ? completedAt : resumedAt,
+          runId,
+          sequenceNumber,
+          eventType,
+          payload,
+          executionMode: 'fixture_test',
+          attemptNumber: 2,
+        });
+      }
+      const api = createDashboardApi(dbPath, join(directory, 'artifacts'));
+      try {
+        api.server.listen(0, '127.0.0.1');
+        await once(api.server, 'listening');
+        const address = api.server.address();
+        if (!address || typeof address === 'string') throw new Error('Missing API address');
+        const read = async (endpoint: string) => {
+          const response = await fetch(
+            `http://127.0.0.1:${address.port}/api/v1/runs/${runId}/${endpoint}`
+          );
+          expect(response.status).toBe(200);
+          return response.json();
+        };
+        expect(await read('receipts')).toMatchObject({
+          items: [
+            {
+              id: receipt.id,
+              workflowKind: receipt.workflowKind,
+              previousWorkerId: receipt.previousOwnerId,
+              previousFencingToken: 1,
+              previousOwnerExpiresAt: receipt.previousLeaseExpiresAt,
+              newWorkerId: receipt.newOwnerId,
+              fencingToken: 2,
+              checkpoint: receipt.resumedFromCheckpointId,
+              skippedSteps: ['atlas'],
+              reexecutedSteps: ['chaos'],
+              resumedAt,
+              completedAt,
+              outcome: 'completed',
+              durationMs: 500,
+              duplicateEffects: null,
+            },
+          ],
+        });
+        expect(await read('supervisor')).toMatchObject({
+          enabled: false,
+          workerId: receipt.newOwnerId,
+          lease: { fencingToken: 2, previousFencingToken: 1, previousLeaseExpired: true },
+        });
+        expect(await read('events')).toMatchObject({
+          items: [
+            { kind: 'worker.lease_acquired' },
+            { kind: 'worker.resume_started', recoveryReceiptId: receipt.id },
+            { kind: 'worker.recovery_receipt', recoveryReceiptId: receipt.id },
+          ],
+        });
+      } finally {
+        await api.close();
+      }
+    } finally {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('serves a CLI checkout campaign and fixture repair, including replay and scoped artifacts', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'afterlife-dashboard-'));
     const dbPath = join(directory, 'afterlife.sqlite');

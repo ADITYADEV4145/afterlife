@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { listOf, runSchema, incidentSchema, candidateSchema } from '../src/api/contract';
+import {
+  listOf,
+  runSchema,
+  incidentSchema,
+  candidateSchema,
+  receiptSchema,
+} from '../src/api/contract';
 
 for (const viewport of [
   { width: 1440, height: 900 },
@@ -108,12 +114,62 @@ for (const viewport of [
       const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
       if (
         output &&
+        !(view === 'blackout' && process.env.AFTERLIFE_RECOVERED_RUN_ID) &&
         (view === 'overview' || view === 'blackout' || !process.env.AFTERLIFE_FOCUSED_SCREENSHOTS)
       )
         await page.screenshot({
           path: join(output, `${view}-${viewport.width}.png`),
           fullPage: true,
         });
+    }
+  });
+
+  test(`persisted worker recovery at ${viewport.width}px`, async ({ page, request }) => {
+    const runId = process.env.AFTERLIFE_RECOVERED_RUN_ID;
+    test.skip(!runId, 'Requires an interrupted and resumed worker fixture');
+    if (!runId) return;
+    const response = await request.get(`/api/v1/runs/${runId}/receipts`);
+    expect(response.ok()).toBe(true);
+    const { items } = listOf(receiptSchema).parse(await response.json());
+    const receipt = items.at(-1);
+    if (!receipt?.checkpoint)
+      throw new Error('Expected a persisted receipt with a resumed checkpoint');
+    expect(receipt).toMatchObject({
+      previousFencingToken: expect.any(Number),
+      fencingToken: expect.any(Number),
+      checkpoint: expect.any(String),
+      outcome: 'completed',
+    });
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+    await page.addInitScript(() => localStorage.setItem('afterlife-theme', 'dark'));
+    await page.goto('/?' + new URLSearchParams({ view: 'blackout', run: runId }));
+    await expect(page.getByRole('banner').getByText('TEST FIXTURE')).toBeVisible();
+    const stages = page.locator('.worker-stages');
+    await expect(stages).toContainText('Previous worker lease expired');
+    await expect(stages).toContainText('Worker resume started');
+    await expect(stages).toContainText('Recovery completed');
+    await expect(stages.locator('[data-stage="resumed"]')).toHaveCSS('animation-name', 'none');
+    const card = page.getByRole('article').filter({ hasText: receipt.id });
+    await expect(card).toContainText(`${receipt.previousFencingToken} → ${receipt.fencingToken}`);
+    await expect(card).toContainText(receipt.checkpoint);
+    expect(receipt.skippedSteps?.length).toBeGreaterThan(0);
+    expect(receipt.reexecutedSteps?.length).toBeGreaterThan(0);
+    for (const step of receipt.skippedSteps ?? [])
+      await expect(card.getByText(step, { exact: true })).toBeVisible();
+    for (const step of receipt.reexecutedSteps ?? [])
+      await expect(card.getByText(step, { exact: true })).toBeVisible();
+    const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
+    if (output) {
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({
+        path: join(output, `blackout-${viewport.width}.png`),
+        fullPage: true,
+        style: `
+          html, body, .shell { height: auto !important; min-height: 100vh; }
+          html, body, .shell, .workspace, .content { overflow: visible !important; }
+        `,
+      });
     }
   });
 }

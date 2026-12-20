@@ -1,4 +1,4 @@
-import type { Run as StoredRun, RunEvent as StoredEvent } from '@afterlife/domain';
+import type { RecoveryReceipt, Run as StoredRun, RunEvent as StoredEvent } from '@afterlife/domain';
 import type {
   AfterlifeStore,
   ExperimentFailureGroupRecord,
@@ -12,9 +12,11 @@ import {
   type Experiment,
   type Incident,
   type Replay,
+  type Receipt,
   type Report,
   type Run,
   type RunEvent,
+  type Supervisor,
 } from '@afterlife/dashboard-contract';
 
 export const record = (value: unknown): Record<string, unknown> =>
@@ -34,6 +36,39 @@ const label = (value: string) =>
 const sonarStatus = (value: unknown) => sonarStatusSchema.safeParse(value).data ?? 'unknown';
 const artifactId = (value: unknown) => string(value)?.replace(/^artifact:/, '');
 const reference = (value: unknown) => string(record(value).artifactId);
+const fencingToken = (value: unknown) =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
+function dashboardReceipt(entry: RecoveryReceipt): Receipt {
+  return {
+    id: entry.id,
+    runId: entry.runId,
+    previousWorkerId: entry.previousOwnerId,
+    newWorkerId: entry.newOwnerId,
+    previousFencingToken: entry.previousFencingToken,
+    fencingToken: entry.newFencingToken,
+    previousOwnerExpiresAt: entry.previousLeaseExpiresAt,
+    checkpoint: entry.resumedFromCheckpointId,
+    skippedSteps: entry.completedStepsSkipped,
+    reexecutedSteps: entry.stepsExecutedAfterResume,
+    workflowKind: entry.workflowKind,
+    resumedAt: entry.resumedAt,
+    completedAt: entry.completedAt,
+    outcome: entry.outcome,
+    durationMs: entry.completedAt
+      ? Date.parse(entry.completedAt) - Date.parse(entry.resumedAt)
+      : null,
+    workflowId: null,
+    duplicateEffects: null,
+    completedBefore: [],
+    reused: [],
+    newlyCompleted: [],
+    retried: [],
+    ambiguous: [],
+    interruptedAttempts: [],
+    reconciled: [],
+    remaining: [],
+  };
+}
 const invariantDetails = (fixtureId: string | undefined, id: string) => {
   const definition =
     fixtureId === CHECKOUT_CONTRACT.fixtureId
@@ -85,6 +120,10 @@ export class DashboardData {
   event(event: StoredEvent): RunEvent {
     const agent = agentId(event.agentId ?? '');
     const evidence = this.evidence(event.runId, event.evidenceReferences)[0];
+    const recoveryReceiptId =
+      event.eventType === 'worker.resume_started' || event.eventType === 'worker.recovery_receipt'
+        ? string(event.payload.receiptId)
+        : undefined;
     return {
       id: event.id,
       runId: event.runId,
@@ -94,7 +133,55 @@ export class DashboardData {
       title: label(event.eventType),
       ...(agent && { agent }),
       ...(event.operationId && { operationId: event.operationId }),
+      ...(recoveryReceiptId && { recoveryReceiptId }),
       ...(evidence && { evidence }),
+    };
+  }
+
+  receipts(run: StoredRun): Receipt[] {
+    return this.store.listRecoveryReceipts(run.id).map(dashboardReceipt);
+  }
+
+  supervisor(run: StoredRun): Supervisor {
+    const latestLease = this.store
+      .listRunEvents(run.id)
+      .filter((event) => event.eventType === 'worker.lease_acquired')
+      .at(-1);
+    const currentToken = fencingToken(latestLease?.payload.fencingToken);
+    const receipt = this.store
+      .listRecoveryReceipts(run.id)
+      .filter((entry) => currentToken === null || entry.newFencingToken === currentToken)
+      .at(-1);
+    const token = currentToken ?? receipt?.newFencingToken;
+    const acquiredAt = latestLease?.createdAt ?? receipt?.resumedAt;
+    const previousLeaseExpired = latestLease?.payload.previousLeaseExpired;
+    return {
+      enabled: false,
+      status: 'unavailable',
+      runId: run.id,
+      workerId: receipt?.newOwnerId ?? null,
+      ...(token &&
+        acquiredAt && {
+          lease: {
+            fencingToken: token,
+            previousFencingToken:
+              receipt?.previousFencingToken ??
+              fencingToken(latestLease?.payload.previousFencingToken),
+            previousLeaseExpiresAt: receipt?.previousLeaseExpiresAt ?? null,
+            previousOwnerId: receipt?.previousOwnerId ?? null,
+            previousLeaseExpired:
+              typeof previousLeaseExpired === 'boolean' ? previousLeaseExpired : null,
+            acquiredAt,
+          },
+        }),
+      operation: null,
+      checkpoint: this.store.getLatestCheckpoint(run.id)?.id ?? null,
+      completedOperations: this.store
+        .listExternalOperations(run.id)
+        .filter((entry) => entry.status === 'completed')
+        .map((entry) => entry.logicalKey),
+      artifactDigests: this.store.listArtifacts(run.id).map((entry) => entry.digestSha256),
+      workflowId: null,
     };
   }
 
@@ -536,14 +623,14 @@ export class DashboardData {
         'No fully verified candidates recorded'
       ),
       rejected: outcome(rejected, 'Rejected candidates', 'No candidate rejection recorded'),
-      recoveryReceipts: [],
+      recoveryReceipts: this.receipts(run),
       sonar: this.run(run).integrations.sonar,
       decisions: candidates
         .filter((entry) => entry.verdict === 'inconclusive')
         .map((entry) => entry.reason),
       evidence,
       limitations: [
-        'Derived from persisted campaign and repair evidence. Worker recovery receipts and deliveries are not recorded by this API.',
+        'Derived from persisted campaign, repair, and available worker recovery evidence. Deliveries are not reported by this API.',
       ],
     };
   }

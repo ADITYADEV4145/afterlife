@@ -29,22 +29,22 @@ export function Blackout({
   const enabled = canMutate && supervisor?.enabled && !!supervisor.workerId && !pending;
   const canRestore = enabled && ['interrupted', 'exited'].includes(supervisor.status);
   const canPullPlug = enabled && supervisor.status === 'running';
-  const interruptions = events.filter(
-    (event) => event.runId === run?.id && event.kind === 'worker.interrupted'
+  const latestReceipt = receipts
+    .filter((receipt) => receipt.resumedAt && receipt.runId === run?.id)
+    .at(-1);
+  const recoveryEvents = events.filter(
+    (event) =>
+      latestReceipt &&
+      event.runId === latestReceipt.runId &&
+      event.recoveryReceiptId === latestReceipt.id
   );
-  const interrupted = interruptions.reduce<RunEvent | undefined>(
-    (latest, event) => (!latest || event.sequence > latest.sequence ? event : latest),
-    undefined
-  );
-  const resumed =
-    interrupted &&
-    events.find(
-      (event) =>
-        event.runId === interrupted.runId &&
-        event.kind === 'worker.resumed' &&
-        event.sequence > interrupted.sequence &&
-        event.operationId === interrupted.operationId
-    );
+  const resumeEvent = recoveryEvents.find((event) => event.kind === 'worker.resume_started');
+  const completionEvent = recoveryEvents.find((event) => event.kind === 'worker.recovery_receipt');
+  const lease = supervisor?.lease;
+  const workerReceipt =
+    latestReceipt && (!lease || lease.fencingToken === latestReceipt.fencingToken)
+      ? latestReceipt
+      : undefined;
   const durations = receipts
     .flatMap((receipt) => (receipt.durationMs == null ? [] : [receipt.durationMs]))
     .sort((a, b) => a - b);
@@ -82,10 +82,41 @@ export function Blackout({
         <Panel title="Run">
           <code>{run?.id ?? 'Not recorded'}</code>
         </Panel>
-        <Panel title="Lease / fencing token">Not recorded</Panel>
+        <Panel title="Lease / fencing token">
+          {lease ? (
+            <>
+              <code>
+                {lease.previousFencingToken == null
+                  ? lease.fencingToken
+                  : `${lease.previousFencingToken} → ${lease.fencingToken}`}
+              </code>
+              {lease.previousOwnerId && (
+                <p>
+                  Previous owner: <code>{lease.previousOwnerId}</code>
+                </p>
+              )}
+              {lease.previousLeaseExpiresAt && (
+                <p>
+                  Previous expiry:{' '}
+                  <time dateTime={lease.previousLeaseExpiresAt}>
+                    {lease.previousLeaseExpiresAt}
+                  </time>
+                </p>
+              )}
+            </>
+          ) : (
+            'Not recorded'
+          )}
+        </Panel>
         <Panel title="Worker state">
           {supervisor?.status && supervisor.status !== 'unavailable' ? (
             <Status value={supervisor.status} />
+          ) : workerReceipt ? (
+            <p>
+              {workerReceipt.outcome
+                ? `Recovery ${workerReceipt.outcome}`
+                : 'Resume recorded · outcome not recorded'}
+            </p>
           ) : (
             'Not recorded'
           )}
@@ -113,28 +144,43 @@ export function Blackout({
       </section>
 
       <Panel title="Interruption → resume" className="blackout-sequence">
-        {interrupted ? (
+        {latestReceipt ? (
           <ol
-            key={`${interrupted.id}:${resumed?.id ?? ''}`}
+            key={latestReceipt.id}
             className="worker-stages"
-            data-sequence={resumed ? 'paired' : 'interrupted'}
+            data-sequence={latestReceipt.previousFencingToken != null ? 'paired' : 'resume-only'}
           >
-            <li data-stage="interrupted">
-              <Icon name="power" />
-              <span>Worker interrupted</span>
+            {latestReceipt.previousFencingToken != null && (
+              <li data-stage="interrupted">
+                <Icon name="power" />
+                <span>
+                  {workerReceipt && lease?.previousLeaseExpired === true
+                    ? 'Previous worker lease expired'
+                    : 'Previous worker lease replaced'}
+                </span>
+                {latestReceipt.previousOwnerExpiresAt && (
+                  <code>Lease expiry · {latestReceipt.previousOwnerExpiresAt}</code>
+                )}
+              </li>
+            )}
+            <li data-stage="resumed">
+              <Icon name="activity" />
+              <span>Worker resume started</span>
               <code>
-                #{interrupted.sequence} · {interrupted.timestamp}
+                {resumeEvent && `#${resumeEvent.sequence} · `}
+                {latestReceipt.resumedAt}
               </code>
             </li>
-            <li data-stage={resumed ? 'resumed' : 'waiting'}>
-              <Icon name="activity" />
-              <span>{resumed ? 'Worker resumed' : 'Resume not recorded'}</span>
-              {resumed && (
+            {latestReceipt.outcome && (
+              <li data-stage="completed" data-outcome={latestReceipt.outcome}>
+                <Icon name="activity" />
+                <span>Recovery {latestReceipt.outcome}</span>
                 <code>
-                  #{resumed.sequence} · {resumed.timestamp}
+                  {completionEvent && `#${completionEvent.sequence} · `}
+                  {latestReceipt.completedAt}
                 </code>
-              )}
-            </li>
+              </li>
+            )}
           </ol>
         ) : (
           <Empty title="No recorded worker interruption or resume sequence." />
@@ -242,6 +288,7 @@ export function Blackout({
                 <header>
                   <h3>Recovery receipt</h3>
                   <code>{receipt.id}</code>
+                  {receipt.outcome && <Status value={receipt.outcome} />}
                 </header>
                 <dl className="receipt-instruments">
                   <div>
@@ -277,7 +324,7 @@ export function Blackout({
                   {(
                     [
                       ['Skipped steps', receipt.skippedSteps],
-                      ['Re-executed steps', receipt.reexecutedSteps],
+                      ['Steps executed after resume', receipt.reexecutedSteps],
                     ] as const
                   ).map(([title, steps]) => (
                     <section key={title}>
@@ -298,7 +345,9 @@ export function Blackout({
                   <summary>Worker and operation evidence</summary>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-muted-foreground">
                     <div>Run: {receipt.runId}</div>
-                    <div>Workflow: {receipt.workflowId ?? 'Not recorded'}</div>
+                    <div>
+                      Workflow: {receipt.workflowKind ?? receipt.workflowId ?? 'Not recorded'}
+                    </div>
                     <div>Previous worker: {receipt.previousWorkerId ?? 'Not recorded'}</div>
                     <div>New worker: {receipt.newWorkerId ?? 'Not recorded'}</div>
                     <div>

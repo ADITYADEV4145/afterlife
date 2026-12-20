@@ -81,9 +81,9 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 
 - **`GET /api/v1/runs/:runId/supervisor`**
   - Retrieve supervisor status and controls.
-  - The dashboard only displays a worker interruption/resume sequence for explicit, ordered `worker.interrupted` and `worker.resumed` run events. The local API does not currently generate these events or expose the worker lease.
+  - The latest recorded `worker.lease_acquired` event and matching receipt provide historical lease details, not supervisor availability or process liveness.
 - **`GET /api/v1/runs/:runId/receipts`**
-  - Retrieve receipts with nullable measurements.
+  - Retrieve persisted worker recovery receipts. Replacement fencing tokens, checkpoint, steps skipped or executed after resume, and outcome come from the receipt. Resume and completion events reference the receipt. Lease expiry does not by itself identify what stopped the old worker.
 - **`GET /api/v1/runs/:runId/morning-report`**
   - Retrieve the morning report manifest (v1 canonical counts).
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**

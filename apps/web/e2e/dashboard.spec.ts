@@ -85,7 +85,7 @@ test('sample blackout cannot mutate; report exports its manifest', async ({ page
     'Authorize payment'
   );
   await expect(
-    receipt.getByRole('heading', { name: 'Re-executed steps' }).locator('..')
+    receipt.getByRole('heading', { name: 'Steps executed after resume' }).locator('..')
   ).toContainText('Reconcile order');
   if (process.env.AFTERLIFE_FOCUSED_SCREENSHOTS) {
     await page.evaluate(() => document.fonts.ready);
@@ -120,16 +120,21 @@ test('blackout stages an observed interruption and later resume, with a static r
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const receipt = { ...sample.receipts[0], resumedAt: sample.run.startedAt };
+  await page.route('**/receipts', (route) =>
+    route.fulfill({ json: { items: [receipt], nextCursor: null } })
+  );
   await page.route('**/events', (route) =>
     route.fulfill({
       json: {
-        items: ['worker.interrupted', 'worker.resumed'].map((kind, index) => ({
+        items: ['worker.lease_acquired', 'worker.resume_started'].map((kind, index) => ({
           id: `synthetic-worker-${index}`,
           runId: sample.run.id,
           timestamp: sample.run.startedAt,
           sequence: 20 + index,
           kind,
           title: kind,
+          recoveryReceiptId: receipt.id,
         })),
         nextCursor: null,
       },
