@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { sample } from '../../apps/web/src/sample.js';
 import { deliveryWindowOpen, DispatchOutbox } from '../../apps/api/src/dispatch-outbox.js';
 import { dispatchProvider } from '../../apps/api/src/dispatch-provider.js';
+import { dispatchDue } from '../../apps/api/src/dispatch-scheduler.js';
+import { createDashboardApi } from '../../apps/api/src/server.js';
 
 const sampleHandover = sample.report.handover!;
 const simulatedReport = { ...sampleHandover, source: 'LIVE' as const };
@@ -89,9 +93,144 @@ describe('durable Dispatch delivery', () => {
       true
     );
   });
+
+  it('schedules a morning digest once across both clock folds and excludes fixture reports', async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'));
+    const provider = providerWith(transport);
+    const outbox = new DispatchOutbox(':memory:');
+    try {
+      const completion = '2026-11-01T04:00:00Z';
+      const handover = {
+        ...simulatedReport,
+        completion,
+        generatedAt: completion,
+        campaignId: 'fixture-campaign',
+      };
+      const reports = [
+        { ...sample.report, handover },
+        {
+          ...sample.report,
+          handover: { ...handover, id: 'sample-only', source: 'SAMPLE' as const },
+        },
+      ];
+      const destination = {
+        id: scope.destinationId,
+        provider,
+        projectId: 'test-project',
+        since: Date.parse('2026-10-31T00:00:00Z'),
+        morning: '01:25',
+        window: { ...window, quietHours: { start: '23:00', end: '01:15' } },
+        privacy: 'PUBLIC',
+        purposes: ['morning'],
+      } as const;
+      expect(await dispatchDue(outbox, reports, destination, () => now - 600_000)).toEqual([]);
+      expect(await dispatchDue(outbox, reports, destination, () => now)).toEqual(['ACCEPTED']);
+      expect(await dispatchDue(outbox, reports, destination, () => now + 3_600_000)).toEqual([]);
+      expect(transport).toHaveBeenCalledTimes(1);
+    } finally {
+      outbox.close();
+    }
+  });
+
+  it('holds newly queued work for the same destination during a provider rate limit', async () => {
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '5' } }))
+      .mockResolvedValueOnce(new Response('ok'));
+    const provider = providerWith(transport);
+    const outbox = new DispatchOutbox(':memory:');
+    try {
+      const first = outbox.enqueue(simulatedReport, scope, provider, 'PUBLIC', now);
+      await outbox.process(first, scope.destinationId, provider, window, true, now);
+      const second = outbox.enqueue(
+        { ...simulatedReport, id: 'second' },
+        scope,
+        provider,
+        'PUBLIC',
+        now + 1
+      );
+      expect(
+        await outbox.process(second, scope.destinationId, provider, window, true, now + 100)
+      ).toMatchObject({ state: 'QUEUED', attempts: 0 });
+      expect(
+        await outbox.process(second, scope.destinationId, provider, window, true, now + 5000)
+      ).toMatchObject({ state: 'ACCEPTED', attempts: 1 });
+    } finally {
+      outbox.close();
+    }
+  });
 });
 
 describe('Dispatch provider contracts', () => {
+  it('authenticates WhatsApp callbacks over raw bytes and only promotes confirmed delivery', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'dispatch-callback-'));
+    const path = join(directory, 'outbox.sqlite');
+    const env = { AFTERLIFE_DISPATCH_WHATSAPP_APP_SECRET: 'fixture-app-secret' };
+    const api = createDashboardApi(path, directory, env);
+    const outbox = new DispatchOutbox(path);
+    api.server.listen(0, '127.0.0.1');
+    await once(api.server, 'listening');
+    try {
+      const address = api.server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing callback endpoint');
+      const url = `http://127.0.0.1:${address.port}/api/v1/dispatch/whatsapp-webhook`;
+      const receipt = 'wamid.fixture-callback';
+      const scope = {
+        destinationId: 'fixture-callback',
+        channel: 'whatsapp',
+        purpose: 'completion',
+      } as const;
+      async function postStatus(status: string, correlation?: string, tamper = false) {
+        const body = JSON.stringify({
+          object: 'whatsapp_business_account',
+          entry: [
+            {
+              changes: [
+                {
+                  field: 'messages',
+                  value: {
+                    statuses: [{ id: receipt, status, biz_opaque_callback_data: correlation }],
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        const signature =
+          'sha256=' +
+          createHmac('sha256', env.AFTERLIFE_DISPATCH_WHATSAPP_APP_SECRET)
+            .update(body)
+            .digest('hex');
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'X-Hub-Signature-256': signature },
+          body: tamper ? body + ' ' : body,
+        });
+      }
+      const provider = {
+        ...dispatchProvider({ channel: 'whatsapp' }),
+        capabilities: { sends: true, reconciles: false, fallback: 'copy' } as const,
+        async deliver(_text: string, correlation?: string) {
+          expect((await postStatus('delivered', correlation, true)).status).toBe(403);
+          expect(outbox.status(id)?.state).toBe('SENDING');
+          expect((await postStatus('sent', correlation)).status).toBe(200);
+          return { state: 'ACCEPTED', receipt } as const;
+        },
+      };
+      expect((await fetch(url, { method: 'POST', body: '{}' })).status).toBe(403);
+      const id = outbox.enqueue(simulatedReport, scope, provider, 'PUBLIC', now);
+      expect(
+        await outbox.process(id, scope.destinationId, provider, window, true, now)
+      ).toMatchObject({ state: 'ACCEPTED', receipt });
+      expect((await postStatus('delivered')).status).toBe(200);
+      expect((await postStatus('sent')).status).toBe(200);
+      expect(outbox.status(id)?.state).toBe('DELIVERED');
+    } finally {
+      outbox.close();
+      await api.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it('renders a Discord embed without notification mentions', async () => {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const provider = dispatchProvider(
@@ -110,7 +249,9 @@ describe('Dispatch provider contracts', () => {
   });
 
   it('uses the configured WhatsApp template rather than claiming a free-form send', async () => {
-    const transport = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'));
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('{"messages":[{"id":"wamid.fixture"}]}'));
     const provider = dispatchProvider(
       {
         channel: 'whatsapp',
@@ -122,7 +263,7 @@ describe('Dispatch provider contracts', () => {
       transport
     );
     const body = provider.preview(sampleHandover, 'PUBLIC');
-    expect(await provider.deliver(body)).toEqual({ state: 'ACCEPTED' });
+    expect(await provider.deliver(body)).toEqual({ state: 'ACCEPTED', receipt: 'wamid.fixture' });
     expect(String(transport.mock.calls[0]?.[0])).toBe(
       'https://graph.facebook.com/v23.0/123/messages'
     );

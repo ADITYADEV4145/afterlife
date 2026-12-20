@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import {
   candidateQualitySchema,
@@ -11,6 +12,8 @@ import {
   receiptSchema,
   replaySchema,
   reportSchema,
+  reportPrivacySchema,
+  voiceDurations,
   runEventSchema,
   runSchema,
   startRequestSchema,
@@ -18,6 +21,9 @@ import {
   workerRequestSchema,
 } from '@afterlife/dashboard-contract';
 import { DashboardData, record } from './projections.js';
+import { DispatchOutbox } from './dispatch-outbox.js';
+import { DispatchShares, shareOwner, shareOwnerCookie } from './dispatch-shares.js';
+import { elevenLabsProvider } from './dispatch-voice.js';
 
 class HttpError extends Error {
   constructor(
@@ -54,27 +60,39 @@ async function body(request: IncomingMessage, host: string) {
   if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json') {
     throw new HttpError(415, 'JSON required');
   }
+  const payload = await rawBody(request, 8192);
+  return parseJson(payload);
+}
+
+async function rawBody(request: IncomingMessage, maxBytes: number) {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const bytes = Buffer.from(chunk);
     length += bytes.length;
-    if (length > 8192) {
+    if (length > maxBytes) {
       request.resume();
       throw new HttpError(413, 'Request body too large');
     }
     chunks.push(bytes);
   }
+  return Buffer.concat(chunks);
+}
+
+function parseJson(payload: Buffer) {
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
+    return JSON.parse(payload.toString('utf8')) as unknown;
   } catch {
     throw new HttpError(400, 'Invalid JSON');
   }
 }
 
-export function createDashboardApi(dbPath: string, artifactsRoot: string) {
+export function createDashboardApi(dbPath: string, artifactsRoot: string, env = process.env) {
   const store = new AfterlifeStore(dbPath);
   const data = new DashboardData(store, new RunArtifactStore(store, artifactsRoot));
+  const outbox = new DispatchOutbox(dbPath);
+  const shares = new DispatchShares(dbPath);
+  const voice = elevenLabsProvider(env);
   const streams = new Set<ServerResponse>();
   const server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -94,7 +112,11 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
       }
     });
   });
-  server.on('close', () => store.close());
+  server.on('close', () => {
+    outbox.close();
+    shares.close();
+    store.close();
+  });
 
   async function dispatch(request: IncomingMessage, response: ServerResponse) {
     const host = request.headers.host ?? '';
@@ -113,6 +135,125 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
     const [resource, id, collection, itemId, action] = route;
     const method = request.method;
     const cursor = url.searchParams.get('cursor');
+    if (resource === 'dispatch' && id === 'voice' && route.length === 2) {
+      if (method === 'GET')
+        return json(response, { provider: 'ElevenLabs', status: voice.readiness });
+      if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
+      const { runId, visibility, seconds } = record(await body(request, host));
+      const privacy = reportPrivacySchema.safeParse(visibility);
+      const length = voiceDurations.find((entry) => entry === seconds);
+      if (typeof runId !== 'string' || !privacy.success || !length)
+        throw new HttpError(400, 'Invalid voice settings');
+      if (!voice.synthesize) throw new HttpError(503, 'Cloud voice is not configured');
+      const report = found(data.report(found(store.getRun(runId)))?.handover);
+      const output = await voice.synthesize(report, privacy.data, length).catch(() => null);
+      if (!output) throw new HttpError(502, 'Cloud voice unavailable; use device speech');
+      return json(response, {
+        transcript: output.transcript,
+        cached: output.cached,
+        audio: Buffer.from(output.audio).toString('base64'),
+      });
+    }
+    if (resource === 'dispatch' && id === 'shares') {
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      const owner = shareOwner(request.headers.cookie);
+      if (method === 'POST' && route.length === 2) {
+        const { runId, visibility, hours } = record(await body(request, host));
+        const privacy = reportPrivacySchema.safeParse(visibility);
+        if (
+          typeof runId !== 'string' ||
+          !privacy.success ||
+          typeof hours !== 'number' ||
+          !Number.isInteger(hours) ||
+          hours < 1 ||
+          hours > 168
+        )
+          throw new HttpError(400, 'Invalid share settings');
+        const report = found(data.report(found(store.getRun(runId)))?.handover);
+        const result = shares.create(report, privacy.data, hours * 3_600_000, owner, Date.now());
+        response.setHeader(
+          'Set-Cookie',
+          `${shareOwnerCookie}=${result.owner}; Path=/api/v1/dispatch/shares; HttpOnly; SameSite=Strict; Max-Age=604800`
+        );
+        return json(
+          response,
+          {
+            path: `/api/v1/dispatch/shares/${result.token}`,
+            expiresAt: new Date(result.expires).toISOString(),
+          },
+          201
+        );
+      }
+      if (method === 'GET' && route.length === 3 && collection) {
+        const shared = found(shares.read(collection, owner, Date.now()));
+        response.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        });
+        return response.end(
+          `${shared.visibility} · Expires ${new Date(Number(shared.expires)).toISOString()}\n\n${shared.report}\n`
+        );
+      }
+      if (method === 'POST' && route.length === 4 && collection && itemId === 'revoke') {
+        await body(request, host);
+        if (!shares.revoke(collection, owner)) throw new HttpError(404, 'Not found');
+        response.writeHead(204);
+        return response.end();
+      }
+      throw new HttpError(404, 'Not found');
+    }
+    if (resource === 'dispatch' && id === 'whatsapp-webhook' && route.length === 2) {
+      const secret = env.AFTERLIFE_DISPATCH_WHATSAPP_APP_SECRET;
+      if (!secret) throw new HttpError(404, 'Not found');
+      if (method === 'GET') {
+        const challenge = url.searchParams.get('hub.challenge');
+        const token = env.AFTERLIFE_DISPATCH_WHATSAPP_VERIFY_TOKEN;
+        const presented = Buffer.from(url.searchParams.get('hub.verify_token') ?? '');
+        if (
+          !token ||
+          presented.length !== Buffer.byteLength(token) ||
+          !timingSafeEqual(presented, Buffer.from(token)) ||
+          url.searchParams.get('hub.mode') !== 'subscribe' ||
+          !challenge ||
+          !/^\d{1,100}$/.test(challenge)
+        )
+          throw new HttpError(403, 'Invalid verification request');
+        response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return response.end(challenge);
+      }
+      if (method !== 'POST') throw new HttpError(405, 'Method not allowed');
+      const signature = request.headers['x-hub-signature-256'];
+      if (typeof signature !== 'string' || !/^sha256=[0-9a-f]{64}$/.test(signature))
+        throw new HttpError(403, 'Invalid callback signature');
+      const payload = await rawBody(request, 128 * 1024);
+      const expected = createHmac('sha256', secret).update(payload).digest();
+      if (!timingSafeEqual(expected, Buffer.from(signature.slice(7), 'hex')))
+        throw new HttpError(403, 'Invalid callback signature');
+      const notice = record(parseJson(payload));
+      const items = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
+      if (notice.object === 'whatsapp_business_account')
+        for (const entry of items(notice.entry))
+          for (const change of items(entry.changes)) {
+            if (change.field !== 'messages') continue;
+            for (const status of items(record(change.value).statuses)) {
+              if (
+                typeof status.id !== 'string' ||
+                !status.id ||
+                status.id.length > 512 ||
+                typeof status.status !== 'string'
+              )
+                continue;
+              const key = status.biz_opaque_callback_data;
+              outbox.whatsappStatus(
+                status.id,
+                typeof key === 'string' && /^[0-9a-f]{64}$/.test(key) ? key : undefined,
+                status.status,
+                Date.now()
+              );
+            }
+          }
+      return json(response, { received: true });
+    }
     if (method === 'POST' && resource === 'runs') {
       if (route.length === 1) {
         const input = startRequestSchema.safeParse(await body(request, host));

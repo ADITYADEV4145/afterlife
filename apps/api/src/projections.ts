@@ -566,7 +566,7 @@ export class DashboardData {
     });
   }
 
-  report(run: StoredRun): Report | null {
+  report(run: StoredRun, priorityInvariants: readonly string[] = []): Report | null {
     const sourceRun = this.store.getRun(string(run.metadata.sourceExperimentRunId) ?? run.id);
     const campaignRun = sourceRun?.executionMode === run.executionMode ? sourceRun : run;
     const canonicalCampaign = this.campaign(campaignRun);
@@ -605,7 +605,8 @@ export class DashboardData {
       campaignRun,
       canonicalCampaign,
       relatedRuns,
-      recoveryReceipts
+      recoveryReceipts,
+      priorityInvariants
     );
     return {
       version: 1,
@@ -669,7 +670,8 @@ export class DashboardData {
     run: StoredRun,
     campaign: ReturnType<DashboardData['campaign']>,
     relatedRuns: StoredRun[],
-    receipts: Receipt[]
+    receipts: Receipt[],
+    priorityInvariants: readonly string[]
   ): { handover: Handover; priorityIncidentDetails: Incident | undefined } {
     const ref = (
       kind: EvidenceReference['kind'],
@@ -732,9 +734,13 @@ export class DashboardData {
     const firstIncident = [...incidentGroups].sort(
       (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
     )[0];
-    const priorityIncident = unresolvedGroups?.sort(
+    const orderedUnresolved = unresolvedGroups?.sort(
       (a, b) => Date.parse(a.firstObservedAt) - Date.parse(b.firstObservedAt)
-    )[0];
+    );
+    const priorityIncident =
+      orderedUnresolved?.find(
+        (entry) => entry.invariantId != null && priorityInvariants.includes(entry.invariantId)
+      ) ?? orderedUnresolved?.[0];
     const outcome = classifyCampaign({
       failed: campaign?.status === 'failed' || run.status === 'failed',
       completed: campaign?.status === 'completed',

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { DispatchChannel, Handover, ReportPrivacy } from '@afterlife/dashboard-contract';
 import type { Attempt, DispatchProvider } from './dispatch-provider.js';
@@ -58,6 +59,10 @@ interface DeliveryRow {
   receipt: string | null;
 }
 
+function correlation(id: string) {
+  return createHash('sha256').update(id).digest('hex');
+}
+
 export class DispatchOutbox {
   private readonly db: DatabaseSync;
 
@@ -68,7 +73,16 @@ export class DispatchOutbox {
         id TEXT PRIMARY KEY, destination TEXT NOT NULL, channel TEXT NOT NULL,
         state TEXT NOT NULL, attempts INTEGER NOT NULL, availableAt INTEGER NOT NULL,
         updatedAt INTEGER NOT NULL, body TEXT NOT NULL, code TEXT, receipt TEXT
-      );`);
+      );
+      CREATE TABLE IF NOT EXISTS dispatch_correlations (
+        correlation TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE
+      );
+      CREATE TABLE IF NOT EXISTS dispatch_throttles (
+        destination TEXT NOT NULL, channel TEXT NOT NULL, until INTEGER NOT NULL,
+        PRIMARY KEY (destination, channel)
+      );
+      CREATE INDEX IF NOT EXISTS dispatch_due ON dispatch_outbox(destination, channel, state, availableAt);
+    `);
   }
 
   close() {
@@ -105,6 +119,43 @@ export class DispatchOutbox {
     return id;
   }
 
+  due(destination: string, channel: DispatchChannel, now: number) {
+    return this.db
+      .prepare(
+        `SELECT id FROM dispatch_outbox
+      WHERE destination = ? AND channel = ? AND (
+        (state = 'QUEUED' AND availableAt <= ?) OR
+        (state = 'SENDING' AND updatedAt <= ?)
+      ) ORDER BY availableAt, id`
+      )
+      .all(destination, channel, now, now - 60_000) as { id: string }[];
+  }
+
+  whatsappStatus(receipt: string, key: string | undefined, status: string, now: number) {
+    if (!['sent', 'delivered', 'read', 'failed'].includes(status)) return;
+    const state = status === 'sent' ? 'ACCEPTED' : status === 'failed' ? 'FAILED' : 'DELIVERED';
+    this.db
+      .prepare(
+        `UPDATE dispatch_outbox
+      SET state = ?, receipt = ?, updatedAt = ?, code = ?
+      WHERE channel = 'whatsapp' AND state IN ('SENDING','UNKNOWN','ACCEPTED','FAILED')
+        AND (receipt = ? OR (receipt IS NULL AND id =
+          (SELECT id FROM dispatch_correlations WHERE correlation = ?)))
+        AND (? = 'DELIVERED' OR state != 'FAILED')
+        AND (? != 'ACCEPTED' OR state != 'ACCEPTED')`
+      )
+      .run(
+        state,
+        receipt,
+        now,
+        state === 'FAILED' ? 'PROVIDER_DELIVERY_FAILED' : null,
+        receipt,
+        key ?? null,
+        state,
+        state
+      );
+  }
+
   status(id: string) {
     const entry = this.db
       .prepare(
@@ -118,6 +169,15 @@ export class DispatchOutbox {
     const backoff = result.state === 'FAILED' ? result.retryAfterMs : undefined;
     const retry = backoff !== undefined && entry.attempts < 3;
     const availableAt = retry ? now + Math.max(backoff, 1000 * 2 ** entry.attempts) : now;
+    if (backoff !== undefined && result.state === 'FAILED' && result.code === 'RATE_LIMITED') {
+      this.db
+        .prepare(
+          `INSERT INTO dispatch_throttles (destination, channel, until)
+        SELECT destination, channel, ? FROM dispatch_outbox WHERE id = ?
+        ON CONFLICT(destination, channel) DO UPDATE SET until = MAX(until, excluded.until)`
+        )
+        .run(now + Math.max(backoff, 1000 * 2 ** entry.attempts), id);
+    }
     this.db
       .prepare(
         `UPDATE dispatch_outbox SET state = ?, availableAt = ?, updatedAt = ?, code = ?, receipt = ?
@@ -169,11 +229,29 @@ export class DispatchOutbox {
     const claimed = this.db
       .prepare(
         `UPDATE dispatch_outbox SET state = 'SENDING', updatedAt = ?, attempts = attempts + 1
-      WHERE id = ? AND state = 'QUEUED' AND attempts = ? AND updatedAt = ?`
+      WHERE id = ? AND state = 'QUEUED' AND attempts = ? AND updatedAt = ? AND availableAt <= ?
+        AND NOT EXISTS (SELECT 1 FROM dispatch_throttles AS throttle
+          WHERE throttle.destination = ? AND throttle.channel = ? AND throttle.until > ?)
+        AND NOT EXISTS (SELECT 1 FROM dispatch_outbox AS active
+          WHERE active.destination = ? AND active.channel = ? AND active.state = 'SENDING')`
       )
-      .run(now, id, entry.attempts, entry.updatedAt);
+      .run(
+        now,
+        id,
+        entry.attempts,
+        entry.updatedAt,
+        now,
+        destinationId,
+        provider.channel,
+        now,
+        destinationId,
+        provider.channel
+      );
     if (claimed.changes === 1) {
-      const result = await provider.deliver(entry.body).catch((): Attempt => ({
+      const key = correlation(id);
+      if (provider.channel === 'whatsapp')
+        this.db.prepare('INSERT OR IGNORE INTO dispatch_correlations VALUES (?, ?)').run(key, id);
+      const result = await provider.deliver(entry.body, key).catch((): Attempt => ({
         state: 'UNKNOWN',
         code: 'TRANSPORT_OUTCOME_UNKNOWN',
       }));

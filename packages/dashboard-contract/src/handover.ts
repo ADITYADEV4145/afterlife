@@ -134,6 +134,33 @@ export function handoverText(report: Handover, privacy: ReportPrivacy) {
   ].join('\n');
 }
 
+export const voiceDurations = [15, 30, 60] as const;
+export type VoiceDuration = (typeof voiceDurations)[number];
+
+export function voiceScript(report: Handover, privacy: ReportPrivacy, duration: VoiceDuration) {
+  const data = report.measurements;
+  const fact = (label: string, value: Measurement) =>
+    value.value === null ? `${label} were not measured` : `${label}: ${value.value}`;
+  const base = [
+    `This is the Afterlife morning handover. Source: ${report.source.replaceAll('_', ' ')}. Outcome: ${report.outcome.replaceAll('_', ' ').toLowerCase()}.`,
+    `${fact('Scenarios', data.scenarios)}. ${fact('Unresolved incidents', data.unresolvedIncidents)}.`,
+  ];
+  if (duration === 15) return base.join(' ');
+  base.push(
+    `${fact('Repairs ready for review', data.acceptedRepairs)}. ${fact('Incidents', data.incidents)}.`,
+    privacy === 'PUBLIC' ? 'These figures summarize the recorded handover.' : report.nextAction
+  );
+  if (duration === 30) return base.join(' ');
+  base.push(
+    `${fact('Successful recoveries', data.successfulRecoveries)}. ${fact('Failed recoveries', data.failedRecoveries)}. ${fact('Repeated work items', data.repeatedWork)}.`,
+    'A candidate ready for review is not evidence of a merge or deployment. Unavailable figures should not be read as zero.',
+    ...(privacy === 'PUBLIC' ? [] : [`Recorded quality gate status: ${report.sonar}.`]),
+    ...(privacy === 'PRIVATE' && report.repository ? [`Repository: ${report.repository}.`] : []),
+    'Review the source records before making changes. This concludes the morning handover.'
+  );
+  return base.join(' ');
+}
+
 export function reportSource(
   mode: 'live' | 'fixture_test' | 'recorded_replay',
   sample = false

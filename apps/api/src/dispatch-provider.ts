@@ -5,6 +5,7 @@ import {
   type DispatchChannel,
   type Handover,
   type ReportPrivacy,
+  type VoiceDuration,
 } from '@afterlife/dashboard-contract';
 
 export type ChannelState =
@@ -29,13 +30,28 @@ export interface DispatchProvider {
   readiness: ChannelState;
   capabilities: { sends: boolean; reconciles: boolean; fallback: 'copy' | 'download' };
   preview(report: Handover, privacy: ReportPrivacy): string;
-  deliver(text: string): Promise<Attempt>;
+  deliver(text: string, correlation?: string): Promise<Attempt>;
   reconcile(): Promise<Attempt | null>;
+  synthesize?(
+    report: Handover,
+    privacy: ReportPrivacy,
+    duration: VoiceDuration
+  ): Promise<{
+    transcript: string;
+    audio: Uint8Array;
+    cached: boolean;
+  }>;
 }
 
 type Configuration =
-  | { channel: 'slack' | 'discord'; webhook?: string }
-  | { channel: 'whatsapp'; token?: string; phoneId?: string; recipient?: string; template?: string }
+  | { channel: 'slack' | 'discord'; webhook?: string | undefined }
+  | {
+      channel: 'whatsapp';
+      token?: string | undefined;
+      phoneId?: string | undefined;
+      recipient?: string | undefined;
+      template?: string | undefined;
+    }
   | {
       channel: 'email';
       transport?: (message: { subject: string; text: string }) => Promise<Attempt>;
@@ -71,7 +87,8 @@ async function post(
   fetchImpl: typeof fetch,
   url: URL,
   payload: object,
-  token?: string
+  token?: string,
+  expectsReceipt = false
 ): Promise<Attempt> {
   try {
     const response = await fetchImpl(url, {
@@ -84,7 +101,14 @@ async function post(
       },
       body: JSON.stringify(payload),
     });
-    if (response.ok) return { state: 'ACCEPTED' };
+    if (response.ok) {
+      if (!expectsReceipt) return { state: 'ACCEPTED' };
+      const result = (await response.json()) as { messages?: { id?: unknown }[] };
+      const receipt = result.messages?.[0]?.id;
+      return typeof receipt === 'string' && receipt.length <= 512
+        ? { state: 'ACCEPTED', receipt }
+        : { state: 'UNKNOWN', code: 'PROVIDER_RECEIPT_MISSING' };
+    }
     if (response.status === 429) {
       const retry = response.headers.get('retry-after');
       const delay =
@@ -128,7 +152,7 @@ export function dispatchProvider(config: Configuration, fetchImpl = fetch): Disp
       /^[a-z0-9_]+$/.test(template)
     ) {
       const url = new URL(`https://graph.facebook.com/v23.0/${phoneId}/messages`);
-      send = (text) =>
+      send = (text, correlation) =>
         post(
           fetchImpl,
           url,
@@ -136,6 +160,7 @@ export function dispatchProvider(config: Configuration, fetchImpl = fetch): Disp
             messaging_product: 'whatsapp',
             to: recipient.replace(/^\+/, ''),
             type: 'template',
+            ...(correlation && { biz_opaque_callback_data: correlation }),
             template: {
               name: template,
               language: { code: 'en_US' },
@@ -147,7 +172,8 @@ export function dispatchProvider(config: Configuration, fetchImpl = fetch): Disp
               ],
             },
           },
-          token
+          token,
+          true
         );
     }
   } else if (config.channel === 'email' && config.transport) {

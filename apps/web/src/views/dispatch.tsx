@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement, useState } from 'react';
 import {
   channelMessage,
   chatMessagePayload,
@@ -17,6 +17,8 @@ import {
 } from '../dispatch-artifacts';
 import { Empty, Panel } from '../ui';
 import type { DispatchProps } from '../api/dispatch';
+import { DispatchShares } from './dispatch-share';
+import { BrowserNotifications, useReportNotification, VoiceBriefing } from './dispatch-local';
 
 const channels = [
   {
@@ -53,13 +55,13 @@ const channels = [
     id: 'browser',
     name: 'Browser notifications',
     state: 'PREVIEW_ONLY',
-    detail: 'Only the local preview is available.',
+    detail: 'Opt in to local device notifications or use the in-app fallback.',
   },
   {
     id: 'voice',
     name: 'Voice briefing',
     state: 'PREVIEW_ONLY',
-    detail: 'Playback uses an installed device voice, when available.',
+    detail: 'Use local device speech or explicitly generate cloud audio when configured.',
   },
   {
     id: 'image',
@@ -109,7 +111,7 @@ function savedPreferences(): Preferences {
   }
 }
 
-export function Dispatch({ report }: DispatchProps) {
+export function Dispatch({ report, isSample }: DispatchProps) {
   if (!report?.handover) {
     return (
       <Empty
@@ -118,16 +120,32 @@ export function Dispatch({ report }: DispatchProps) {
       />
     );
   }
-  return <DispatchWorkspace key={report.handover.id} report={report.handover} />;
+  return (
+    <DispatchWorkspace
+      key={report.runId}
+      report={report.handover}
+      runId={report.runId}
+      isSample={isSample}
+    />
+  );
 }
 
-function DispatchWorkspace({ report }: { report: Handover }) {
+function DispatchWorkspace({
+  report,
+  runId,
+  isSample,
+}: {
+  report: Handover;
+  runId: string;
+  isSample: boolean;
+}) {
   const [channelIndex, setChannelIndex] = useState(0);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [layout, setLayout] = useState<ArtifactLayout>('Social');
   const [preferences, setPreferences] = useState(savedPreferences);
   const [status, setStatus] = useState('');
   const [showPayload, setShowPayload] = useState(false);
+  useReportNotification(report, setStatus);
   const channel = channels[channelIndex] ?? channels[0];
   const privacy = channel.name === 'Report images' ? 'PUBLIC' : preferences.privacy;
   const message = channelMessage(channel.id, handoverText(report, privacy));
@@ -135,8 +153,6 @@ function DispatchWorkspace({ report }: { report: Handover }) {
     channel.id === 'slack' || channel.id === 'discord'
       ? chatMessagePayload(channel.id, message)
       : { channel: channel.id, message };
-
-  useEffect(() => () => window.speechSynthesis?.cancel(), []);
 
   function updatePreferences(next: Preferences) {
     setPreferences(next);
@@ -177,23 +193,6 @@ function DispatchWorkspace({ report }: { report: Handover }) {
     } catch {
       setStatus('Could not render the email. Try copying the preview instead.');
     }
-  }
-
-  function play() {
-    const speech = window.speechSynthesis;
-    const voice = speech
-      ?.getVoices()
-      .find((entry) => entry.localService && entry.lang.startsWith('en'));
-    if (!speech || !voice) {
-      setStatus('No local English speech voice is available. The briefing can be read or copied.');
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(message);
-    utterance.voice = voice;
-    utterance.onerror = () => setStatus('The device could not play this briefing.');
-    speech.cancel();
-    speech.speak(utterance);
-    setStatus('Playing on this device.');
   }
 
   return (
@@ -384,21 +383,17 @@ function DispatchWorkspace({ report }: { report: Handover }) {
                 >
                   Run send test (preview only)
                 </button>
-                {channel.name === 'Voice briefing' && (
-                  <>
-                    <button className="button" type="button" onClick={play}>
-                      Play briefing
-                    </button>
-                    <button
-                      className="button"
-                      type="button"
-                      onClick={() => window.speechSynthesis?.cancel()}
-                    >
-                      Stop
-                    </button>
-                  </>
-                )}
+                {channel.id === 'browser' && <BrowserNotifications onStatus={setStatus} />}
               </div>
+              {channel.id === 'voice' && (
+                <VoiceBriefing
+                  report={report}
+                  privacy={privacy}
+                  runId={runId}
+                  isSample={isSample}
+                  onStatus={setStatus}
+                />
+              )}
               <div id="dispatch-test-payload" hidden={!showPayload} className="dispatch-device">
                 <pre>{JSON.stringify(previewPayload, null, 2)}</pre>
               </div>
@@ -410,6 +405,7 @@ function DispatchWorkspace({ report }: { report: Handover }) {
               </p>
             </div>
           </Panel>
+          <DispatchShares report={report} runId={runId} isSample={isSample} />
           <Panel title="Public Redacted Digest" label="ATTACHMENT PREVIEW">
             <div className="dispatch-form">
               <p className="muted">

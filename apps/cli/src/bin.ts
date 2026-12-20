@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { runConfiguredDispatch } from '@afterlife/api/dispatch';
 import {
   executionModeSchema,
   compareCodeUnits,
@@ -55,6 +56,7 @@ const COMMANDS = [
   'evidence',
   'repair',
   'notify',
+  'dispatch run-due',
 ] as const;
 
 function optionValue(args: readonly string[], name: string): string | undefined {
@@ -739,6 +741,10 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
   }
 
   mkdirSync(dirname(dbPath), { recursive: true });
+  if (command === 'dispatch' && args[0] === 'run-due') {
+    writeOutput(await runConfiguredDispatch(dbPath, artifactsPath(dbPath)), json);
+    return;
+  }
   const store = new AfterlifeStore(dbPath);
   try {
     if (command === 'init') {

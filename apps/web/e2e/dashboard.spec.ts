@@ -283,6 +283,26 @@ test('sample Dispatch downloads only redacted aggregates for the public card', a
   expect(html).toContain('SAMPLE FIXTURE');
 });
 
+test('Dispatch uses an in-app notification without opting in, and offers a local voice transcript', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'Notification', { value: undefined, configurable: true });
+  });
+  await page.goto('/?sample=1&view=dispatch');
+  const channel = page.getByRole('combobox', { name: 'Channel', exact: true });
+  await channel.selectOption('Browser notifications');
+  await page.getByRole('button', { name: 'Enable browser notifications' }).click();
+  await expect(page.getByText(/Browser permission unavailable/)).toBeVisible();
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(page.getByText(/In-app notification:/)).toBeVisible();
+  await channel.selectOption('Voice briefing');
+  await page.getByRole('combobox', { name: 'Briefing length', exact: true }).selectOption('60');
+  await expect(page.getByText(/This concludes the morning handover/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Generate cloud audio' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create share link' })).toBeDisabled();
+});
+
 test('contract server drives fixture mode, recorded replay, and read-only settings', async ({
   page,
 }) => {
