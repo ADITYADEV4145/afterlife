@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import evidence from '../../checkout-evidence.json';
 import { fitStage, repairSplit, storyDistance, storyFrame, storyStops } from './night-shift-motion';
 import './night-shift-stage.css';
@@ -126,11 +126,39 @@ export function NightShiftStage({
       wake();
     }
 
+    function jump(event: MouseEvent) {
+      if (
+        !box ||
+        !media.matches ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const anchor = event.target instanceof Element && event.target.closest('a[href^="#"]');
+      if (!anchor) return;
+      const hash = anchor.getAttribute('href');
+      const key = hash?.slice(1) ?? '';
+      if ((!box.contains(anchor) && key !== 'demo') || !Object.hasOwn(targets, key)) return;
+      const target = key as Target;
+      event.preventDefault();
+      box.scrollIntoView({ block: 'start', behavior: 'instant' });
+      if (window.location.hash !== hash) history.pushState(null, '', hash);
+      box.scrollTo({
+        top: storyStops[targets[target]] * maxScroll(),
+        behavior: still ? 'instant' : 'smooth',
+      });
+    }
+
     const observer = new ResizeObserver(fit);
     observer.observe(box);
     box.addEventListener('scroll', wake, { passive: true });
     media.addEventListener('change', fit);
     window.addEventListener('hashchange', followHash);
+    document.addEventListener('click', jump);
     fit();
     followHash();
     return () => {
@@ -139,29 +167,9 @@ export function NightShiftStage({
       box.removeEventListener('scroll', wake);
       media.removeEventListener('change', fit);
       window.removeEventListener('hashchange', followHash);
+      document.removeEventListener('click', jump);
     };
   }, []);
-
-  function jump(event: MouseEvent<HTMLAnchorElement>, target: Target) {
-    const box = scroller.current;
-    if (
-      !box ||
-      !matchMedia(fixedStage).matches ||
-      event.button !== 0 ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
-    event.preventDefault();
-    box.scrollIntoView({ block: 'start', behavior: 'instant' });
-    if (window.location.hash !== `#${target}`) history.pushState(null, '', `#${target}`);
-    box.scrollTo({
-      top: storyStops[targets[target]] * (box.scrollHeight - box.clientHeight),
-      behavior: navigator.webdriver ? 'instant' : 'smooth',
-    });
-  }
 
   const { t, s } = frame;
   const motion = storyFrame(t, s);
@@ -183,17 +191,12 @@ export function NightShiftStage({
             style={motion.nav}
             data-visible={motion.nav.opacity > 0}
           >
-            <a
-              className="shift-brand"
-              href="#main"
-              onClick={(event) => jump(event, 'main')}
-              style={motion.brand}
-            >
+            <a className="shift-brand" href="#main" style={motion.brand}>
               <Mark /> AFTERLIFE
             </a>
             <div className="shift-pill">
               {links.map(({ key, label }) => (
-                <a key={key} href={`#${key}`} onClick={(event) => jump(event, key)}>
+                <a key={key} href={`#${key}`}>
                   {label}
                 </a>
               ))}
@@ -225,17 +228,13 @@ export function NightShiftStage({
                   An autonomous reliability engineer that discovers failures, prepares repairs and
                   verifies recovery while you sleep.
                 </p>
-                <a className="shift-button" href="#demo" onClick={(event) => jump(event, 'demo')}>
+                <a className="shift-button" href="#demo">
                   Try the demo ↘
                 </a>
                 <a className="shift-button secondary" href={repo}>
                   View on GitHub ↗
                 </a>
-                <a
-                  className="shift-report-link"
-                  href="#morning-preview"
-                  onClick={(event) => jump(event, 'morning-preview')}
-                >
+                <a className="shift-report-link" href="#morning-preview">
                   Read a morning report →
                 </a>
               </div>
@@ -282,7 +281,6 @@ export function NightShiftStage({
                 <a
                   key={key}
                   href={`#${target}`}
-                  onClick={(event) => jump(event, target)}
                   aria-current={s >= 0.42 && active === key ? 'step' : undefined}
                 >
                   <strong>{label}</strong>
