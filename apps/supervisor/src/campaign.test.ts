@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   applyKillAllAgentsCommand,
   listSignalableCampaignWorkers,
+  modelRequestsUsed,
   recordSupervisorLeaseRevocation,
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
@@ -351,5 +352,142 @@ describe('kill_all_agents command handling', () => {
       status: 'rejected',
       resultJson: { reason: 'recovery_in_progress' },
     });
+  });
+});
+
+describe('campaign model request budgeting', () => {
+  let store: AfterlifeStore | null = null;
+
+  afterEach(() => {
+    store?.close();
+    store = null;
+  });
+
+  function setupLiveCampaign() {
+    store = new AfterlifeStore(':memory:');
+    const now = new Date().toISOString();
+    const configurationHash = createHash('sha256').update('live-model-budget').digest('hex');
+    const projectId = randomUUID();
+    store.saveProject({
+      id: projectId,
+      schemaVersion: 1,
+      createdAt: now,
+      correlationId: 'live-model-budget',
+      name: 'Live model budget',
+      sourceRevision: 'fixture',
+      configurationHash,
+      evidenceReferences: [],
+    });
+    const runId = randomUUID();
+    store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: now,
+      correlationId: runId,
+      projectId,
+      status: 'running',
+      executionMode: 'live',
+      sequenceNumber: 0,
+      sourceRevision: 'fixture',
+      configurationHash,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+    const config = campaignConfigSchema.parse({
+      durationMs: 60_000,
+      cycleIntervalMs: 1000,
+      roles: ['agent_review'],
+      mode: 'live',
+      seed: 7,
+      maxInterruptions: 2,
+      minInterruptionIntervalMs: 0,
+      interruptProbability: 0,
+      interruptDelayRangeMs: [0, 0],
+      maxRecoveryAttempts: 2,
+      recoveryTimeoutMs: 5000,
+      maxModelRequests: 3,
+    });
+    const campaignId = randomUUID();
+    store.createSupervisedCampaign({
+      id: campaignId,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      executionMode: 'live',
+      configJson: config,
+      configDigest: createHash('sha256').update(JSON.stringify(config)).digest('hex'),
+      supervisorOwnerId: 'live-budget-owner',
+      supervisorFencingToken: 1,
+      startedAt: now,
+      endedAt: null,
+      endReason: null,
+    });
+    const worker: CampaignWorkerRecord = {
+      id: randomUUID(),
+      campaignId,
+      runId,
+      role: 'agent_review',
+      expectedRunMode: 'live',
+      scheduleEvidence: {},
+      phase: 'start',
+      pid: 2200,
+      processStartTicks: '2200',
+      startedAt: now,
+      endedAt: null,
+      exitCode: null,
+      exitSignal: null,
+      terminatedBySupervisor: false,
+    };
+    store.registerCampaignWorker({
+      campaignId,
+      ownerId: 'live-budget-owner',
+      fencingToken: 1,
+      worker,
+    });
+    return { campaignId, runId, configurationHash };
+  }
+
+  function addTirionOperation(
+    runId: string,
+    configurationHash: string,
+    logicalKey: string,
+    payload: Record<string, unknown>
+  ) {
+    store!.beginExternalOperation({
+      id: randomUUID(),
+      schemaVersion: 1,
+      createdAt: new Date().toISOString(),
+      correlationId: runId,
+      runId,
+      logicalKey,
+      serviceName: 'tirion',
+      operationName: 'repair_candidate_generation',
+      status: 'planned',
+      attemptNumber: 1,
+      executionMode: 'live',
+      payload,
+      evidenceReferences: [],
+      sourceRevision: 'fixture',
+      configurationHash,
+    });
+  }
+
+  it('counts live Tirion model steps toward the campaign limit without agent invocations', () => {
+    const { campaignId, runId, configurationHash } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:regression', { model_steps: 2 });
+    addTirionOperation(runId, configurationHash, 'tirion:candidate', {
+      tirionResult: { modelRequests: 1 },
+    });
+
+    expect(store!.listAgentInvocations(runId)).toHaveLength(0);
+    expect(modelRequestsUsed(store!, campaignId)).toBe(3);
+  });
+
+  it('charges one request for a live Tirion operation without recorded model steps', () => {
+    const { campaignId, runId, configurationHash } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:unreported-count', {});
+
+    expect(modelRequestsUsed(store!, campaignId)).toBe(1);
   });
 });

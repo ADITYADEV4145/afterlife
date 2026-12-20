@@ -861,7 +861,21 @@ function chooseRole(
   return { role: null, nextRoleIndex };
 }
 
-function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
+function tirionModelRequestsUsed(payload: Record<string, unknown>): number {
+  const tirionResult = payload.tirionResult;
+  const tirionResultRecord =
+    tirionResult !== null && typeof tirionResult === 'object' && !Array.isArray(tirionResult)
+      ? (tirionResult as Record<string, unknown>)
+      : undefined;
+  const modelSteps =
+    payload.model_steps ?? tirionResultRecord?.model_steps ?? tirionResultRecord?.modelRequests;
+  if (Array.isArray(modelSteps)) return modelSteps.length;
+  return typeof modelSteps === 'number' && Number.isInteger(modelSteps) && modelSteps >= 0
+    ? modelSteps
+    : 1;
+}
+
+export function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
   const bundle = store.listCampaignEvidence(campaignId);
   const runIds = new Set(
     (bundle?.workers ?? [])
@@ -872,7 +886,13 @@ function modelRequestsUsed(store: AfterlifeStore, campaignId: string): number {
     (total, runId) =>
       total +
       store.listAgentInvocations(runId).filter((invocation) => invocation.executionMode === 'live')
-        .length,
+        .length +
+      store
+        .listExternalOperations(runId)
+        .filter((operation) => operation.serviceName === 'tirion' && operation.executionMode === 'live')
+        .reduce((operationTotal, operation) => {
+          return operationTotal + tirionModelRequestsUsed(operation.payload);
+        }, 0),
     0
   );
 }
