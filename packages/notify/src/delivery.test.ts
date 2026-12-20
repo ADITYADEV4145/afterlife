@@ -283,7 +283,7 @@ describe('notification delivery adapters', () => {
         store,
         runId,
         channels: [email],
-        env: { SMTP_URL: 'smtp://user:password@smtp.example.test' },
+        env: { SMTP_URL: 'smtps://user:password@smtp.example.test:465' },
         emailTransportFactory: () => ({
           sendMail: async (message) => {
             messages.push(message);
@@ -314,7 +314,7 @@ describe('notification delivery adapters', () => {
         store,
         runId,
         channels: [email],
-        env: { SMTP_URL: 'https://username:password@smtp.example.test' },
+        env: { SMTP_URL: 'smtp://username:password@smtp.example.test' },
         now: () => timestamp,
       });
 

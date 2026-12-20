@@ -51,6 +51,9 @@ webhooks; WhatsApp uses Twilio's HTTPS REST endpoint; SMTP uses Nodemailer. iMes
 `osascript` with an argument array, `shell: false`, and a trusted child `PATH`; it is unavailable
 outside macOS.
 
+Email supports implicit TLS only. Set `SMTP_URL` to an `smtps://` URL on port 465, for example
+`smtps://user%40gmail.com:app-password@smtp.gmail.com:465`; `smtp://` URLs are rejected.
+
 ## Delivery safety
 
 Delivery rows are keyed by `(runId, channelId, reportDigest)` and durably transition from `sending`

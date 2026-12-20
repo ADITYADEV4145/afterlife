@@ -9,18 +9,12 @@ describe('SMTP transport options', () => {
       host: 'smtp.example.test',
       port: 465,
       secure: true,
-      requireTLS: false,
       auth: { user: 'user@example.test', pass: 'secret:pass' },
     });
   });
 
-  it('requires TLS for smtp URLs and omits empty authentication', () => {
-    expect(smtpTransportOptions('smtp://smtp.example.test:2525')).toEqual({
-      host: 'smtp.example.test',
-      port: 2525,
-      secure: false,
-      requireTLS: true,
-    });
+  it('rejects smtp URLs that do not use implicit TLS', () => {
+    expect(() => smtpTransportOptions('smtp://smtp.example.test:2525')).toThrow('smtp_url_invalid');
   });
 
   it.each(['https://smtp.example.test', 'imap://smtp.example.test', 'not-a-url'])(

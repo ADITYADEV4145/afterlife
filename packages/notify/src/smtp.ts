@@ -9,16 +9,14 @@ export function smtpTransportOptions(smtpUrl: string) {
   } catch {
     throw new Error('smtp_url_invalid');
   }
-  const secure = parsed.protocol === 'smtps:';
-  if ((!secure && parsed.protocol !== 'smtp:') || parsed.hostname.length === 0) {
+  if (parsed.protocol !== 'smtps:' || parsed.hostname.length === 0) {
     throw new Error('smtp_url_invalid');
   }
-  const port = parsed.port.length === 0 ? (secure ? 465 : 587) : Number(parsed.port);
+  const port = parsed.port.length === 0 ? 465 : Number(parsed.port);
   return {
     host: parsed.hostname,
     port,
-    secure,
-    requireTLS: !secure,
+    secure: true as const,
     ...(username.length === 0 && password.length === 0
       ? {}
       : { auth: { user: username, pass: password } }),
