@@ -115,6 +115,7 @@ describe('AfterlifeStore & Migration Core', () => {
       { version: 3, name: 'systematic_checkout_experiment_journal' },
       { version: 4, name: 'durable_autonomous_repair_workflows' },
       { version: 5, name: 'durable_report_notification_deliveries' },
+      { version: 6, name: 'durable_worker_recovery_receipts' },
     ]);
     store2.close();
 
@@ -699,7 +700,13 @@ describe('AfterlifeStore & Migration Core', () => {
       leaseDurationMs: 1_000,
       now: start,
     });
-    expect(first?.fencingToken).toBe(1);
+    expect(first).toMatchObject({
+      fencingToken: 1,
+      previousOwnerId: null,
+      previousFencingToken: null,
+      previousLeaseExpiresAt: null,
+      previousLeaseExpired: false,
+    });
     expect(
       store.acquireWorkerLease({
         runId,
@@ -715,7 +722,13 @@ describe('AfterlifeStore & Migration Core', () => {
       leaseDurationMs: 1_000,
       now: '2026-03-30T12:00:01.001Z',
     });
-    expect(second?.fencingToken).toBe(2);
+    expect(second).toMatchObject({
+      fencingToken: 2,
+      previousOwnerId: 'worker-a',
+      previousFencingToken: 1,
+      previousLeaseExpiresAt: '2026-03-30T12:00:01.000Z',
+      previousLeaseExpired: true,
+    });
     expect(() => store.assertWorkerLease(runId, 'worker-a', 1, '2026-03-30T12:00:01.002Z')).toThrow(
       /expired or fenced/
     );
@@ -732,6 +745,52 @@ describe('AfterlifeStore & Migration Core', () => {
     expect(() => store.assertWorkerLease(runId, 'worker-b', 2, '2026-03-30T12:00:02.001Z')).toThrow(
       /expired or fenced/
     );
+  });
+
+  it('creates, completes, and lists validated recovery receipts', () => {
+    const runId = seedRun();
+    const receiptId = randomUUID();
+    const resumedAt = validTimestamp;
+    const receipt = {
+      id: receiptId,
+      runId,
+      workflowKind: 'agent_review' as const,
+      previousOwnerId: 'worker-a',
+      previousFencingToken: 1,
+      previousLeaseExpiresAt: '2026-03-30T12:00:01.000Z',
+      newOwnerId: 'worker-b',
+      newFencingToken: 2,
+      resumedFromCheckpointId: 'checkpoint-1',
+      completedStepsSkipped: ['atlas', 'sample_observation'],
+      stepsExecutedAfterResume: [],
+      resumedAt,
+      completedAt: null,
+      outcome: null,
+    };
+
+    expect(() => store.createRecoveryReceipt({ ...receipt, newFencingToken: 3 })).toThrow();
+    expect(store.createRecoveryReceipt(receipt)).toEqual(receipt);
+    expect(store.listRecoveryReceipts(runId)).toEqual([receipt]);
+
+    const completed = store.completeRecoveryReceipt(receiptId, {
+      completedAt: '2026-03-30T12:00:05.000Z',
+      outcome: 'completed',
+      stepsExecutedAfterResume: ['chaos', 'phoenix', 'argus'],
+    });
+    expect(completed).toMatchObject({
+      ...receipt,
+      completedAt: '2026-03-30T12:00:05.000Z',
+      outcome: 'completed',
+      stepsExecutedAfterResume: ['chaos', 'phoenix', 'argus'],
+    });
+    expect(store.listRecoveryReceipts(runId)).toEqual([completed]);
+    expect(() =>
+      store.completeRecoveryReceipt(receiptId, {
+        completedAt: '2026-03-30T12:00:06.000Z',
+        outcome: 'completed',
+        stepsExecutedAfterResume: [],
+      })
+    ).toThrow(/already complete/);
   });
 
   it('holds ambiguous external operations and preserves known-failure attempt history', () => {

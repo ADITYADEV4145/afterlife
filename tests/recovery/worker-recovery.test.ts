@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { AfterlifeStore } from '@afterlife/storage';
 import { trustedChildPath } from '@afterlife/domain';
 import { afterEach, describe, expect, it } from 'vitest';
+import { assertRecoveryReceipt } from './recovery-receipt-assertions.js';
 
 const directories: string[] = [];
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -203,6 +204,12 @@ describe('worker process recovery', () => {
     expect(firstWorker.signalCode).toBe('SIGKILL');
     await delay(leaseDurationMs + 200);
 
+    const beforeResumeStore = new AfterlifeStore(dbPath);
+    const checkpointBeforeResume = beforeResumeStore.getLatestCheckpoint(runId);
+    beforeResumeStore.close();
+    expect(checkpointBeforeResume?.completedNodes).toContain('atlas');
+    expect(checkpointBeforeResume?.completedNodes).toContain('sample_observation');
+
     const resumedWorker = launchWorker({
       dbPath,
       artifactsPath,
@@ -258,6 +265,14 @@ describe('worker process recovery', () => {
               event.eventType === 'workflow.step.started' && event.agentId === 'sample_observation'
           )
       ).toHaveLength(1);
+      const receipt = assertRecoveryReceipt(recoveredStore, runId, ['atlas', 'sample_observation']);
+      expect(receipt.workflowKind).toBe('agent_review');
+      expect(receipt.resumedFromCheckpointId).toBe(checkpointBeforeResume?.id);
+      expect(receipt.stepsExecutedAfterResume).toContain('chaos');
+      const samplePath = process.env.AFTERLIFE_RECOVERY_RECEIPT_SAMPLE_PATH;
+      if (samplePath !== undefined) {
+        writeFileSync(samplePath, `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o600 });
+      }
     } finally {
       recoveredStore.close();
     }
