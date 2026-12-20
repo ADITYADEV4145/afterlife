@@ -231,8 +231,9 @@ export function Activity({
                   key={`start-${first}`}
                   defaultValue={(first - origin) / 1000}
                   onBlur={(event) => {
-                    const point = origin + event.currentTarget.valueAsNumber * 1000;
-                    if (Number.isFinite(point) && point <= last) setBrush([point, last]);
+                    const point = origin + Math.round(event.currentTarget.valueAsNumber * 1000);
+                    if (Number.isFinite(point) && point !== first && point <= last)
+                      setBrush([point, last]);
                   }}
                 />
               </label>
@@ -244,8 +245,9 @@ export function Activity({
                   key={`end-${last}`}
                   defaultValue={(last - origin) / 1000}
                   onBlur={(event) => {
-                    const point = origin + event.currentTarget.valueAsNumber * 1000;
-                    if (Number.isFinite(point) && point >= first) setBrush([first, point]);
+                    const point = origin + Math.round(event.currentTarget.valueAsNumber * 1000);
+                    if (Number.isFinite(point) && point !== last && point >= first)
+                      setBrush([first, point]);
                   }}
                 />
               </label>

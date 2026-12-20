@@ -379,6 +379,21 @@ test('incident filters survive reload and can be restored locally', async ({ pag
   expect(new URL(page.url()).searchParams.has('q')).toBe(false);
 });
 
+test('tabbing past unchanged elapsed bounds does not pin the timeline', async ({ page }) => {
+  await page.goto('/?sample=1');
+  await page.getByText('Set elapsed range', { exact: true }).click();
+  const start = page.getByRole('spinbutton', { name: 'Start (seconds)' });
+  const end = page.getByRole('spinbutton', { name: 'End (seconds)' });
+  await start.focus();
+  await start.press('Tab');
+  await expect(end).toBeFocused();
+  await end.press('Tab');
+  await expect(page.getByText(/Selected interval/)).toHaveCount(0);
+  await start.fill('2');
+  await start.press('Tab');
+  await expect(page.getByText(/Selected interval/)).toBeVisible();
+});
+
 test('incident rows support j/k focus and Enter without capturing the search field', async ({
   page,
 }) => {
