@@ -470,7 +470,7 @@ test('local fixture campaign requires confirmation, rejects a stale preview and 
         await expect(digest).toHaveAttribute('title', step);
         const experiment = experiments.find(({ id }) => id === step);
         if (experiment) {
-          await expect(digest.locator('..')).toContainText(
+          await expect(digest.locator('../..')).toContainText(
             `${experiment.class} · ${experiment.boundary}`
           );
         }

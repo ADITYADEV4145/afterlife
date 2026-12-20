@@ -339,7 +339,7 @@ test('blackout stages an observed interruption and later resume, with a static r
   await expect(page.getByText('Steps executed after resume: 2 recorded')).toBeVisible();
   await expect(page.getByText(/^Completed external operations:/)).toBeVisible();
   const card = page.getByRole('article').filter({ hasText: receipt.id });
-  const step = card.getByText(digest.slice(0, 12), { exact: true }).locator('..');
+  const step = card.getByText(digest.slice(0, 12), { exact: true }).locator('../..');
   await expect(step).toContainText(
     `${sample.experiments[0].class} · ${sample.experiments[0].boundary}`
   );
@@ -351,12 +351,58 @@ test('blackout stages an observed interruption and later resume, with a static r
     'title',
     unnamed
   );
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const actions = card.locator('.receipt-step-digest');
+    await expect(actions).toHaveCount(2);
+    expect(
+      await actions.evaluateAll((groups) => {
+        const rightEdges = groups.map((group) => group.getBoundingClientRect().right);
+        return (
+          rightEdges.every((edge) => edge === rightEdges[0]) &&
+          groups.every((group) => {
+            const [digest, button] = Array.from(group.children, (child) =>
+              child.getBoundingClientRect()
+            );
+            return (
+              digest.right <= button.left &&
+              digest.top < button.bottom &&
+              digest.bottom > button.top
+            );
+          })
+        );
+      })
+    ).toBe(true);
+  }
   await step.getByRole('button', { name: `Copy digest ${digest.slice(0, 12)}` }).click();
   await expect(step.getByRole('status')).toHaveText('Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(digest);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
   await expect(resumed).toBeVisible();
+});
+
+test('mobile Agent Survival keeps all columns reachable in its own scroll region', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?view=agents');
+  await expect(page.getByText('Scroll sideways for more columns →')).toBeVisible();
+  const region = page.getByRole('region', { name: 'Agent status table' });
+  await region.focus();
+  await expect(region).toBeFocused();
+  await region.press('ArrowRight');
+  await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(
+    await region.evaluate((element) => {
+      element.scrollLeft = element.scrollWidth;
+      const lastColumn = element.querySelector('th:last-child')!;
+      return lastColumn.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1;
+    })
+  ).toBe(true);
+  expect(
+    await page.locator('.content').evaluate((element) => element.scrollWidth <= element.clientWidth)
+  ).toBe(true);
 });
 
 test('sample Dispatch downloads only redacted aggregates for the public card', async ({ page }) => {

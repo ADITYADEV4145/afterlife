@@ -25,21 +25,23 @@ function ReceiptStep({ step, name }: { step: string; name?: string }) {
     <li>
       <div className="receipt-step">
         {name && <span>{name}</span>}
-        <code title={step}>{digest}</code>
-        <button
-          type="button"
-          aria-label={`Copy digest ${digest}`}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(step);
-              setCopyStatus('Copied');
-            } catch {
-              setCopyStatus('Copy unavailable');
-            }
-          }}
-        >
-          Copy
-        </button>
+        <span className="receipt-step-digest">
+          <code title={step}>{digest}</code>
+          <button
+            type="button"
+            aria-label={`Copy digest ${digest}`}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(step);
+                setCopyStatus('Copied');
+              } catch {
+                setCopyStatus('Copy unavailable');
+              }
+            }}
+          >
+            Copy
+          </button>
+        </span>
         {copyStatus && <span role="status">{copyStatus}</span>}
       </div>
     </li>
