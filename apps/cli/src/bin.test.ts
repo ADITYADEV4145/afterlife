@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as cli from './bin.js';
@@ -10,15 +10,19 @@ import * as cli from './bin.js';
 const configurationHash = 'a'.repeat(64);
 const baselineContent = 'export const value = "baseline";\n';
 const candidateContent = 'export const value = "candidate";\n';
-const patch = [
-  'diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts',
-  '--- a/fixtures/checkout/src/process.ts',
-  '+++ b/fixtures/checkout/src/process.ts',
-  '@@ -1 +1 @@',
-  '-export const value = "baseline";',
-  '+export const value = "candidate";',
-  '',
-].join('\n');
+const projectRoot = resolve(import.meta.dirname, '../../..');
+
+function candidatePatch(candidateSource: string): string {
+  return [
+    'diff --git a/fixtures/checkout/src/process.ts b/fixtures/checkout/src/process.ts',
+    '--- a/fixtures/checkout/src/process.ts',
+    '+++ b/fixtures/checkout/src/process.ts',
+    '@@ -1 +1 @@',
+    `-${baselineContent.trimEnd()}`,
+    `+${candidateSource.trimEnd()}`,
+    '',
+  ].join('\n');
+}
 
 interface CandidateResolution {
   readonly candidateWorkspace?: {
@@ -36,7 +40,7 @@ type ResolveUniverseCandidate = (
   candidateWorkspacePath: string | undefined,
   repoRoot: string,
   artifactStore: RunArtifactStore
-) => CandidateResolution | undefined;
+) => Promise<CandidateResolution | undefined>;
 
 const resolveUniverseCandidate = (
   cli as unknown as {
@@ -47,16 +51,48 @@ const resolveUniverseCandidate = (
 const directories: string[] = [];
 const stores: AfterlifeStore[] = [];
 
-function createAcceptedCandidate(withPatchArtifact: boolean) {
+function createAcceptedCandidate(
+  withPatchArtifact: boolean,
+  sourceContent = candidateContent,
+  omitPatchFinalNewline = false
+) {
   const repoRoot = mkdtempSync(join(tmpdir(), 'afterlife-universe-source-'));
   const artifactRoot = mkdtempSync(join(tmpdir(), 'afterlife-universe-artifacts-'));
   directories.push(repoRoot, artifactRoot);
   mkdirSync(join(repoRoot, 'fixtures/checkout/src'), { recursive: true });
   writeFileSync(join(repoRoot, 'fixtures/checkout/src/process.ts'), baselineContent);
+  writeFileSync(
+    join(repoRoot, 'tsconfig.json'),
+    JSON.stringify({ files: [], references: [{ path: 'fixtures/checkout' }] })
+  );
+  writeFileSync(
+    join(repoRoot, 'fixtures/checkout/tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        composite: true,
+        declaration: true,
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        outDir: 'dist',
+        rootDir: 'src',
+        target: 'ES2022',
+      },
+      include: ['src/**/*.ts'],
+    })
+  );
+  symlinkSync(resolve(projectRoot, 'node_modules'), join(repoRoot, 'node_modules'), 'dir');
   execFileSync('git', ['init', '--quiet', repoRoot]);
   execFileSync('git', ['-C', repoRoot, 'config', 'user.email', 'test@example.com']);
   execFileSync('git', ['-C', repoRoot, 'config', 'user.name', 'AFTERLIFE test']);
-  execFileSync('git', ['-C', repoRoot, 'add', '--', 'fixtures/checkout/src/process.ts']);
+  execFileSync('git', [
+    '-C',
+    repoRoot,
+    'add',
+    '--',
+    'fixtures/checkout/src/process.ts',
+    'fixtures/checkout/tsconfig.json',
+    'tsconfig.json',
+  ]);
   execFileSync('git', ['-C', repoRoot, 'commit', '--quiet', '-m', 'baseline']);
   const sourceRevision = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
     encoding: 'utf8',
@@ -96,12 +132,14 @@ function createAcceptedCandidate(withPatchArtifact: boolean) {
   const artifactStore = new RunArtifactStore(store, artifactRoot);
   let patchArtifact: { readonly artifactId: string; readonly digestSha256: string } | null = null;
   if (withPatchArtifact) {
+    const patch = candidatePatch(sourceContent);
+    const storedPatch = omitPatchFinalNewline ? patch.slice(0, -1) : patch;
     const patchBytes = Buffer.from(
       JSON.stringify({
         candidateId,
         baselineCommit: sourceRevision,
-        diffSha256: createHash('sha256').update(patch).digest('hex'),
-        patch,
+        diffSha256: createHash('sha256').update(storedPatch).digest('hex'),
+        patch: storedPatch,
       })
     );
     const artifact = artifactStore.write({
@@ -148,12 +186,12 @@ afterEach(() => {
 });
 
 describe('accepted repair candidates for universe comparisons', () => {
-  it('checks out the stored source revision and applies the accepted candidate diff', () => {
+  it('builds the accepted candidate before returning it for universe execution', async () => {
     expect(resolveUniverseCandidate).toBeTypeOf('function');
     if (resolveUniverseCandidate === undefined) return;
 
     const fixture = createAcceptedCandidate(true);
-    const resolution = resolveUniverseCandidate(
+    const resolution = await resolveUniverseCandidate(
       fixture.store,
       fixture.runId,
       undefined,
@@ -177,12 +215,12 @@ describe('accepted repair candidates for universe comparisons', () => {
     }
   });
 
-  it('reports accepted candidates without a diff artifact as not run', () => {
+  it('reports accepted candidates without a diff artifact as not run', async () => {
     expect(resolveUniverseCandidate).toBeTypeOf('function');
     if (resolveUniverseCandidate === undefined) return;
 
     const fixture = createAcceptedCandidate(false);
-    const resolution = resolveUniverseCandidate(
+    const resolution = await resolveUniverseCandidate(
       fixture.store,
       fixture.runId,
       undefined,

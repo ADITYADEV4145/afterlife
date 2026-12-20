@@ -36,6 +36,7 @@ import { ProviderRegistry } from '@future-agi/omega-core';
 import {
   buildRepairHistory,
   buildRepairEvidencePackage,
+  buildCandidateWorkspace,
   createNotRunLokiMatrix,
   lokiDetectionMatrixSchema,
   LOKI_CANDIDATE_IDS,
@@ -191,7 +192,7 @@ interface UniverseCandidateResolution {
     readonly sourceRevision: string;
     readonly repairId: { readonly runId: string; readonly candidateId: string };
   };
-  readonly unavailableReason?: 'candidate_diff_missing';
+  readonly unavailableReason?: 'candidate_diff_missing' | 'candidate_build_failed';
   readonly cleanup: () => void;
 }
 
@@ -229,13 +230,13 @@ function acceptedRepairCandidates(workflow: {
   });
 }
 
-export function resolveUniverseCandidate(
+export async function resolveUniverseCandidate(
   store: AfterlifeStore,
   repairRunId: string | undefined,
   candidateWorkspacePath: string | undefined,
   repoRoot: string,
   artifactStore: RunArtifactStore
-): UniverseCandidateResolution | undefined {
+): Promise<UniverseCandidateResolution | undefined> {
   if (repairRunId !== undefined && candidateWorkspacePath !== undefined) {
     throw new Error('Use either --repair-run or --candidate-workspace, not both.');
   }
@@ -354,6 +355,19 @@ export function resolveUniverseCandidate(
     throw new Error('The accepted candidate diff could not be applied to its source revision.', {
       cause: error,
     });
+  }
+  try {
+    const build = await buildCandidateWorkspace({
+      candidateRoot: workspaceRoot,
+      candidateDependencyRoot: repoRoot,
+    });
+    if (build.status !== 'passed') {
+      cleanup();
+      return { unavailableReason: 'candidate_build_failed', cleanup: () => {} };
+    }
+  } catch {
+    cleanup();
+    return { unavailableReason: 'candidate_build_failed', cleanup: () => {} };
   }
   return {
     candidateWorkspace: {
@@ -1124,7 +1138,7 @@ async function handleUniverseCommand(
   store.updateRunStatus(runId, 'running');
   let candidateResolution: UniverseCandidateResolution | undefined;
   try {
-    candidateResolution = resolveUniverseCandidate(
+    candidateResolution = await resolveUniverseCandidate(
       store,
       repairRunId,
       candidateWorkspacePath,

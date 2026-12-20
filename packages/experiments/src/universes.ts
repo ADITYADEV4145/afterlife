@@ -53,7 +53,7 @@ export interface RunUniverseComparisonOptions {
   readonly variant: CheckoutVariant;
   readonly seed: number;
   readonly boundary: CheckoutBoundaryId;
-  readonly candidateUnavailableReason?: 'candidate_diff_missing';
+  readonly candidateUnavailableReason?: 'candidate_diff_missing' | 'candidate_build_failed';
   readonly candidateWorkspace?: UniverseWorkspace & {
     readonly repairId: { readonly runId: string; readonly candidateId: string };
   };

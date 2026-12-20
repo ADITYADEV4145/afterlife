@@ -317,6 +317,14 @@ async function runCandidateBuild(
   return commandEvidence(result, `${result.stdout}\n${result.stderr}`);
 }
 
+export async function buildCandidateWorkspace(input: {
+  readonly candidateRoot: string;
+  readonly candidateDependencyRoot: string;
+}): Promise<CandidateCommandEvidence> {
+  prepareCandidateWorkspaceDependencies(input.candidateRoot, input.candidateDependencyRoot);
+  return runCandidateBuild(input.candidateRoot, input.candidateDependencyRoot);
+}
+
 async function runRegressionCommand(input: {
   readonly candidateRoot: string;
   readonly repoRoot: string;
