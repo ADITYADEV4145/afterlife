@@ -14,6 +14,7 @@ import {
   validatePhoenixEvidence,
   type PhoenixAnalysis,
 } from './repair-workflow.js';
+import { nextRunEventSequence } from './run-event-sequence.js';
 
 const sourcePath = 'fixtures/checkout/src/process.ts';
 const sourceText = readFileSync(
@@ -439,6 +440,46 @@ describe('PHOENIX evidence citations', () => {
         result: { reason: 'phoenix_evidence_reference_invalid' },
       });
       expect(JSON.stringify(failedStep)).not.toContain(modelText);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe('LOKI run event sequencing', () => {
+  it('does not reuse a workflow event sequence after recording the detection matrix', () => {
+    const { store, taskId } = makeStore();
+    const workflow = store.getRepairWorkflow(taskId);
+    if (workflow === null) throw new Error('Repair workflow is unavailable.');
+    const run = store.getRun(workflow.runId);
+    if (run === null) throw new Error('Repair run is unavailable.');
+    const eventSequence = { value: 0 };
+    const persistEvent = (sequenceNumber: number, eventType: string): void => {
+      store.saveRunEvent({
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: new Date().toISOString(),
+        correlationId: run.id,
+        runId: run.id,
+        sequenceNumber,
+        eventType,
+        payload: {},
+        sourceRevision: run.sourceRevision,
+        configurationHash: run.configurationHash,
+        executionMode: run.executionMode,
+        attemptNumber: run.attemptNumber,
+        evidenceReferences: [],
+      });
+    };
+
+    try {
+      persistEvent(eventSequence.value, 'workflow.tool.started');
+      eventSequence.value += 1;
+      const matrixSequence = (store.listRunEvents(run.id).at(-1)?.sequenceNumber ?? -1) + 1;
+      persistEvent(matrixSequence, 'loki.detection_matrix.recorded');
+      const nextSequence = nextRunEventSequence(store, run.id, eventSequence);
+      persistEvent(nextSequence, 'workflow.tool.completed');
+      expect(store.listRunEvents(run.id).map((event) => event.sequenceNumber)).toEqual([0, 1, 2]);
     } finally {
       store.close();
     }
