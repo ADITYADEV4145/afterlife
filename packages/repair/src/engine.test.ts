@@ -6,6 +6,7 @@ import { AfterlifeStore } from '@afterlife/storage';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildTirionCandidatePrompt,
+  candidateReplayRunId,
   parseTirionMaxModelRequests,
   runDurableStep,
   TIRION_REGRESSION_TEST_PROMPT,
@@ -208,5 +209,16 @@ describe('Tirion regression harness instructions', () => {
     );
     expect(buildTirionCandidatePrompt(undefined)).toContain(TIRION_STOP_INSTRUCTIONS);
     expect(REPAIR_FORBIDDEN_FILES).toContain('fixtures/checkout/src/regression-harness.ts');
+  });
+});
+
+describe('candidate replay identities', () => {
+  it('uses stable, distinct run IDs for different candidates in the same repair run', () => {
+    const repairRunId = '95bc8d70-c3f3-4e82-8a2b-0fc26093c42c';
+    const first = candidateReplayRunId(repairRunId, 'loki_retry_partial');
+
+    expect(first).toBe(candidateReplayRunId(repairRunId, 'loki_retry_partial'));
+    expect(first).not.toBe(candidateReplayRunId(repairRunId, 'loki_duplicate_notification'));
+    expect(first).toMatch(/^repair-replay-[0-9a-f]{64}$/);
   });
 });
