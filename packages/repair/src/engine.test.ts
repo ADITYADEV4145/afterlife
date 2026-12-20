@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AfterlifeStore } from '@afterlife/storage';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runDurableStep } from './engine.js';
+import { parseTirionMaxModelRequests, runDurableStep } from './engine.js';
 
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const directories: string[] = [];
@@ -141,5 +141,19 @@ describe('durable repair steps', () => {
     } finally {
       store.close();
     }
+  });
+});
+
+describe('Tirion model request budget', () => {
+  it('defaults to eight and accepts integer limits from one through thirty-two', () => {
+    expect(parseTirionMaxModelRequests(undefined)).toBe(8);
+    expect(parseTirionMaxModelRequests('1')).toBe(1);
+    expect(parseTirionMaxModelRequests('32')).toBe(32);
+  });
+
+  it.each(['', '0', '33', '1.5', 'invalid'])('rejects invalid environment value %j', (value) => {
+    expect(() => parseTirionMaxModelRequests(value)).toThrow(
+      'AFTERLIFE_TIRION_MAX_MODEL_REQUESTS must be an integer from 1 to 32.'
+    );
   });
 });
