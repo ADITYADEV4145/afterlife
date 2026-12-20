@@ -13,12 +13,16 @@ const apiPort = 8787;
 const webPort = 3000;
 const evidenceArchive = join(root, 'evidence/recorded/kill-run-7b87d804.tar.gz');
 const replayRunId = '7b87d804-d29e-4bd8-96f5-c26676313b6b';
+const tarExecutable =
+  process.platform === 'win32'
+    ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
+    : '/usr/bin/tar';
 
 let replayDirectory;
 if (replay) {
   replayDirectory = await mkdtemp(join(tmpdir(), 'afterlife-dashboard-replay-'));
   try {
-    const extraction = spawnSync('tar', ['-xzf', evidenceArchive, '-C', replayDirectory], {
+    const extraction = spawnSync(tarExecutable, ['-xzf', evidenceArchive, '-C', replayDirectory], {
       cwd: root,
       stdio: 'inherit',
     });
