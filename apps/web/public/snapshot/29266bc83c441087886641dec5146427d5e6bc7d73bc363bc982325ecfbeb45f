@@ -1,0 +1,1 @@
+{"schemaVersion":1,"observedBehavior":"The checkout sample records a captured payment followed by an order commit.","invariants":["A captured payment must have a committed order for the same transaction."],"risks":[]}

@@ -1,0 +1,318 @@
+{
+  "capture": {
+    "runId": "7b87d804-d29e-4bd8-96f5-c26676313b6b",
+    "campaignId": "439c7d24-dbc6-4247-b98d-29165d543ab7",
+    "receiptId": "39f3f02f-4f33-44f0-b82f-8638ab7ff6ff",
+    "evidenceSha256": "d075340189733bca3b7d0abd3d7c2e717ff8b4c910710805f6d442baf5543482",
+    "sourceCommit": "40e1f6e",
+    "combinedBranchCommit": "480500061d024bd715a050e4f0dd98f4f4b1c985",
+    "capturedAt": "2026-12-20T17:33:12.964Z"
+  },
+  "responses": {
+    "/api/v1/health": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "dd2875d4843595525625463d56446ccde746faf06868d98f5891ee8699ce24d8"
+    },
+    "/api/v1/projects": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "8f24f739963fee6583c9ec0cb04270bc52d3736946a765bd6593494cef34805c"
+    },
+    "/api/v1/runs": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "22681f60d9fe299032bdb048a94538113a923d6047bfce26a270e8b790ee1198"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/summary": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "20910c15ca264a072604715a8cd1e0f957ff790fd5fa3a209225e63acc0b03e2"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/events": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "507670474716c37e4c7d2a85a7a2b4f448160d95de2f9873e50ea81478be7d80"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/experiments": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "673d925a94b590f5e361dc32cdf8c12680151f6e6dc3422cf844d1ab04d8efea"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/incidents": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "3425583aadb4350b375fff61bd09f19e44bf4e38c0532dfd4ef0dedbb72c13fa"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/candidates": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "7de3b16b53d516e2b285de0db8912dcf85cbd47d7c0f35f34e1525f1f88852e1"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/repair-history": {
+      "status": 404,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "935c0533ce6434c401c64661e3669b1cdb45ad2bb87c0a9fb792bd798742868e"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/supervisor": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "02a2d92b14fa82d08eb861eb84a6268c2be9a273e161e9e1db2e0fd0f61504ca"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/receipts": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "bc9ec2c95e0154f1b84b5685ebe7ee1bee60ab3100c022a2e019a024863f24b8"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/morning-report": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "d249de888cfc10e81112f578346ec85b1dfe149348ae04f31a08671b75406053"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/universes": {
+      "status": 404,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "a73f1b2c78921aeca484e7f893a7e8d191445b4a2197d4fcb0d645408fedd04a"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/incidents/17f7453a3d5719a718b1b1eb1cb9772ce5cedbb890ba562ddf70629180b88740/replay": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "431ff5ed44e886ceeb136ba5215a69eab87fd53d72eba1381bf0029f7040178e"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/00b51e86-87ee-42d3-a392-f0ea1c76c8f9": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "0c5d5e019ca7fa10d2ce4af078b01178a0190284fcc33aac8a4156f11947be6b"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/0403c60f-ff07-4c2d-958e-9922263c6fa6": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "abeb41134c9e2c7cf9146d3e14974c4741d14d8f013d8f5d50844506ba34796c"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/02665cc2-5cad-41fb-85b6-fef5c591f291": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "305430b203a140afd0e7c7de1ccb92e410be1f9dbcddc88f1c2640a31e40fbce"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/05672d25-512a-4336-b2be-ef70f911e465": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "4235191249c2b609f02cd68c6c927e56decb9f824a7d9976751b2cc3c53d31da"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/099e3aaf-c3e5-4866-bfa8-42561adc28ce": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "b699a982399fc9804f092cb2c7276a25e80dae56a21a9de2bf2aab07b798467b"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/1301561a-23ca-4fb7-80a4-8ccf17d1988c": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "c1d2419a4d9e1a9915e22afd82d3e222ac9b6ea840b503a473eee8c336243b11"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/2caa7809-8912-4b51-83a1-27632f14d6ea": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "a6b6f038b0f8d395aefe3fe005636313fdf515f134bf443ad01a152dfdd15d0d"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/2ddc2ca4-c952-4cfe-8521-3d9b4e28c3ef": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "aa338a405b587abf4a534f427faaa0750bb86677845849c92cb928a3acdf5a3b"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/3783baa8-6014-4472-8e21-a5f3547bf9ae": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "56283abfd998129d693dd1043db5e9baa7add2004c9c68bc8f8ec55a6c642318"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/438a4318-3f14-43ac-81a4-2a1d45648f06": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "127bf3686c5be908d2116fd3e0d11e1deba6664ae94cacf1927b87fcf5dc31b7"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/44cf93b1-724b-4df7-8ff9-c7a51dffe46d": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "a379919b82effa7fb3bfb5b624c4ab8a0346f83c453e0a3a5de2e9d8d4d784ac"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/47b621b7-4b93-405a-a9ec-273e42127e24": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "bfd3970a368c7920d2c0fa11a832d6114c4329671dc5257941bb22568283de02"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/5349b033-6eb0-4d2b-8d86-e51fb0161b60": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "423725c40369d733f2e8d73fc58aed9f6e21f1b670b44a8d8c8d6f21ba66d879"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/53e8e761-6897-4c76-aba1-6fd9ca34a555": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "ad1bf3eccc254fefea7405c3411721e0d3ffb9ca398ddddee41848668a4c5f63"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/5734926c-28ad-42b2-90e4-9ca76bf832b4": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "646921c5d00d82f1e874a389a8d122a5e906896ec0e16ccd529818b999e81d72"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/5cbf459e-72f9-4e60-803c-e70582cdf7b5": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "09635184b2294fe54c4c338594d7d7657d8a7c751d4fb9b8d8d2542029b53e34"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/5db9499a-3fc8-4c84-bb1e-bae8c64cb834": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "034cf681319fb543886806da2be88e320d4dc6024f6db10a93ece0f8d8bb2848"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/6231c0ba-5822-4448-9515-5a5d32fb6353": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "ef40e01fbac12412cd996068b3c73ce7dfe0cce74232893b86b42079b3d4a601"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/6554f8eb-e0e6-4155-935f-a35ec09d500b": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "6f6ad3bb06d6cfcd4dcd8e485abeb8f5d47594e6892bb60e1ea4dc011d6b0d1b"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/6cda870a-0e12-4a45-8367-36df59c99bda": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "49cf3adc4be85cf944634fec965da2fa774543e8b5e59ad8fcb48d6d72082017"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/66d39676-f1f0-438e-a960-b5e1f1565f38": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "2b106465f127cce4b0b2bc624375c0aa54dd258b3b2d352d5e10d6e2f3dc5c56"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/700ea114-79e0-4ce3-9bab-005b5bea9f75": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "50c60ca1998462e13ff1c36de169b959ba01e8c4f03da8d93fe1c7a4130301db"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/81ac7be2-b867-42c7-ba99-fc654c37066d": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "a1dcaf7a94dfb1461c222b14f3b6d13d4e4198eef20b016ad0d268a12cd3df52"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/8289b896-4a07-40f4-98eb-5ded60b80f10": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "3893fe6dd699c33745e53d7fe67aab53b1dc7ceda00304d8ea26885eeb963994"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/7e1d626d-d780-4423-a535-1092bf99b7cf": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "4c04963c2132c5caad3ae3220bf41dcf7845250822951ae75947f52a06cc7b6c"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/85471515-1609-42d9-971a-7d08d0bb12a8": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "72de8c10f953468247b49e4e27d9fab30401c2cee3d0e43a79d9e04dc48713f4"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/87c44744-8e8e-4022-8d23-2f45e2f5d703": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "0fb2e2e9d88e678e33d44a61ddec17d3e2005944e6536fff3fcd8b5f904a3e0a"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/8e305407-8aa2-437c-92f8-46c301852c4c": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "2f85534973fe8dec658dc6cc0f66b09d96bbb727c84f549bd12fe165f0fcc418"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/93491327-1e65-4969-9ee5-435a1b24cb70": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "0beb65d20b2c9369318aaecb73a4cfc8015f46752ab915657e59d662104fe665"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/94b9b41d-3f53-4fa7-8207-dfcb6f699056": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "facc0957b80302162644966d3ef98987db9f6b423d8740ec5ee65aaebdd51cf9"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/ad695473-01fa-47a5-be08-940cdabc9f19": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "816008037fc2401b83e69ad3fe09cccbf5d7d61de1a589c5721af893b22214c9"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/ae20175b-b4f4-4b10-bafa-7b9029472c60": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "53a0b24a581fcef8656ef2b30ddf06e62137343014ecc3ef94585b0de3ccc261"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/b4277463-d93e-4014-9da0-4c3719dc7eb9": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "47722a2d9eb5faeaabbbdf126a8e56b087dfe26207eeff81a66ad337956ef6f3"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/be0e86cd-061e-41f9-bb74-52f2d1db6d51": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "689da5ce9c0e46fc5359fcb0345bd06052cc1a084ee7b86c8ed3178a88864dae"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/bfa496aa-fad0-4cb4-a98c-779e1edab0f8": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "f823e7d5869573e20ca9877c33b3a4a8635a7d2ff42fa61b5fa8c0380b7d1b11"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/c62a2c7d-e001-4426-a2ef-397a5e311a96": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "ac961e455c501821af7b079c8d351c79b633b652686cc8f4ab329b4c11ad585d"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/c95f729e-283e-43a2-9c9d-1e7317680ea6": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "660ff5be3060a7e258daaba98a813131e7827270bae53aaf1903425381286c88"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/ccc4da18-f659-4166-b538-5a9a0a0fa9e7": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "a483da6ea1bad295bbfae0ea4cd0c80aa42ef41dfd6621e79b46a9e824ff6079"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/dae5cddd-c310-4d1a-8d8a-218ce71b56b0": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "bb790751f52d36949b350c3c938818b54bd68fea02b547d26a280090733bb7aa"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/dbcebf01-a328-42c5-a84c-9bdc040e70b0": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "13d02915bf862e8ac9cbd15c71885659cc81d92438ceca209fc5ade87480b123"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/e8b63757-1fcd-4f99-9992-aa6359f5202c": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "52aac53e1425d11a4573632d5568379f85ea47e07bf1cf44b005f6f35a115164"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/f0d8d435-5d63-4b56-bc90-24be8101f141": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "8689b906af97a63e2ccb31f6bbe18edafba427fadba4a18a21aabdbeb00ee778"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/f3f7956f-142a-4fd8-be15-14f966994c2a": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "8242c377672b2a7dea0f0c02411181c3a40d3f08b8bfe86feb5020c611ac534c"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/fa05acc8-3851-48e4-9070-ab981fb7ef84": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "f15408da2291e3a17238683db9197d2686999764b59f1f5a2b3e5aeeb9c1736d"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/9836a7ba-2e56-4b10-ad6d-bba873190cc0": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "29266bc83c441087886641dec5146427d5e6bc7d73bc363bc982325ecfbeb45f"
+    },
+    "/api/v1/runs/7b87d804-d29e-4bd8-96f5-c26676313b6b/artifacts/f3a4f24f-1f62-486c-a0ff-55e57895d3ee": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "bodyFile": "c1521e8b03b30e4bb492b899b29e615302b3f4594bd4712cd6009469e8b4c184"
+    },
+    "/api/v1/dispatch/shares": {
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "bodyFile": "06c976e40286d1cfeffccca0024fe1c68374a5687ef728878efcb0cf2300b55c"
+    }
+  }
+}
