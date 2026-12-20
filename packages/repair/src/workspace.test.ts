@@ -83,7 +83,9 @@ describe('candidate diff inspection', () => {
     const reconstructionParent = makeCandidateRoot();
     const reconstructionRoot = join(reconstructionParent, 'worktree');
     const processPath = join(candidateRoot, 'fixtures/checkout/src/process.ts');
+    const processRelativePath = 'fixtures/checkout/src/process.ts';
     const regressionPath = 'fixtures/checkout/src/repair-idempotency.regression.test.ts';
+    const processCandidateContent = 'export const processCandidate = true;\n';
     const regressionContent = 'export const candidateRegression = true;\n';
     mkdirSync(dirname(processPath), { recursive: true });
     writeFileSync(processPath, 'export const processBaseline = true;\n');
@@ -108,7 +110,7 @@ describe('candidate diff inspection', () => {
       maxWallClockMs: 1000,
       maxConcurrentExperiments: 1,
       maxArtifactBytes: 1024,
-      maxCandidateFiles: 1,
+      maxCandidateFiles: 2,
       maxCandidateDiffBytes: 1024,
     };
     const task = repairTaskSchema.parse({
@@ -154,7 +156,7 @@ describe('candidate diff inspection', () => {
         seed: 1,
       },
       relevantArtifactDigests: [],
-      approvedFileScope: [regressionPath],
+      approvedFileScope: [processRelativePath, regressionPath],
       forbiddenFiles: [],
       candidateBudget: budget,
       executionBudget: budget,
@@ -172,11 +174,12 @@ describe('candidate diff inspection', () => {
       sourceRevision: baselineCommit,
       sourceDigest: 'f'.repeat(64),
       workspacePath: candidateRoot,
-      allowedFiles: [regressionPath],
+      allowedFiles: [processRelativePath, regressionPath],
       forbiddenFiles: [],
       failureFingerprint: 'c'.repeat(64),
       createdAt: new Date().toISOString(),
     });
+    writeFileSync(processPath, processCandidateContent);
     writeFileSync(join(candidateRoot, regressionPath), regressionContent);
 
     const audit = await inspectCandidateDiff({ candidate, task });
@@ -197,10 +200,17 @@ describe('candidate diff inspection', () => {
       { stdio: 'ignore' }
     );
     try {
+      execFileSync('git', ['-C', reconstructionRoot, 'apply', '--check', '--binary', '-'], {
+        input: audit.patch,
+        stdio: ['pipe', 'ignore', 'pipe'],
+      });
       execFileSync('git', ['-C', reconstructionRoot, 'apply', '--binary', '-'], {
         input: audit.patch,
         stdio: ['pipe', 'ignore', 'pipe'],
       });
+      expect(readFileSync(join(reconstructionRoot, processRelativePath), 'utf8')).toBe(
+        processCandidateContent
+      );
       expect(readFileSync(join(reconstructionRoot, regressionPath), 'utf8')).toBe(
         regressionContent
       );

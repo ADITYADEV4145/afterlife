@@ -229,7 +229,8 @@ async function git(
   gitExecutable: string,
   cwd: string,
   args: readonly string[],
-  input?: string
+  input?: string,
+  preserveOutput = false
 ): Promise<string> {
   const result = await boundedCommand({
     executable: gitExecutable,
@@ -243,7 +244,7 @@ async function git(
       `Git operation failed (${args[0] ?? 'command'}): ${result.stderr.slice(0, 300)}`
     );
   }
-  return result.stdout.trimEnd();
+  return preserveOutput ? result.stdout : result.stdout.trimEnd();
 }
 
 function safeRepoPath(repoRoot: string, file: string): string {
@@ -497,7 +498,13 @@ export async function inspectCandidateDiff(input: {
     ...new Set([...changed.split('\0'), ...untrackedFiles].filter(Boolean)),
   ].sort(compareCodeUnits);
   const diffParts = [
-    await git(gitExecutable, workspacePath, ['diff', '--no-ext-diff', '--binary', 'HEAD', '--']),
+    await git(
+      gitExecutable,
+      workspacePath,
+      ['diff', '--no-ext-diff', '--binary', 'HEAD', '--'],
+      undefined,
+      true
+    ),
   ];
   for (const file of untrackedFiles) {
     const result = await boundedCommand({
@@ -512,7 +519,10 @@ export async function inspectCandidateDiff(input: {
     }
     diffParts.push(result.stdout);
   }
-  const diff = diffParts.filter((part) => part.length > 0).join('');
+  const diff = diffParts
+    .filter((part) => part.length > 0)
+    .map((part) => `${part.replace(/\n+$/, '')}\n`)
+    .join('');
   const violations: string[] = [];
   violations.push(...addedBehaviorViolations(diff));
   for (const file of changedFiles) {
