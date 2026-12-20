@@ -3,6 +3,85 @@ import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { sample } from '../src/sample';
 
+test('glass theme follows the system and keeps evidence colors readable', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.goto('/?sample=1');
+  const root = page.locator('html');
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  for (const theme of ['dark', 'light']) {
+    await expect(root).toHaveAttribute('data-theme', theme);
+    const ratios = await root.evaluate((element, palette) => {
+      const styles = getComputedStyle(element);
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      const pixel = (color: string, background?: string) => {
+        ctx.clearRect(0, 0, 1, 1);
+        if (background) {
+          ctx.fillStyle = background;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const luminance = (rgb: number[]) => {
+        const [r, g, b] = rgb.map((channel) => {
+          const normalized = channel / 255;
+          return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const token = (name: string) => styles.getPropertyValue(name).trim();
+      const scene = palette === 'dark' ? '#805549' : '#c59b8a';
+      const layer = (name: string, behind: string) =>
+        `rgb(${pixel(token(name), behind).join(' ')})`;
+      const glass = (name: string, behind: string) => layer('--gd-gloss', layer(name, behind));
+      const frame = glass('--gd-frame', scene);
+      const surfaces = [
+        frame,
+        glass('--gd-rail', scene),
+        glass('--gd-card', frame),
+        token('--bg-surface'),
+        token('--bg-elevated'),
+        token('--selected-surface'),
+      ];
+      return Object.fromEntries(
+        [
+          '--text-primary',
+          '--text-muted',
+          '--text-dim',
+          '--accent-cyan',
+          '--semantic-green',
+          '--semantic-red',
+          '--semantic-amber',
+          '--fixture-ink',
+        ].map((name) => {
+          const foreground = luminance(pixel(token(name)));
+          return [
+            name,
+            Math.min(
+              ...surfaces.map((surface) => {
+                const background = luminance(pixel(surface));
+                return (
+                  (Math.max(foreground, background) + 0.05) /
+                  (Math.min(foreground, background) + 0.05)
+                );
+              })
+            ),
+          ];
+        })
+      );
+    }, theme);
+    for (const [token, ratio] of Object.entries(ratios))
+      expect(ratio, `${theme} ${token}`).toBeGreaterThanOrEqual(4.5);
+    if (theme === 'dark') {
+      await page.getByRole('button', { name: 'Light appearance' }).click();
+      await page.emulateMedia({ colorScheme: 'dark' });
+    }
+  }
+});
+
 test('sample counts do not animate and reduced motion disables page entrance', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => {
@@ -14,16 +93,14 @@ test('sample counts do not animate and reduced motion disables page entrance', a
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   await page.goto('/?sample=1');
-  const title = page.locator('.content > .page-head');
-  await expect(title).toHaveCSS('animation-name', 'recorder-enter');
+  const content = page.locator('.content');
+  await expect(content).toHaveAttribute('data-entrance-motion', 'enabled');
   const count = page.locator('.recorder-count-value').first();
   const expected = String(sample.run.metrics.experimentsCompleted);
   await expect(count).toHaveText(expected);
-  await title.evaluate((element) =>
-    Promise.all(element.getAnimations().map(({ finished }) => finished))
-  );
+  await expect(content).toHaveCSS('opacity', '1');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(title).toHaveCSS('animation-name', 'none');
+  await expect(content).not.toHaveAttribute('data-entrance-motion', 'enabled');
   const seen = await page.evaluate(() => Reflect.get(window, 'observedRecorderCounts') as string[]);
   expect([...new Set(seen)]).toEqual([expected]);
 });
@@ -145,9 +222,9 @@ test('blackout stages an observed interruption and later resume, with a static r
   await expect(stages).toHaveAttribute('data-sequence', 'paired');
   const resumed = stages.locator('[data-stage="resumed"]');
   await expect(resumed).toContainText('#21');
-  await expect(resumed).toHaveCSS('animation-name', 'recorder-reconnect');
+  await expect(stages).toHaveAttribute('data-stage-motion', 'enabled');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(resumed).toHaveCSS('animation-name', 'none');
+  await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
   await expect(resumed).toBeVisible();
 });
 
@@ -171,6 +248,7 @@ test('sample Dispatch downloads only redacted aggregates for the public card', a
 test('contract server drives fixture mode, recorded replay, and read-only settings', async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.getByRole('heading', { name: 'Mission control' })).toBeVisible();

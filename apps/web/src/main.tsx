@@ -1,8 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/manrope';
 import './styles.css';
 import './black-box.css';
 import './workspace.css';
+import './glass.css';
+import { gsap, useWorkspaceMotion } from './motion';
 import { CommandMenu, type Command } from './commands';
 import { Empty, Icon, MetricHint, Panel, RecordedCount, Status, type IconName } from './ui';
 import { api, subscribeEvents, mergeEvents } from './api/client';
@@ -183,14 +186,37 @@ function App() {
       ? selectedView
       : 'overview';
   const isSample = params.get('sample') === '1';
+  const content = useRef<HTMLElement>(null);
+  const runParam = params.get('run');
+  useWorkspaceMotion(content, [view, runParam, isSample], (element) => {
+    element.dataset.entranceMotion = 'enabled';
+    gsap.fromTo(
+      element,
+      { y: 4, opacity: 0.72 },
+      {
+        y: 0,
+        opacity: 1,
+        duration: 0.22,
+        clearProps: 'opacity,transform',
+        ease: 'power2.out',
+      }
+    );
+    return () => {
+      delete element.dataset.entranceMotion;
+    };
+  });
   const [index, setIndex] = useState<Index | null>(null);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [startError, setStartError] = useState('');
   const [starting, setStarting] = useState(false);
-  const [theme, setTheme] = useState(() =>
-    localStorage.getItem('afterlife-theme') === 'light' ? 'light' : 'dark'
+  const [appearance, setAppearance] = useState(() => localStorage.getItem('afterlife-theme'));
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches
   );
+  const theme =
+    appearance === 'light' || appearance === 'dark' ? appearance : systemDark ? 'dark' : 'light';
+  const toggleTheme = () => setAppearance(theme === 'light' ? 'dark' : 'light');
   const [compact, setCompact] = useState(
     () => localStorage.getItem('afterlife-compact') === 'true'
   );
@@ -207,11 +233,19 @@ function App() {
     window.matchMedia('(max-width: 768px)').matches ? setDrawer(!drawer) : setCompact(!compact);
 
   useEffect(() => {
+    const preference = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(preference.matches);
+    preference.addEventListener('change', update);
+    return () => preference.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('afterlife-theme', theme);
+    if (appearance === 'light' || appearance === 'dark')
+      localStorage.setItem('afterlife-theme', appearance);
     localStorage.setItem('afterlife-compact', String(compact));
     localStorage.setItem('afterlife-groups', [...groups].join(','));
-  }, [theme, compact, groups]);
+  }, [theme, appearance, compact, groups]);
 
   useEffect(() => {
     if (isSample) return;
@@ -398,7 +432,7 @@ function App() {
       {
         label: 'Change theme',
         group: 'Workspace',
-        run: () => setTheme(theme === 'light' ? 'dark' : 'light'),
+        run: toggleTheme,
       },
       { label: 'Toggle sidebar', group: 'Workspace', run: toggleSidebar },
       { label: 'Keyboard shortcuts', group: 'Workspace', run: () => setShortcuts(true) },
@@ -435,7 +469,7 @@ function App() {
           <a className="brand" href={link('overview')}>
             <Icon name="logo" size={26} />
             <span className="nav-label">AFTERLIFE</span>
-            <small className="nav-label recorder-brand-caption">Flight recorder</small>
+            <small className="nav-label recorder-brand-caption">Recovery workspace</small>
           </a>
           <a className="sidebar-context" href={link('settings')}>
             {project?.name ?? 'No repository connected'}
@@ -487,11 +521,6 @@ function App() {
               </details>
             ))}
           </nav>
-          <div className="sidebar-bottom">
-            <button onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
-              {theme === 'light' ? 'Dark appearance' : 'Light appearance'}
-            </button>
-          </div>
         </aside>
         {drawer && (
           <button
@@ -552,12 +581,19 @@ function App() {
               >
                 <Icon name="terminal" />
               </button>
+              <button
+                className="topbar-action"
+                aria-label={theme === 'light' ? 'Dark appearance' : 'Light appearance'}
+                onClick={toggleTheme}
+              >
+                <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+              </button>
             </div>
             <a href={isSample ? '?view=overview' : '?sample=1&view=overview'}>
               {isSample ? 'Return to live' : 'Open sample'}
             </a>
           </header>
-          <main id="content" className="content" data-recorder-view={view}>
+          <main id="content" className="content" data-recorder-view={view} ref={content}>
             {isSample && (
               <div className="notice">
                 <strong>Sample fixture</strong> · Illustrative evidence only. No live execution,

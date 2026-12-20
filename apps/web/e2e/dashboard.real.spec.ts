@@ -8,6 +8,39 @@ import {
   receiptSchema,
 } from '../src/api/contract';
 
+const screenshotStyle = `
+  html, body, .shell { height: auto !important; min-height: 100vh; }
+  html, body, .shell, .workspace, .content { overflow: visible !important; }
+  body { background-attachment: scroll; }
+  *, *::before, *::after { transition: none !important; }
+`;
+
+async function captureThemes(
+  page: import('@playwright/test').Page,
+  directory: string,
+  name: string
+) {
+  await page.evaluate(() => document.fonts.ready);
+  for (const theme of ['dark', 'light'] as const) {
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await expect(page.locator('.content')).toHaveCSS(
+      'color',
+      theme === 'dark' ? 'rgb(255, 246, 233)' : 'rgb(37, 32, 30)'
+    );
+    await page.screenshot({
+      path: join(directory, `${name}-${theme}.png`),
+      fullPage: true,
+      style: screenshotStyle,
+    });
+    await page
+      .getByRole('button', {
+        name: theme === 'dark' ? 'Light appearance' : 'Dark appearance',
+      })
+      .click();
+  }
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+}
+
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -114,13 +147,11 @@ for (const viewport of [
       const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
       if (
         output &&
-        !(view === 'blackout' && process.env.AFTERLIFE_RECOVERED_RUN_ID) &&
-        (view === 'overview' || view === 'blackout' || !process.env.AFTERLIFE_FOCUSED_SCREENSHOTS)
+        (viewport.width === 1440
+          ? ['overview', 'experiments', 'incidents', 'repairs', 'report', 'blackout'].includes(view)
+          : view === 'overview')
       )
-        await page.screenshot({
-          path: join(output, `${view}-${viewport.width}.png`),
-          fullPage: true,
-        });
+        await captureThemes(page, output, `${view}-${viewport.width}`);
     }
   });
 
@@ -149,7 +180,7 @@ for (const viewport of [
     await expect(stages).toContainText('Previous worker lease expired');
     await expect(stages).toContainText('Worker resume started');
     await expect(stages).toContainText('Recovery completed');
-    await expect(stages.locator('[data-stage="resumed"]')).toHaveCSS('animation-name', 'none');
+    await expect(stages).not.toHaveAttribute('data-stage-motion', 'enabled');
     const card = page.getByRole('article').filter({ hasText: receipt.id });
     await expect(card).toContainText(`${receipt.previousFencingToken} → ${receipt.fencingToken}`);
     await expect(card).toContainText(receipt.checkpoint);
@@ -160,16 +191,6 @@ for (const viewport of [
     for (const step of receipt.reexecutedSteps ?? [])
       await expect(card.getByText(step, { exact: true })).toBeVisible();
     const output = process.env.AFTERLIFE_SCREENSHOT_DIR;
-    if (output) {
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({
-        path: join(output, `blackout-${viewport.width}.png`),
-        fullPage: true,
-        style: `
-          html, body, .shell { height: auto !important; min-height: 100vh; }
-          html, body, .shell, .workspace, .content { overflow: visible !important; }
-        `,
-      });
-    }
+    if (output) await captureThemes(page, output, `blackout-recovered-${viewport.width}`);
   });
 }

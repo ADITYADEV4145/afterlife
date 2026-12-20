@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Run, Supervisor, Receipt, Report, RunEvent } from '../api/contract';
+import { gsap, useWorkspaceMotion } from '../motion';
 import { Panel, Empty, Icon, Status } from '../ui';
 import { RecordedActivity } from './operations';
 
@@ -32,6 +33,21 @@ export function Blackout({
   const latestReceipt = receipts
     .filter((receipt) => receipt.resumedAt && receipt.runId === run?.id)
     .at(-1);
+  const stages = useRef<HTMLOListElement>(null);
+  useWorkspaceMotion(stages, [latestReceipt?.id, latestReceipt?.outcome], (element) => {
+    element.dataset.stageMotion = 'enabled';
+    const sequence = gsap.timeline();
+    for (const stage of element.querySelectorAll('li')) {
+      sequence.fromTo(
+        stage,
+        { opacity: 0.22, clipPath: 'inset(0 65% 0 0)' },
+        { opacity: 1, clipPath: 'inset(0 0% 0 0)', duration: 0.22, clearProps: 'opacity,clipPath' }
+      );
+    }
+    return () => {
+      delete element.dataset.stageMotion;
+    };
+  });
   const recoveryEvents = events.filter(
     (event) =>
       latestReceipt &&
@@ -147,6 +163,7 @@ export function Blackout({
         {latestReceipt ? (
           <ol
             key={latestReceipt.id}
+            ref={stages}
             className="worker-stages"
             data-sequence={latestReceipt.previousFencingToken != null ? 'paired' : 'resume-only'}
           >

@@ -1,10 +1,4 @@
 @font-face {
-  font-family: Geist;
-  src: url('geist/fonts/geist-sans/Geist-Variable.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
   font-family: 'Geist Mono';
   src: url('geist/fonts/geist-mono/GeistMono-Variable.woff2') format('woff2');
   font-weight: 100 900;
@@ -30,7 +24,6 @@
   --semantic-red-dim: #ff626a26;
   --semantic-amber-dim: #f4b86026;
   --paper-cream: #f7f4ed;
-  --font-sans: Geist, system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, monospace;
 }
 .content {
