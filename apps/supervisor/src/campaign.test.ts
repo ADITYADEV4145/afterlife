@@ -9,6 +9,7 @@ import {
   applyKillAllAgentsCommand,
   listSignalableCampaignWorkers,
   modelRequestsUsed,
+  reconcileOnResume,
   recordSupervisorLeaseRevocation,
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
@@ -411,6 +412,57 @@ describe('kill_all_agents command handling', () => {
     ).toMatchObject({
       status: 'rejected',
       resultJson: { reason: 'recovery_in_progress' },
+    });
+  });
+
+  it('restores a resume wait state for an exited target with a pending interruption', async () => {
+    const { campaignId, ownerId, fencingToken, workers } = setup();
+    const target = workers[0]!;
+    const now = new Date().toISOString();
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId,
+      workerId: target.id,
+      runId: target.runId,
+      interruptedOperation: 'kill_all_agents',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: now,
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence: { reason: 'kill_all_agents', priorOwnerId: 'worker-0', priorFencingToken: 1 },
+    };
+    store!.createCampaignInterruption({ campaignId, ownerId, fencingToken, interruption });
+    for (const worker of workers) {
+      store!.finishCampaignWorker({
+        campaignId,
+        ownerId,
+        fencingToken,
+        workerId: worker.id,
+        endedAt: now,
+        exitCode: null,
+        exitSignal: 'SIGKILL',
+        terminatedBySupervisor: worker.id === target.id,
+      });
+    }
+    const campaign = store!.getSupervisedCampaign(campaignId)!;
+    const reconciled = await reconcileOnResume(
+      { store: store!, repoRoot: '/repo', workspaceRoot: '/workspace', dbPath: ':memory:', artifactsRoot: '/artifacts' },
+      { campaign, ownerId, fencingToken, config: campaignConfigSchema.parse(campaign.configJson) }
+    );
+
+    expect(reconciled).toMatchObject({
+      runId: target.runId,
+      phase: 'awaiting_lease',
+      worker: { id: target.id },
+      interruption: { id: interruption.id, outcome: 'pending' },
+      previousFencingToken: 1,
     });
   });
 });

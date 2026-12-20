@@ -999,7 +999,7 @@ function finishWorker(
   });
 }
 
-async function reconcileOnResume(
+export async function reconcileOnResume(
   options: CampaignRuntimeOptions,
   owner: CampaignOwner
 ): Promise<ActiveWorker | null> {
@@ -1012,7 +1012,62 @@ async function reconcileOnResume(
     bundle?.interruptions ?? [],
     activeWorker ?? null
   );
-  if (activeWorker === undefined) return null;
+  if (activeWorker === undefined) {
+    const pendingInterruption =
+      bundle?.interruptions.find((candidate) => candidate.outcome === 'pending') ?? null;
+    const interruptedWorker =
+      pendingInterruption === null
+        ? null
+        : (bundle?.workers.find((worker) => worker.id === pendingInterruption.workerId) ?? null);
+    const interruptedRun =
+      pendingInterruption === null ? null : options.store.getRun(pendingInterruption.runId);
+    if (pendingInterruption === null || interruptedWorker === null || interruptedRun === null) {
+      return null;
+    }
+    if (isTerminalRun(interruptedRun)) {
+      const lease = options.store.getWorkerLease(interruptedRun.id);
+      recoverCompletedWorker({
+        store: options.store,
+        owner,
+        interruption: pendingInterruption,
+        previousFencingToken:
+          typeof pendingInterruption.evidence.previousFencingToken === 'number'
+            ? pendingInterruption.evidence.previousFencingToken
+            : (lease?.fencingToken ?? null),
+        restartAt: pendingInterruption.restartAt ?? interruptedWorker.startedAt,
+        maxAttemptsReached:
+          recoveryAttemptsForRun(options.store, owner.campaign.id, interruptedRun.id) >=
+          owner.config.maxRecoveryAttempts,
+      });
+      return null;
+    }
+    const lease = options.store.getWorkerLease(interruptedRun.id);
+    return {
+      runId: interruptedRun.id,
+      role: interruptedWorker.role,
+      phase: 'awaiting_lease',
+      child: null,
+      adopted: false,
+      startedAt: interruptedWorker.startedAt,
+      closeResult: null,
+      output: '',
+      worker: interruptedWorker,
+      scheduleEvidence: null,
+      interruptAt: null,
+      interruption: pendingInterruption,
+      previousFencingToken:
+        typeof pendingInterruption.evidence.previousFencingToken === 'number'
+          ? pendingInterruption.evidence.previousFencingToken
+          : (lease?.fencingToken ?? null),
+      restartAt: null,
+      recoveryDeadline: null,
+      leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+      terminationKind: null,
+      terminationDeadline: null,
+      terminationInterruption: null,
+      signalAccepted: false,
+    };
+  }
   const run = options.store.getRun(activeWorker.runId);
   const currentTicks = readProcessStartTicks(activeWorker.pid);
   const alive = currentTicks !== null && currentTicks === activeWorker.processStartTicks;
