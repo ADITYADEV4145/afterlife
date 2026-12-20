@@ -89,6 +89,19 @@ This document defines the REST API and Server-Sent Events (SSE) contract for the
 - **`GET /api/v1/runs/:runId/artifacts/:artifactId`**
   - Access scoped and integrity-checked build/run artifacts. A repair patch artifact returns its original envelope unless requested with `?format=diff`.
 
+### 6. Local Demo Campaigns
+
+Campaign routes are available only when `AFTERLIFE_LOCAL_DEMO=true` and the request uses a loopback Host.
+
+- **`GET /api/v1/campaigns`** and **`GET /api/v1/campaigns/:campaignId`**
+  - Return campaign records with workers, interruptions, recovery receipts, and the independent `verifyCampaign` result.
+- **`GET /api/v1/campaigns/:campaignId/kill-preview`**
+  - Return active registered workers as `{ id, role, pid, runId, phase }`.
+- **`POST /api/v1/campaigns/:campaignId/commands`**
+  - Body: `{ command: "kill_all_agents", confirmCampaignId, expectedWorkerIds }`.
+  - Returns `409` if the confirmation or order-insensitive active worker set is stale; otherwise returns `202` with the pending command. The API only enqueues it; the supervisor performs guarded termination and recovery.
+  - All responses are validated against the dashboard contract schemas.
+
 ---
 
 ## Operational Constraints & Integration Notes

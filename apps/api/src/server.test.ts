@@ -1,0 +1,182 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AfterlifeStore } from '@afterlife/storage';
+import { readProcessStartTicks } from '@afterlife/supervisor';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createDashboardApi } from './server.js';
+
+describe('local-demo campaign API', () => {
+  let directory = '';
+  let api: ReturnType<typeof createDashboardApi> | null = null;
+  let baseUrl = '';
+  let campaignId = '';
+  let workerId = '';
+  let originalLocalDemo: string | undefined;
+
+  async function start(localDemoEnabled: boolean) {
+    originalLocalDemo = process.env.AFTERLIFE_LOCAL_DEMO;
+    process.env.AFTERLIFE_LOCAL_DEMO = localDemoEnabled ? 'true' : 'false';
+    directory = mkdtempSync(join(tmpdir(), 'afterlife-campaign-api-'));
+    const dbPath = join(directory, 'api.sqlite');
+    const artifactsRoot = join(directory, 'artifacts');
+    const store = new AfterlifeStore(dbPath);
+    const now = new Date().toISOString();
+    const digest = createHash('sha256').update('campaign-api-test').digest('hex');
+    const projectId = randomUUID();
+    store.saveProject({
+      id: projectId,
+      schemaVersion: 1,
+      createdAt: now,
+      correlationId: 'campaign-api-test',
+      name: 'Campaign API test',
+      sourceRevision: 'fixture',
+      configurationHash: digest,
+      evidenceReferences: [],
+    });
+    const runId = randomUUID();
+    store.saveRun({
+      id: runId,
+      schemaVersion: 1,
+      createdAt: now,
+      correlationId: 'campaign-api-run',
+      projectId,
+      status: 'running',
+      executionMode: 'fixture_test',
+      sequenceNumber: 0,
+      sourceRevision: 'fixture',
+      configurationHash: digest,
+      attemptNumber: 1,
+      evidenceReferences: [],
+      metadata: {},
+    });
+    const config = {
+      durationMs: 60_000,
+      cycleIntervalMs: 1000,
+      roles: ['experiment_campaign'],
+      mode: 'fixture_test',
+      seed: 7,
+      maxInterruptions: 2,
+      minInterruptionIntervalMs: 0,
+      interruptProbability: 0,
+      interruptDelayRangeMs: [0, 0],
+      maxRecoveryAttempts: 2,
+      recoveryTimeoutMs: 5000,
+      maxModelRequests: 10,
+      maxConcurrentWorkers: 1,
+    };
+    campaignId = randomUUID();
+    store.createSupervisedCampaign({
+      id: campaignId,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      executionMode: 'fixture_test',
+      configJson: config,
+      configDigest: createHash('sha256').update(JSON.stringify(config)).digest('hex'),
+      supervisorOwnerId: 'api-supervisor',
+      supervisorFencingToken: 1,
+      startedAt: now,
+      endedAt: null,
+      endReason: null,
+    });
+    const processStartTicks = readProcessStartTicks(process.pid);
+    if (processStartTicks === null) throw new Error('Current process start ticks are unavailable');
+    workerId = randomUUID();
+    store.registerCampaignWorker({
+      campaignId,
+      ownerId: 'api-supervisor',
+      fencingToken: 1,
+      worker: {
+        id: workerId,
+        campaignId,
+        runId,
+        role: 'experiment_campaign',
+        expectedRunMode: 'fixture_test',
+        scheduleEvidence: { interrupt: false },
+        phase: 'start',
+        pid: process.pid,
+        processStartTicks,
+        startedAt: now,
+        endedAt: null,
+        exitCode: null,
+        exitSignal: null,
+        terminatedBySupervisor: false,
+      },
+    });
+    store.close();
+
+    api = createDashboardApi(dbPath, artifactsRoot);
+    await new Promise<void>((resolve, reject) => {
+      api!.server.once('error', reject);
+      api!.server.listen(0, '127.0.0.1', resolve);
+    });
+    const address = api.server.address();
+    if (address === null || typeof address === 'string') throw new Error('API did not bind TCP');
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  }
+
+  afterEach(async () => {
+    await api?.close();
+    api = null;
+    if (directory) rmSync(directory, { recursive: true, force: true });
+    if (originalLocalDemo === undefined) delete process.env.AFTERLIFE_LOCAL_DEMO;
+    else process.env.AFTERLIFE_LOCAL_DEMO = originalLocalDemo;
+  });
+
+  it('returns 503 for campaign routes when local demo is disabled and reports health accurately', async () => {
+    await start(false);
+    const health = await fetch(`${baseUrl}/api/v1/health`);
+    expect(await health.json()).toMatchObject({ localDemoEnabled: false });
+
+    const campaigns = await fetch(`${baseUrl}/api/v1/campaigns`);
+    expect(campaigns.status).toBe(503);
+  });
+
+  it('rejects stale confirmation and active worker sets with 409', async () => {
+    await start(true);
+    const preview = await fetch(`${baseUrl}/api/v1/campaigns/${campaignId}/kill-preview`);
+    expect(await preview.json()).toEqual([
+      expect.objectContaining({
+        id: workerId,
+        role: 'experiment_campaign',
+        runId: expect.any(String),
+      }),
+    ]);
+    const post = (confirmCampaignId: string, expectedWorkerIds: string[]) =>
+      fetch(`${baseUrl}/api/v1/campaigns/${campaignId}/commands`, {
+        method: 'POST',
+        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          command: 'kill_all_agents',
+          confirmCampaignId,
+          expectedWorkerIds,
+        }),
+      });
+
+    expect((await post('different-campaign', [workerId])).status).toBe(409);
+    expect((await post(campaignId, [])).status).toBe(409);
+  });
+
+  it('enqueues a confirmed kill command and returns 202 without signalling workers', async () => {
+    await start(true);
+    const response = await fetch(`${baseUrl}/api/v1/campaigns/${campaignId}/commands`, {
+      method: 'POST',
+      headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        command: 'kill_all_agents',
+        confirmCampaignId: campaignId,
+        expectedWorkerIds: [workerId],
+      }),
+    });
+
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({
+      campaignId,
+      command: 'kill_all_agents',
+      status: 'pending',
+      requestedBy: 'local-dashboard',
+    });
+  });
+});

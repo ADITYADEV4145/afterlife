@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { trustedChildPath, type RecoveryWorkflowKind, type Run } from '@afterlife/domain';
 import {
   AfterlifeStore,
+  type CampaignCommandRecord,
   type CampaignInterruptionRecord,
   type CampaignWorkerRecord,
   type SupervisedCampaignRecord,
@@ -62,6 +63,28 @@ export interface CampaignRuntimeOptions {
   readonly signal?: AbortSignal;
   readonly onCampaignCreated?: (campaignId: string) => void;
 }
+
+export interface CampaignProcessControl {
+  readonly readStartTicks: (pid: number) => string | null;
+  readonly signal: (pid: number, signal: NodeJS.Signals) => boolean;
+}
+
+export interface KillAllAgentsRecovery {
+  readonly worker: CampaignWorkerRecord;
+  readonly interruption: CampaignInterruptionRecord;
+}
+
+const systemProcessControl: CampaignProcessControl = {
+  readStartTicks: readProcessStartTicks,
+  signal(pid, signal) {
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
 
 interface CampaignOwner {
   readonly campaign: SupervisedCampaignRecord;
@@ -291,6 +314,7 @@ function buildInterruption(
     evidence: {
       reason,
       expectedRunMode: worker.expectedRunMode,
+      priorOwnerId: store.getWorkerLease(worker.runId)?.ownerId ?? null,
       priorFencingToken: store.getWorkerLease(worker.runId)?.fencingToken ?? null,
       ...evidence,
     },
@@ -301,7 +325,8 @@ function signalRegisteredWorker(
   store: AfterlifeStore,
   owner: CampaignOwner,
   workerId: string,
-  signal: NodeJS.Signals
+  signal: NodeJS.Signals,
+  processControl: CampaignProcessControl = systemProcessControl
 ): boolean {
   store.assertSupervisedCampaignOwnership(owner.campaign.id, owner.ownerId, owner.fencingToken);
   const bundle = store.listCampaignEvidence(owner.campaign.id);
@@ -313,22 +338,173 @@ function signalRegisteredWorker(
       campaignId: owner.campaign.id,
       pid: worker?.pid ?? -1,
       registeredStartTicks: worker?.processStartTicks ?? '',
-      currentStartTicks: worker === undefined ? null : readProcessStartTicks(worker.pid),
+      currentStartTicks: worker === undefined ? null : processControl.readStartTicks(worker.pid),
       runStatus: run?.status ?? null,
     })
   ) {
     return false;
   }
-  try {
-    process.kill(worker!.pid, signal);
-    return true;
-  } catch {
-    return false;
-  }
+  return processControl.signal(worker!.pid, signal);
 }
 
 function updateActive(active: ActiveWorker, updates: Partial<ActiveWorker>): ActiveWorker {
   return { ...active, ...updates };
+}
+
+export function applyKillAllAgentsCommand(input: {
+  readonly store: AfterlifeStore;
+  readonly campaignId: string;
+  readonly ownerId: string;
+  readonly fencingToken: number;
+  readonly command: CampaignCommandRecord;
+  readonly processControl?: CampaignProcessControl;
+}): {
+  readonly affectedWorkers: readonly {
+    readonly workerId: string;
+    readonly role: SupervisedCampaignRole;
+    readonly pid: number;
+    readonly runId: string;
+    readonly accepted: boolean;
+  }[];
+  readonly recoveries: readonly KillAllAgentsRecovery[];
+  readonly status: 'applied' | 'rejected';
+} {
+  if (input.command.command !== 'kill_all_agents' || input.command.status !== 'pending') {
+    throw new Error('A pending kill_all_agents command is required.');
+  }
+  const campaign = input.store.getSupervisedCampaign(input.campaignId);
+  if (campaign === null) throw new Error('Supervised campaign was not found.');
+  const owner: CampaignOwner = {
+    campaign,
+    ownerId: input.ownerId,
+    fencingToken: input.fencingToken,
+    config: campaignConfigSchema.parse(campaign.configJson),
+  };
+  const processControl = input.processControl ?? systemProcessControl;
+  const evidence = input.store.listCampaignEvidence(input.campaignId);
+  if (evidence === null) throw new Error('Supervised campaign evidence was not found.');
+  if (evidence.interruptions.some((entry) => entry.outcome === 'pending')) {
+    input.store.applyCampaignCommand({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      commandId: input.command.id,
+      status: 'rejected',
+      resultJson: { reason: 'recovery_in_progress', affectedWorkers: [] },
+    });
+    return { affectedWorkers: [], recoveries: [], status: 'rejected' };
+  }
+
+  const activeWorkers = evidence.workers.filter((worker) => {
+    if (worker.endedAt !== null) return false;
+    const run = input.store.getRun(worker.runId);
+    return (
+      !isTerminalRun(run) &&
+      canSignalRegisteredWorker({
+        worker,
+        campaignId: input.campaignId,
+        pid: worker.pid,
+        registeredStartTicks: worker.processStartTicks,
+        currentStartTicks: processControl.readStartTicks(worker.pid),
+        runStatus: run?.status ?? null,
+      })
+    );
+  });
+  const affectedWorkers: {
+    workerId: string;
+    role: SupervisedCampaignRole;
+    pid: number;
+    runId: string;
+    accepted: boolean;
+  }[] = [];
+  const recoveries: KillAllAgentsRecovery[] = [];
+  for (const worker of activeWorkers) {
+    const run = input.store.getRun(worker.runId);
+    if (run === null) continue;
+    const interruption = buildInterruption(
+      owner,
+      worker,
+      run,
+      'kill_all_agents',
+      { signalAccepted: false, leaseRevokedBySupervisor: false },
+      input.store
+    );
+    input.store.createCampaignInterruption({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      interruption,
+    });
+    const accepted = signalRegisteredWorker(
+      input.store,
+      owner,
+      worker.id,
+      'SIGKILL',
+      processControl
+    );
+    const savedInterruption = input.store.updateCampaignInterruptionEvidence({
+      campaignId: input.campaignId,
+      ownerId: input.ownerId,
+      fencingToken: input.fencingToken,
+      interruptionId: interruption.id,
+      evidence: { signalAccepted: accepted },
+    });
+    affectedWorkers.push({
+      workerId: worker.id,
+      role: worker.role,
+      pid: worker.pid,
+      runId: worker.runId,
+      accepted,
+    });
+    if (accepted) {
+      recoveries.push({ worker, interruption: savedInterruption });
+    } else {
+      completeInterruption(input.store, owner, savedInterruption, {
+        outcome: 'abandoned',
+        evidence: { signalAccepted: false },
+      });
+    }
+  }
+  input.store.applyCampaignCommand({
+    campaignId: input.campaignId,
+    ownerId: input.ownerId,
+    fencingToken: input.fencingToken,
+    commandId: input.command.id,
+    status: 'applied',
+    resultJson: { stopping: false, affectedWorkers },
+  });
+  return { affectedWorkers, recoveries, status: 'applied' };
+}
+
+function pendingKillRecovery(
+  worker: CampaignWorkerRecord,
+  interruption: CampaignInterruptionRecord
+): ActiveWorker {
+  return {
+    runId: worker.runId,
+    role: worker.role,
+    phase: 'start',
+    child: null,
+    adopted: true,
+    startedAt: worker.startedAt,
+    closeResult: null,
+    output: '',
+    worker,
+    scheduleEvidence: null,
+    interruptAt: null,
+    interruption,
+    previousFencingToken:
+      typeof interruption.evidence.priorFencingToken === 'number'
+        ? interruption.evidence.priorFencingToken
+        : null,
+    restartAt: null,
+    recoveryDeadline: null,
+    leaseExpiresAt: null,
+    terminationKind: null,
+    terminationDeadline: null,
+    terminationInterruption: null,
+    signalAccepted: true,
+  };
 }
 
 function spawnWorkerProcess(
@@ -882,6 +1058,7 @@ async function runCampaignLoop(
   let decisionIndex = priorStarts;
   let nextStartAt = Date.now();
   let active = resume ? await reconcileOnResume(options, owner) : null;
+  const pendingKillRecoveries: ActiveWorker[] = [];
   interruptionCount = scheduledInterruptionCount(store, owner.campaign.id);
   lastInterruptionAt = latestScheduledInterruptionAt(store, owner.campaign.id);
   let stopReason: string | null = null;
@@ -900,20 +1077,45 @@ async function runCampaignLoop(
       owner.fencingToken
     );
     if (command !== null && command.status === 'pending') {
-      const stop = command.command === 'stop' || command.command === 'kill_all_agents';
-      store.applyCampaignCommand({
-        campaignId: owner.campaign.id,
-        ownerId: owner.ownerId,
-        fencingToken: owner.fencingToken,
-        commandId: command.id,
-        status: 'applied',
-        resultJson: { accepted: true, stopping: stop },
-      });
-      if (stop) {
+      if (command.command === 'kill_all_agents') {
+        const result = applyKillAllAgentsCommand({
+          store,
+          campaignId: owner.campaign.id,
+          ownerId: owner.ownerId,
+          fencingToken: owner.fencingToken,
+          command,
+        });
+        for (const recovery of result.recoveries) {
+          if (active?.worker.id === recovery.worker.id) {
+            active = updateActive(active, {
+              interruption: recovery.interruption,
+              previousFencingToken:
+                typeof recovery.interruption.evidence.priorFencingToken === 'number'
+                  ? recovery.interruption.evidence.priorFencingToken
+                  : null,
+              interruptAt: null,
+              signalAccepted: true,
+            });
+          } else {
+            pendingKillRecoveries.push(pendingKillRecovery(recovery.worker, recovery.interruption));
+          }
+        }
+      } else {
+        store.applyCampaignCommand({
+          campaignId: owner.campaign.id,
+          ownerId: owner.ownerId,
+          fencingToken: owner.fencingToken,
+          commandId: command.id,
+          status: 'applied',
+          resultJson: { accepted: true, stopping: true },
+        });
         stopReason = command.command;
         stopStatus = 'cancelled';
         transitionToStopping = true;
       }
+    }
+    if (active === null && pendingKillRecoveries.length > 0) {
+      active = pendingKillRecoveries.shift() ?? null;
     }
     if (signal?.aborted && stopReason === null) {
       stopReason = 'signal';
@@ -942,7 +1144,8 @@ async function runCampaignLoop(
       active !== null &&
       stopReason !== null &&
       stopReason !== 'duration_elapsed' &&
-      active.terminationKind === null
+      active.terminationKind === null &&
+      active.interruption?.evidence.reason !== 'kill_all_agents'
     ) {
       if (active.phase === 'awaiting_lease') {
         if (active.interruption !== null) {
@@ -996,6 +1199,7 @@ async function runCampaignLoop(
       active !== null &&
       active.phase === 'start' &&
       active.interruptAt !== null &&
+      active.interruption === null &&
       stopReason === null
     ) {
       if (Date.now() >= active.interruptAt) {
@@ -1182,6 +1386,48 @@ async function runCampaignLoop(
         } else {
           active = null;
         }
+      } else if (active.interruption?.evidence.reason === 'kill_all_agents') {
+        const lease = store.getWorkerLease(active.runId);
+        let leaseRevokedBySupervisor = false;
+        if (
+          active.signalAccepted &&
+          typeof active.interruption.evidence.priorOwnerId === 'string' &&
+          typeof active.interruption.evidence.priorFencingToken === 'number'
+        ) {
+          try {
+            store.revokeWorkerLeaseForDeadOwner({
+              runId: active.runId,
+              expectedOwnerId: active.interruption.evidence.priorOwnerId,
+              expectedFencingToken: active.interruption.evidence.priorFencingToken,
+              reason: 'kill_all_agents',
+            });
+            leaseRevokedBySupervisor = true;
+          } catch {
+            leaseRevokedBySupervisor = false;
+          }
+        }
+        const interruption = store.updateCampaignInterruptionEvidence({
+          campaignId: owner.campaign.id,
+          ownerId: owner.ownerId,
+          fencingToken: owner.fencingToken,
+          interruptionId: active.interruption.id,
+          evidence: { leaseRevokedBySupervisor },
+        });
+        const remainingLease = store.getWorkerLease(active.runId);
+        active = updateActive(active, {
+          worker: finishedWorker,
+          phase: 'awaiting_lease',
+          child: null,
+          adopted: false,
+          closeResult: null,
+          interruption,
+          previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
+          leaseExpiresAt: leaseRevokedBySupervisor
+            ? Date.now()
+            : remainingLease === null
+              ? Date.now()
+              : Date.parse(remainingLease.expiresAt),
+        });
       } else if (active.adopted) {
         const run = store.getRun(active.runId);
         if (active.interruption !== null) {
@@ -1196,12 +1442,19 @@ async function runCampaignLoop(
             previousFencingToken: active.previousFencingToken ?? lease?.fencingToken ?? null,
           });
         } else if (run !== null && !isTerminalRun(run)) {
+          const unexpectedTermination =
+            closeResult.exitSignal !== null ||
+            (closeResult.exitCode !== null && closeResult.exitCode !== 0);
           const interruption = buildInterruption(
             owner,
             finishedWorker,
             run,
-            'supervisor_restart',
-            { priorSupervisorLost: true },
+            unexpectedTermination ? 'unexpected_termination' : 'supervisor_restart',
+            {
+              priorSupervisorLost: !unexpectedTermination,
+              exitCode: closeResult.exitCode,
+              exitSignal: closeResult.exitSignal,
+            },
             store
           );
           store.createCampaignInterruption({
@@ -1242,7 +1495,49 @@ async function runCampaignLoop(
         }
         const run = store.getRun(active.runId);
         const attempts = recoveryAttemptsForRun(store, owner.campaign.id, active.runId);
-        if (run !== null && !isTerminalRun(run) && attempts < config.maxRecoveryAttempts) {
+        const unexpectedTermination =
+          closeResult.exitSignal !== null ||
+          (closeResult.exitCode !== null && closeResult.exitCode !== 0);
+        if (run !== null && !isTerminalRun(run) && unexpectedTermination) {
+          const unexpectedInterruption = buildInterruption(
+            owner,
+            finishedWorker,
+            run,
+            'unexpected_termination',
+            { exitCode: closeResult.exitCode, exitSignal: closeResult.exitSignal },
+            store
+          );
+          store.createCampaignInterruption({
+            campaignId: owner.campaign.id,
+            ownerId: owner.ownerId,
+            fencingToken: owner.fencingToken,
+            interruption: unexpectedInterruption,
+          });
+          if (
+            recoveryAttemptsForRun(store, owner.campaign.id, active.runId) >=
+            config.maxRecoveryAttempts
+          ) {
+            completeInterruption(store, owner, unexpectedInterruption, {
+              outcome: 'abandoned',
+              evidence: { maxRecoveryAttemptsReached: true },
+            });
+            active = null;
+          } else {
+            const lease = store.getWorkerLease(active.runId);
+            active = updateActive(active, {
+              worker: finishedWorker,
+              phase: 'awaiting_lease',
+              child: null,
+              closeResult: null,
+              interruption: unexpectedInterruption,
+              previousFencingToken: lease?.fencingToken ?? null,
+              restartAt: null,
+              recoveryDeadline: null,
+              leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+              signalAccepted: false,
+            });
+          }
+        } else if (run !== null && !isTerminalRun(run) && attempts < config.maxRecoveryAttempts) {
           const retryInterruption = buildInterruption(
             owner,
             finishedWorker,
@@ -1287,11 +1582,14 @@ async function runCampaignLoop(
       } else {
         const run = store.getRun(active.runId);
         if (run !== null && !isTerminalRun(run)) {
+          const unexpectedTermination =
+            closeResult.exitSignal !== null ||
+            (closeResult.exitCode !== null && closeResult.exitCode !== 0);
           const interruption = buildInterruption(
             owner,
             finishedWorker,
             run,
-            'worker_exited_nonterminal',
+            unexpectedTermination ? 'unexpected_termination' : 'worker_exited_nonterminal',
             { exitCode: closeResult.exitCode, exitSignal: closeResult.exitSignal },
             store
           );

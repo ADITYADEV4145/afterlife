@@ -2801,6 +2801,91 @@ export class AfterlifeStore {
     });
   }
 
+  public revokeWorkerLeaseForDeadOwner(input: {
+    readonly runId: string;
+    readonly expectedOwnerId: string;
+    readonly expectedFencingToken: number;
+    readonly reason: string;
+  }): WorkerLease {
+    if (
+      !input.runId.trim() ||
+      !input.expectedOwnerId.trim() ||
+      !Number.isSafeInteger(input.expectedFencingToken) ||
+      input.expectedFencingToken < 1 ||
+      !input.reason.trim()
+    ) {
+      throw new Error('Worker lease revocation requires a run, owner, token, and reason.');
+    }
+    return this.transaction(() => {
+      const run = this.getRun(input.runId);
+      if (run === null) {
+        throw new Error(`Run was not found for worker lease revocation: ${input.runId}`);
+      }
+      const current = this.db
+        .prepare(
+          `SELECT owner_id AS ownerId, fencing_token AS fencingToken
+           FROM worker_leases WHERE run_id = ?`
+        )
+        .get(input.runId) as { ownerId: string; fencingToken: number } | undefined;
+      if (
+        current === undefined ||
+        current.ownerId !== input.expectedOwnerId ||
+        Number(current.fencingToken) !== input.expectedFencingToken
+      ) {
+        throw new Error(`Worker lease owner or fencing token changed for run ${input.runId}.`);
+      }
+
+      const now = new Date().toISOString();
+      const updated = this.db
+        .prepare(
+          `UPDATE worker_leases SET expires_at = ?, updated_at = ?
+           WHERE run_id = ? AND owner_id = ? AND fencing_token = ?`
+        )
+        .run(now, now, input.runId, input.expectedOwnerId, input.expectedFencingToken);
+      if (Number(updated.changes) !== 1) {
+        throw new Error(`Worker lease revocation was fenced for run ${input.runId}.`);
+      }
+      const latest = this.db
+        .prepare(
+          'SELECT sequence_number FROM run_events WHERE run_id = ? ORDER BY sequence_number DESC LIMIT 1'
+        )
+        .get(run.id) as { sequence_number: number } | undefined;
+      const event: RunEvent = {
+        id: randomUUID(),
+        schemaVersion: 1,
+        createdAt: now,
+        correlationId: run.correlationId,
+        runId: run.id,
+        sequenceNumber: (latest?.sequence_number ?? -1) + 1,
+        eventType: 'worker.lease_revoked_by_supervisor',
+        payload: {
+          ownerId: input.expectedOwnerId,
+          fencingToken: input.expectedFencingToken,
+          reason: input.reason,
+        },
+        sourceRevision: run.sourceRevision,
+        configurationHash: run.configurationHash,
+        executionMode: run.executionMode,
+        attemptNumber: run.attemptNumber,
+        evidenceReferences: [],
+      };
+      this.saveRecord('run_events', event, runEventSchema, {
+        run_id: event.runId,
+        sequence_number: event.sequenceNumber,
+        event_type: event.eventType,
+        agent_id: null,
+        operation_id: null,
+      });
+      return {
+        runId: input.runId,
+        ownerId: input.expectedOwnerId,
+        fencingToken: input.expectedFencingToken,
+        expiresAt: now,
+        updatedAt: now,
+      };
+    });
+  }
+
   private validateLeaseOptions(options: AcquireWorkerLeaseOptions): void {
     if (!options.runId.trim() || !options.ownerId.trim()) {
       throw new Error('Worker lease runId and ownerId must be non-empty');
@@ -3417,6 +3502,41 @@ export class AfterlifeStore {
         );
       if (Number(result.changes) !== 1) {
         throw new Error('Campaign interruption completion was fenced.');
+      }
+      return updated;
+    });
+  }
+
+  public updateCampaignInterruptionEvidence(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly interruptionId: string;
+    readonly evidence: Record<string, unknown>;
+  }): CampaignInterruptionRecord {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const current = this.findCampaignInterruption(input.interruptionId);
+      if (
+        current === null ||
+        current.campaignId !== input.campaignId ||
+        current.outcome !== 'pending'
+      ) {
+        throw new Error('Pending campaign interruption was not found.');
+      }
+      const updated = campaignInterruptionRecordSchema.parse({
+        ...current,
+        evidence: { ...current.evidence, ...input.evidence },
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE campaign_interruptions SET evidence_json = ?
+           WHERE id = ? AND campaign_id = ? AND outcome = 'pending'`
+        )
+        .run(JSON.stringify(updated.evidence), updated.id, updated.campaignId);
+      if (Number(result.changes) !== 1) {
+        throw new Error('Campaign interruption evidence update was fenced.');
       }
       return updated;
     });

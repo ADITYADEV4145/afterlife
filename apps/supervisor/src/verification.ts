@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { RecoveryReceipt } from '@afterlife/domain';
-import { AfterlifeStore, RunArtifactStore, type CampaignEvidenceBundle } from '@afterlife/storage';
+import {
+  AfterlifeStore,
+  RunArtifactStore,
+  type CampaignEvidenceBundle,
+  type CampaignWorkerRecord,
+} from '@afterlife/storage';
 import { campaignConfigSchema, expectedRunModeForRole } from './config.js';
 
 export interface CampaignVerificationResult {
@@ -15,6 +20,19 @@ function digestJson(value: unknown): string {
 
 function isTerminalRunStatus(status: string): boolean {
   return ['completed', 'failed', 'cancelled'].includes(status);
+}
+
+export function workerTerminationFinding(
+  worker: CampaignWorkerRecord,
+  interruptionWorkerIds: ReadonlySet<string>
+): string | null {
+  if (
+    (worker.exitSignal !== null || (worker.exitCode !== null && worker.exitCode !== 0)) &&
+    !interruptionWorkerIds.has(worker.id)
+  ) {
+    return `worker_terminated_without_interruption:${worker.id}`;
+  }
+  return null;
 }
 
 function findReceipt(
@@ -131,6 +149,11 @@ export function verifyCampaign(
     ) {
       findings.push(`supervisor_terminated_worker_without_interruption:${worker.id}`);
     }
+    const terminationFinding = workerTerminationFinding(
+      worker,
+      new Set(evidence.interruptions.map((interruption) => interruption.workerId))
+    );
+    if (terminationFinding !== null) findings.push(terminationFinding);
     if (worker.endedAt === null && evidence.campaign.status !== 'running') {
       findings.push(`worker_not_finished:${worker.id}`);
     }

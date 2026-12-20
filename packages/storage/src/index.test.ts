@@ -952,6 +952,55 @@ describe('AfterlifeStore & Migration Core', () => {
     );
   });
 
+  it('revokes a dead owner lease only with its fence and appends a run event', () => {
+    const runId = seedRun();
+    const first = store.acquireWorkerLease({
+      runId,
+      ownerId: 'dead-worker',
+      leaseDurationMs: 30_000,
+      now: validTimestamp,
+    });
+    if (first === null) throw new Error('Expected initial worker lease');
+    const revoke = (expectedOwnerId: string, expectedFencingToken: number) =>
+      store.revokeWorkerLeaseForDeadOwner({
+        runId,
+        expectedOwnerId,
+        expectedFencingToken,
+        reason: 'kill_all_agents',
+      });
+
+    expect(() => revoke('different-worker', first.fencingToken)).toThrow(/owner or fencing token/);
+    expect(() => revoke(first.ownerId, first.fencingToken + 1)).toThrow(/owner or fencing token/);
+    expect(store.getWorkerLease(runId)).toMatchObject({
+      ownerId: first.ownerId,
+      fencingToken: first.fencingToken,
+      expiresAt: first.expiresAt,
+    });
+
+    const revoked = revoke(first.ownerId, first.fencingToken);
+    expect(revoked).toMatchObject({
+      ownerId: first.ownerId,
+      fencingToken: first.fencingToken,
+      expiresAt: revoked.updatedAt,
+    });
+    expect(store.listRunEvents(runId).at(-1)).toMatchObject({
+      eventType: 'worker.lease_revoked_by_supervisor',
+      payload: {
+        ownerId: first.ownerId,
+        fencingToken: first.fencingToken,
+        reason: 'kill_all_agents',
+      },
+    });
+    expect(
+      store.acquireWorkerLease({
+        runId,
+        ownerId: 'replacement-worker',
+        leaseDurationMs: 30_000,
+        now: new Date(Date.parse(revoked.expiresAt) + 1).toISOString(),
+      })
+    ).toMatchObject({ fencingToken: first.fencingToken + 1 });
+  });
+
   it('creates, completes, and lists validated recovery receipts', () => {
     const runId = seedRun();
     const receiptId = randomUUID();
