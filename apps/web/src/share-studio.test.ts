@@ -9,6 +9,19 @@ describe('Share Studio public projection', () => {
     expect(publicShareData(sample.run, null, true)).toBeNull();
   });
 
+  it('counts preserved checkpoint steps without treating missing evidence as zero', () => {
+    const receipt = { ...sample.receipts[0], outcome: 'completed' as const, durationMs: 125 };
+    const project = (recovery: typeof receipt) =>
+      publicShareData(sample.run, { ...sample.report, recoveryReceipts: [recovery] }, false);
+
+    expect(project(receipt)).toMatchObject({ recoveryDuration: 125, reusedActions: 2 });
+    expect(project({ ...receipt, skippedSteps: [] })?.reusedActions).toBe(0);
+    expect(project({ ...receipt, skippedSteps: undefined })?.reusedActions).toBeNull();
+    expect(
+      project({ ...receipt, skippedSteps: undefined, reused: ['recorded-action'] })?.reusedActions
+    ).toBe(1);
+  });
+
   it('strips private text, IDs, paths, and arbitrary numbers from the preview and draft', () => {
     const privateValue = 'private@example.test sk-unsafe /home/private/customer';
     const report = {

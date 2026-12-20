@@ -93,7 +93,7 @@ export function publicShareData(
     candidates: count(stats.candidates),
     reviewable: count(stats.acceptedForReview),
     recoveryDuration: count(recovery?.durationMs),
-    reusedActions: recovery ? recovery.reused.length : null,
+    reusedActions: recovery?.skippedSteps?.length ?? (recovery?.reused.length || null),
     originalOrders: lastOrderCount(matchingReplay?.original ?? null),
     repairedOrders: lastOrderCount(matchingReplay?.candidate ?? null),
     agents: names.flatMap((name, index) => {
