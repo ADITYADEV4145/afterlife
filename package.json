@@ -18,6 +18,8 @@
     "build:snapshot": "node scripts/build-snapshot.mjs",
     "typecheck": "tsc -b tsconfig.json apps/api --pretty false && npm run typecheck -w @afterlife/web && npm run typecheck -w @afterlife/site",
     "snapshot:capture": "node scripts/snapshot/capture.mjs",
+    "dashboard": "node scripts/dashboard.mjs",
+    "dashboard:replay": "node scripts/dashboard.mjs --replay",
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "test": "vitest run --config vitest.config.ts",

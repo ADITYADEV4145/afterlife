@@ -125,4 +125,12 @@ Run `npm run dev -w @afterlife/web` and open
 For persisted evidence, run the loopback API and select a completed campaign in the dashboard.
 Choose the report, template, platform and aspect ratio; review the image and copy before enabling
 downloads. No external transmission is needed. Platform composers are unavailable for SAMPLE.
+
+## Run the dashboard locally
+
+See the [README local dashboard guide](../README.md#run-the-dashboard-locally) for Node.js
+requirements, installation, the `dashboard` and `dashboard:replay` commands, URLs, and credential
+boundaries. The replay command reads a fresh temporary copy of the checked-in
+[recorded KILL ALL AGENTS evidence](../evidence/recorded/README.md); it does not start a campaign or
+enable the supervisor controls.
 The live model, voice, and publication workflows are not part of the demo.

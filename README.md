@@ -49,6 +49,41 @@ The registered checkout fixture at `fixtures/checkout/` is a local-only syntheti
 with separate application and payment-ledger databases. Phase 02 interrupts only this fixture at
 declared boundaries; it does not execute arbitrary application code.
 
+## Run the dashboard locally
+
+Requires Node.js `>=22.18.0`. Clone the repository and install the locked dependencies:
+
+```bash
+git clone https://github.com/ADITYADEV4145/afterlife.git
+cd afterlife
+npm ci
+```
+
+Start the persistent local dashboard and API:
+
+```bash
+npm run dashboard
+```
+
+Open the dashboard at http://127.0.0.1:3000; the API health endpoint is
+http://127.0.0.1:8787/api/v1/health. Local campaigns are enabled, but API run creation remains
+disabled.
+
+To inspect the recorded recovery without live providers or supervisor controls, start a fresh copy
+of the checked-in evidence:
+
+```bash
+npm run dashboard:replay
+```
+
+It opens the recorded run at http://127.0.0.1:3000/?view=overview&run=7b87d804-d29e-4bd8-96f5-c26676313b6b
+with local demo controls disabled. The read-only [hosted snapshot](https://afterlife-observatory.netlify.app/)
+is available separately from the [public landing site](https://afterlife-lab.netlify.app).
+
+Local fixture inspection needs no external credentials. Live model/Tirion use and quality scans
+require configured access or credits; Slack, Discord, WhatsApp, SMTP, and ElevenLabs features need
+their respective provider configuration. External delivery is not enabled by these local commands.
+
 ## Local dashboard
 
 The full repair-to-dashboard sequence below was not repeated for this launch. The launch check
