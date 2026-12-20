@@ -305,6 +305,11 @@ function reconcileStartSchedule(
   };
 }
 
+function priorFencingTokenFrom(evidence: Record<string, unknown>): number | null {
+  const token = evidence.priorFencingToken ?? evidence.previousFencingToken;
+  return typeof token === 'number' ? token : null;
+}
+
 function buildInterruption(
   owner: CampaignOwner,
   worker: CampaignWorkerRecord,
@@ -359,9 +364,9 @@ export function recordSupervisorLeaseRevocation(input: {
   readonly leaseRevokedBySupervisor: boolean;
 } {
   const priorOwnerId = input.interruption.evidence.priorOwnerId;
-  const priorFencingToken = input.interruption.evidence.priorFencingToken;
+  const priorFencingToken = priorFencingTokenFrom(input.interruption.evidence);
   let leaseRevokedBySupervisor = false;
-  if (typeof priorOwnerId === 'string' && typeof priorFencingToken === 'number') {
+  if (typeof priorOwnerId === 'string' && priorFencingToken !== null) {
     try {
       input.store.revokeWorkerLeaseForDeadOwner({
         runId: input.runId,
@@ -571,10 +576,7 @@ function pendingKillRecovery(
     scheduleEvidence: null,
     interruptAt: null,
     interruption,
-    previousFencingToken:
-      typeof interruption.evidence.priorFencingToken === 'number'
-        ? interruption.evidence.priorFencingToken
-        : null,
+    previousFencingToken: priorFencingTokenFrom(interruption.evidence),
     restartAt: null,
     recoveryDeadline: null,
     leaseExpiresAt: null,
@@ -1072,9 +1074,7 @@ export async function reconcileOnResume(
         owner,
         interruption: pendingInterruption,
         previousFencingToken:
-          typeof pendingInterruption.evidence.previousFencingToken === 'number'
-            ? pendingInterruption.evidence.previousFencingToken
-            : (lease?.fencingToken ?? null),
+          priorFencingTokenFrom(pendingInterruption.evidence) ?? lease?.fencingToken ?? null,
         restartAt: pendingInterruption.restartAt ?? interruptedWorker.startedAt,
         maxAttemptsReached:
           recoveryAttemptsForRun(options.store, owner.campaign.id, interruptedRun.id) >=
@@ -1097,9 +1097,7 @@ export async function reconcileOnResume(
       interruptAt: null,
       interruption: pendingInterruption,
       previousFencingToken:
-        typeof pendingInterruption.evidence.previousFencingToken === 'number'
-          ? pendingInterruption.evidence.previousFencingToken
-          : (lease?.fencingToken ?? null),
+        priorFencingTokenFrom(pendingInterruption.evidence) ?? lease?.fencingToken ?? null,
       restartAt: null,
       recoveryDeadline: null,
       leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
@@ -1120,10 +1118,9 @@ export async function reconcileOnResume(
     ) ?? null;
   if (alive && !isTerminalRun(run)) {
     const previousFencingToken =
-      pendingInterruption !== null &&
-      typeof pendingInterruption.evidence.previousFencingToken === 'number'
-        ? pendingInterruption.evidence.previousFencingToken
-        : null;
+      pendingInterruption === null
+        ? null
+        : priorFencingTokenFrom(pendingInterruption.evidence);
     const signalAccepted =
       pendingInterruption?.workerId === activeWorker.id
         ? signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL')
@@ -1165,9 +1162,9 @@ export async function reconcileOnResume(
   if (isTerminalRun(run)) {
     if (pendingInterruption !== null) {
       const previousFencingToken =
-        typeof pendingInterruption.evidence.previousFencingToken === 'number'
-          ? pendingInterruption.evidence.previousFencingToken
-          : (options.store.getWorkerLease(ended.runId)?.fencingToken ?? null);
+        priorFencingTokenFrom(pendingInterruption.evidence) ??
+        options.store.getWorkerLease(ended.runId)?.fencingToken ??
+        null;
       recoverCompletedWorker({
         store: options.store,
         owner,
@@ -1201,9 +1198,9 @@ export async function reconcileOnResume(
     });
   }
   const previousFencingToken =
-    typeof interruption.evidence.previousFencingToken === 'number'
-      ? interruption.evidence.previousFencingToken
-      : (options.store.getWorkerLease(ended.runId)?.fencingToken ?? null);
+    priorFencingTokenFrom(interruption.evidence) ??
+    options.store.getWorkerLease(ended.runId)?.fencingToken ??
+    null;
   const lease = options.store.getWorkerLease(ended.runId);
   const leaseExpiresAt = lease === null ? Date.now() : Date.parse(lease.expiresAt);
   return {
@@ -1284,10 +1281,7 @@ async function runCampaignLoop(
           if (active?.worker.id === recovery.worker.id) {
             active = updateActive(active, {
               interruption: recovery.interruption,
-              previousFencingToken:
-                typeof recovery.interruption.evidence.priorFencingToken === 'number'
-                  ? recovery.interruption.evidence.priorFencingToken
-                  : null,
+              previousFencingToken: priorFencingTokenFrom(recovery.interruption.evidence),
               interruptAt: null,
               signalAccepted: true,
             });
@@ -1578,9 +1572,7 @@ async function runCampaignLoop(
           interruption: revocation.interruption,
           previousFencingToken:
             active.previousFencingToken ??
-            (typeof active.interruption.evidence.priorFencingToken === 'number'
-              ? active.interruption.evidence.priorFencingToken
-              : null) ??
+            priorFencingTokenFrom(active.interruption.evidence) ??
             lease?.fencingToken ??
             null,
           leaseExpiresAt: revocation.leaseRevokedBySupervisor

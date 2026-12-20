@@ -154,14 +154,15 @@ describe('kill_all_agents command handling', () => {
       reason: 'kill_all_agents',
       priorOwnerId: 'worker-0',
       priorFencingToken: 1,
-    }
+    },
+    interruptedOperation: CampaignInterruptionRecord['interruptedOperation'] = 'kill_all_agents'
   ): CampaignInterruptionRecord {
     const interruption: CampaignInterruptionRecord = {
       id: randomUUID(),
       campaignId: target.campaignId,
       workerId: target.id,
       runId: target.runId,
-      interruptedOperation: 'kill_all_agents',
+      interruptedOperation,
       lastConfirmedCheckpointSeq: null,
       completedBefore: [],
       terminatedAt: now,
@@ -501,7 +502,11 @@ describe('kill_all_agents command handling', () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const target = workers[0]!;
     const now = new Date().toISOString();
-    const interruption = createPendingInterruption(target, ownerId, fencingToken, now);
+    const interruption = createPendingInterruption(target, ownerId, fencingToken, now, {
+      reason: 'kill_all_agents',
+      priorOwnerId: 'worker-0',
+      previousFencingToken: 1,
+    });
     finishWorkers(workers, ownerId, fencingToken, now, target.id, 0, null);
     const processStartTicks = readProcessStartTicks(process.pid);
     if (processStartTicks === null)
@@ -540,6 +545,7 @@ describe('kill_all_agents command handling', () => {
         worker: { id: replacement.id },
         adopted: true,
         interruption: { id: interruption.id, outcome: 'pending' },
+        previousFencingToken: 1,
         signalAccepted: false,
       });
       expect(kill).not.toHaveBeenCalled();
@@ -548,14 +554,22 @@ describe('kill_all_agents command handling', () => {
     }
   });
 
-  it('recovers a completed adopted replacement without starting another resume', async () => {
+  it('recovers a completed adopted replacement after a scheduled interruption', async () => {
     const { campaignId, ownerId, fencingToken, workers } = setup();
     const target = workers[0]!;
     const now = new Date().toISOString();
-    const interruption = createPendingInterruption(target, ownerId, fencingToken, now, {
-      reason: 'kill_all_agents',
-      previousFencingToken: 1,
-    });
+    const interruption = createPendingInterruption(
+      target,
+      ownerId,
+      fencingToken,
+      now,
+      {
+        reason: 'scheduled_interruption',
+        priorOwnerId: 'worker-0',
+        priorFencingToken: 1,
+      },
+      'scheduled_interruption'
+    );
     finishWorkers(workers, ownerId, fencingToken, now, target.id, null, 'SIGKILL');
     const replacement: CampaignWorkerRecord = {
       ...target,
@@ -622,11 +636,17 @@ describe('kill_all_agents command handling', () => {
     });
 
     expect(startTickReads).toBe(2);
-    expect(
-      store!
-        .listCampaignEvidence(campaignId)
-        ?.interruptions.find((entry) => entry.id === interruption.id)
-    ).toMatchObject({ outcome: 'recovered' });
+    const recoveredInterruption = store!
+      .listCampaignEvidence(campaignId)
+      ?.interruptions.find((entry) => entry.id === interruption.id);
+    expect(recoveredInterruption).toMatchObject({
+      outcome: 'recovered',
+      recoveryReceiptId: expect.any(String),
+    });
+    const receipt = store!
+      .listRecoveryReceipts(target.runId)
+      .find((entry) => entry.id === recoveredInterruption?.recoveryReceiptId);
+    expect(receipt).toMatchObject({ previousFencingToken: 1, newFencingToken: 2 });
     expect(
       store!.listCampaignEvidence(campaignId)?.workers.filter((worker) => worker.phase === 'resume')
     ).toHaveLength(1);
