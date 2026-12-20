@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseTirionMaxModelRequests } from '@afterlife/integrations';
 import {
   AfterlifeStore,
@@ -18,6 +21,7 @@ import {
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
 import { readProcessStartTicks } from './process.js';
+import { verifyCampaign } from './verification.js';
 
 describe('kill_all_agents command handling', () => {
   let store: AfterlifeStore | null = null;
@@ -658,10 +662,13 @@ describe('kill_all_agents command handling', () => {
 
 describe('campaign model request budgeting', () => {
   let store: AfterlifeStore | null = null;
+  let artifactsRoot: string | null = null;
 
   afterEach(() => {
     store?.close();
     store = null;
+    if (artifactsRoot !== null) rmSync(artifactsRoot, { recursive: true, force: true });
+    artifactsRoot = null;
   });
 
   function setupLiveCampaign() {
@@ -730,7 +737,7 @@ describe('campaign model request budgeting', () => {
       runId,
       role: 'agent_review',
       expectedRunMode: 'live',
-      scheduleEvidence: {},
+      scheduleEvidence: { interrupt: false },
       phase: 'start',
       pid: 2200,
       processStartTicks: '2200',
@@ -746,7 +753,7 @@ describe('campaign model request budgeting', () => {
       fencingToken: 1,
       worker,
     });
-    return { campaignId, runId, configurationHash };
+    return { campaignId, runId, configurationHash, workerId: worker.id };
   }
 
   function addTirionOperation(
@@ -790,6 +797,123 @@ describe('campaign model request budgeting', () => {
     addTirionOperation(runId, configurationHash, 'tirion:unreported-count', {});
 
     expect(modelRequestsUsed(store!, campaignId)).toBe(1);
+  });
+
+  it('blocks a live run and records why when its exhausted budget prevents recovery', async () => {
+    const { campaignId, runId, configurationHash, workerId } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:budget-exhausted', { model_steps: 3 });
+    const now = new Date().toISOString();
+    const interruption: CampaignInterruptionRecord = {
+      id: randomUUID(),
+      campaignId,
+      workerId,
+      runId,
+      interruptedOperation: 'scheduled_interruption',
+      lastConfirmedCheckpointSeq: null,
+      completedBefore: [],
+      terminatedAt: now,
+      restartAt: null,
+      recoveryConfirmedAt: null,
+      recoveryMs: null,
+      repeatedCompleted: null,
+      resumedUnfinished: null,
+      lostWork: null,
+      outcome: 'pending',
+      recoveryReceiptId: null,
+      evidence: {
+        reason: 'scheduled_interruption',
+        priorOwnerId: 'live-budget-owner',
+        priorFencingToken: 1,
+      },
+    };
+    store!.createCampaignInterruption({
+      campaignId,
+      ownerId: 'live-budget-owner',
+      fencingToken: 1,
+      interruption,
+    });
+    store!.finishCampaignWorker({
+      campaignId,
+      ownerId: 'live-budget-owner',
+      fencingToken: 1,
+      workerId,
+      endedAt: now,
+      exitCode: null,
+      exitSignal: 'SIGKILL',
+      terminatedBySupervisor: true,
+    });
+
+    const controller = new AbortController();
+    const saveRunEvent = store!.saveRunEvent.bind(store!);
+    const saveRunEventSpy = vi.spyOn(store!, 'saveRunEvent').mockImplementation((event) => {
+      const saved = saveRunEvent(event);
+      if (event.eventType === 'campaign.model_request_budget_exhausted') controller.abort();
+      return saved;
+    });
+    try {
+      await resumeSupervisedCampaign({
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+        campaignId,
+        signal: controller.signal,
+      });
+    } finally {
+      saveRunEventSpy.mockRestore();
+    }
+
+    expect(store!.getRun(runId)?.status).toBe('blocked');
+    expect(store!.listRunEvents(runId)).toContainEqual(
+      expect.objectContaining({
+        eventType: 'campaign.model_request_budget_exhausted',
+        payload: expect.objectContaining({ reason: 'model_request_budget_exhausted' }),
+      })
+    );
+    expect(store!.listCampaignEvidence(campaignId)?.interruptions).toContainEqual(
+      expect.objectContaining({
+        id: interruption.id,
+        outcome: 'abandoned',
+        evidence: expect.objectContaining({ reason: 'model_request_budget_exhausted' }),
+      })
+    );
+    expect(store!.listRecoveryReceipts(runId)).toHaveLength(0);
+    artifactsRoot = mkdtempSync(join(tmpdir(), 'afterlife-supervisor-budget-'));
+    expect(verifyCampaign(store!, artifactsRoot, campaignId).findings).not.toContain(
+      `run_not_terminal_or_flagged:${runId}`
+    );
+  });
+
+  it('does not treat a blocked run as recoverable during takeover', async () => {
+    const { campaignId, runId } = setupLiveCampaign();
+    store!.updateRunStatus(runId, 'blocked');
+    const campaign = store!.getSupervisedCampaign(campaignId)!;
+
+    const reconciled = await reconcileOnResume(
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+        processControl: { readStartTicks: () => null, signal: () => false },
+      },
+      {
+        campaign,
+        ownerId: campaign.supervisorOwnerId,
+        fencingToken: campaign.supervisorFencingToken,
+        config: campaignConfigSchema.parse(campaign.configJson),
+      }
+    );
+
+    expect(reconciled).toBeNull();
+    expect(store!.listCampaignEvidence(campaignId)?.interruptions).toHaveLength(0);
+    expect(store!.listRecoveryReceipts(runId)).toHaveLength(0);
+    artifactsRoot = mkdtempSync(join(tmpdir(), 'afterlife-supervisor-budget-'));
+    expect(verifyCampaign(store!, artifactsRoot, campaignId).findings).not.toContain(
+      `run_not_terminal_or_flagged:${runId}`
+    );
   });
 
   it('sets the live worker environment to the remaining valid Tirion budget', () => {

@@ -19,7 +19,7 @@ function digestJson(value: unknown): string {
 }
 
 function isTerminalRunStatus(status: string): boolean {
-  return ['completed', 'failed', 'cancelled'].includes(status);
+  return ['completed', 'failed', 'cancelled', 'blocked'].includes(status);
 }
 
 export function workerTerminationFinding(

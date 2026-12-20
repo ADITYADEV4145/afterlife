@@ -23,7 +23,7 @@ import {
 } from './config.js';
 import { canSignalRegisteredWorker, readProcessStartTicks } from './process.js';
 
-const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const TERMINAL_RUN_STATUSES = new Set(['completed', 'failed', 'cancelled', 'blocked']);
 const CHILD_OUTPUT_LIMIT = 20_000;
 const RUN_CREATION_TIMEOUT_MS = 15_000;
 
@@ -803,6 +803,43 @@ function completeInterruption(
   });
 }
 
+function blockRunForModelRequestBudget(
+  store: AfterlifeStore,
+  owner: CampaignOwner,
+  runId: string
+): void {
+  const currentRun = store.getRun(runId);
+  if (currentRun === null) return;
+  const run =
+    currentRun.status === 'running' || currentRun.status === 'recovering'
+      ? store.updateRunStatus(runId, 'blocked')
+      : currentRun.status === 'blocked'
+        ? currentRun
+        : null;
+  if (run === null) return;
+  const eventType = 'campaign.model_request_budget_exhausted';
+  if (store.listRunEvents(runId).some((event) => event.eventType === eventType)) return;
+  store.saveRunEvent({
+    id: randomUUID(),
+    schemaVersion: 1,
+    createdAt: new Date().toISOString(),
+    correlationId: run.correlationId,
+    runId: run.id,
+    sequenceNumber: (store.listRunEvents(runId).at(-1)?.sequenceNumber ?? -1) + 1,
+    eventType,
+    payload: {
+      reason: 'model_request_budget_exhausted',
+      maxModelRequests: owner.config.maxModelRequests,
+      modelRequestsUsed: modelRequestsUsed(store, owner.campaign.id),
+    },
+    sourceRevision: run.sourceRevision,
+    configurationHash: run.configurationHash,
+    executionMode: run.executionMode,
+    attemptNumber: run.attemptNumber,
+    evidenceReferences: [],
+  });
+}
+
 function recoveryAttemptsForRun(store: AfterlifeStore, campaignId: string, runId: string): number {
   return (
     store.listCampaignEvidence(campaignId)?.interruptions.filter((interruption) => {
@@ -1101,6 +1138,14 @@ export async function reconcileOnResume(
     if (pendingInterruption === null || interruptedWorker === null || interruptedRun === null) {
       return null;
     }
+    if (interruptedRun.status === 'blocked') {
+      completeInterruption(options.store, owner, pendingInterruption, {
+        restartAt: null,
+        outcome: 'abandoned',
+        evidence: { recoveryNotStarted: true, runBlocked: true },
+      });
+      return null;
+    }
     if (isTerminalRun(interruptedRun)) {
       const lease = options.store.getWorkerLease(interruptedRun.id);
       recoverCompletedWorker({
@@ -1191,6 +1236,16 @@ export async function reconcileOnResume(
     exitSignal: null,
     terminatedBySupervisor: false,
   });
+  if (run?.status === 'blocked') {
+    if (pendingInterruption !== null) {
+      completeInterruption(options.store, owner, pendingInterruption, {
+        restartAt: null,
+        outcome: 'abandoned',
+        evidence: { recoveryNotStarted: true, runBlocked: true },
+      });
+    }
+    return null;
+  }
   if (isTerminalRun(run)) {
     if (pendingInterruption !== null) {
       const previousFencingToken =
@@ -1818,11 +1873,16 @@ async function runCampaignLoop(
           interruption: active.interruption,
         });
         if (resumed === null) {
+          blockRunForModelRequestBudget(store, owner, active.runId);
           if (active.interruption.outcome === 'pending') {
             completeInterruption(store, owner, active.interruption, {
               restartAt: null,
               outcome: 'abandoned',
-              evidence: { recoveryNotStarted: true, modelRequestBudgetExhausted: true },
+              evidence: {
+                reason: 'model_request_budget_exhausted',
+                recoveryNotStarted: true,
+                modelRequestBudgetExhausted: true,
+              },
             });
           }
           active = null;
