@@ -72,10 +72,7 @@ export async function dispatchDue(
     .flatMap((report) => {
       const handover = report.handover;
       const generated = Date.parse(handover?.generatedAt ?? '');
-      return handover?.source === 'LIVE' &&
-        handover.campaignId &&
-        generated >= since &&
-        generated <= now
+      return handover?.source === 'LIVE' && generated >= since && generated <= now
         ? [{ report, handover, generated }]
         : [];
     })
@@ -144,7 +141,7 @@ export async function dispatchDue(
               const value = (
                 key: 'scenarios' | 'incidents' | 'acceptedRepairs' | 'unresolvedIncidents'
               ) => report.measurements[key].value ?? 'Not measured';
-              return `[LIVE] AFTERLIFE · Weekly reliability summary\n${previousMonday} to ${monday} (exclusive) · ${completed.length} completed campaigns\nScenarios: ${value('scenarios')} · Incidents: ${value('incidents')}\nReady for review: ${value('acceptedRepairs')} · Unresolved: ${value('unresolvedIncidents')}`;
+              return `[LIVE] AFTERLIFE · Weekly reliability summary\n${previousMonday} to ${monday} (exclusive) · ${completed.length} completed handovers\nScenarios: ${value('scenarios')} · Incidents: ${value('incidents')}\nReady for review: ${value('acceptedRepairs')} · Unresolved: ${value('unresolvedIncidents')}`;
             },
           };
           outbox.enqueue(
@@ -192,7 +189,8 @@ export async function dispatchDue(
 export async function runConfiguredDispatch(
   dbPath: string,
   artifactsPath: string,
-  env = process.env
+  env = process.env,
+  { fetchImpl = fetch, clock = Date.now } = {}
 ) {
   if (!env.AFTERLIFE_DISPATCH_DESTINATIONS) return { processed: 0, states: [] };
   let config: unknown;
@@ -248,22 +246,28 @@ export async function runConfiguredDispatch(
     }
     const provider =
       channel === 'whatsapp'
-        ? dispatchProvider({
-            channel,
-            token: env.AFTERLIFE_DISPATCH_WHATSAPP_TOKEN,
-            phoneId: env.AFTERLIFE_DISPATCH_WHATSAPP_PHONE_ID,
-            recipient: env.AFTERLIFE_DISPATCH_WHATSAPP_RECIPIENT,
-            template: env.AFTERLIFE_DISPATCH_WHATSAPP_TEMPLATE,
-          })
+        ? dispatchProvider(
+            {
+              channel,
+              token: env.AFTERLIFE_DISPATCH_WHATSAPP_TOKEN,
+              phoneId: env.AFTERLIFE_DISPATCH_WHATSAPP_PHONE_ID,
+              recipient: env.AFTERLIFE_DISPATCH_WHATSAPP_RECIPIENT,
+              template: env.AFTERLIFE_DISPATCH_WHATSAPP_TEMPLATE,
+            },
+            fetchImpl
+          )
         : channel === 'email'
           ? emailProvider(env)
-          : dispatchProvider({
-              channel,
-              webhook:
-                channel === 'slack'
-                  ? env.AFTERLIFE_DISPATCH_SLACK_WEBHOOK
-                  : env.AFTERLIFE_DISPATCH_DISCORD_WEBHOOK,
-            });
+          : dispatchProvider(
+              {
+                channel,
+                webhook:
+                  channel === 'slack'
+                    ? env.AFTERLIFE_DISPATCH_SLACK_WEBHOOK
+                    : env.AFTERLIFE_DISPATCH_DISCORD_WEBHOOK,
+              },
+              fetchImpl
+            );
     if (!provider.capabilities.sends)
       throw new Error(`Dispatch provider is not configured: ${channel}`);
     configured.add(channel);
@@ -287,9 +291,9 @@ export async function runConfiguredDispatch(
     for (const destination of destinations) {
       const reports = store
         .listRuns(destination.projectId)
-        .filter((run) => run.executionMode === 'live' && !run.metadata.sourceExperimentRunId)
+        .filter((run) => run.executionMode === 'live')
         .flatMap((run) => data.report(run, destination.criticalInvariants) ?? []);
-      states.push(...(await dispatchDue(outbox, reports, destination)));
+      states.push(...(await dispatchDue(outbox, reports, destination, clock)));
     }
     return { processed: states.length, states };
   } finally {

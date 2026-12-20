@@ -3,11 +3,12 @@ import { createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AfterlifeStore } from '@afterlife/storage';
 import { describe, expect, it, vi } from 'vitest';
 import { sample } from '../../apps/web/src/sample.js';
 import { deliveryWindowOpen, DispatchOutbox } from '../../apps/api/src/dispatch-outbox.js';
 import { dispatchProvider } from '../../apps/api/src/dispatch-provider.js';
-import { dispatchDue } from '../../apps/api/src/dispatch-scheduler.js';
+import { dispatchDue, runConfiguredDispatch } from '../../apps/api/src/dispatch-scheduler.js';
 import { createDashboardApi } from '../../apps/api/src/server.js';
 
 const sampleHandover = sample.report.handover!;
@@ -25,6 +26,86 @@ const providerWith = (fetchMock: typeof fetch) =>
   );
 
 describe('durable Dispatch delivery', () => {
+  it('dispatches a stored live repair linked to a fixture without dispatching fixture evidence', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'dispatch-live-repair-'));
+    const path = join(directory, 'outbox.sqlite');
+    const projectId = 'fixture-project';
+    const basis = {
+      schemaVersion: 1 as const,
+      correlationId: 'scheduler-test',
+      sourceRevision: 'fixture-revision',
+      configurationHash: 'a'.repeat(64),
+      evidenceReferences: [],
+      createdAt: '2026-11-01T04:00:00Z',
+    };
+    const store = new AfterlifeStore(path);
+    try {
+      store.saveProject({ ...basis, id: projectId, name: 'Local test project' });
+      for (const [id, executionMode] of [
+        ['live-repair', 'live'],
+        ['fixture-source', 'fixture_test'],
+      ] as const) {
+        store.saveRun({
+          ...basis,
+          id,
+          projectId,
+          executionMode,
+          status: 'completed',
+          sequenceNumber: 0,
+          attemptNumber: 1,
+          metadata: executionMode === 'live' ? { sourceExperimentRunId: 'fixture-source' } : {},
+        });
+        store.createRepairWorkflow({
+          runId: id,
+          taskId: id + '-review',
+          failureFingerprint: 'a'.repeat(64),
+          status: 'ready_for_review',
+          createdAt: basis.createdAt,
+          updatedAt: '2026-11-01T04:30:00Z',
+          payload: {
+            finalResult: {
+              candidates: [
+                {
+                  candidateId: id + '-candidate',
+                  verdict: { fullyVerified: true, candidateStatus: 'ready_for_review' },
+                },
+              ],
+            },
+          },
+        });
+      }
+    } finally {
+      store.close();
+    }
+    try {
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('ok'));
+      const env = {
+        AFTERLIFE_DISPATCH_SLACK_WEBHOOK: 'https://hooks.slack.com/services/not/a/credential',
+        AFTERLIFE_DISPATCH_DESTINATIONS: JSON.stringify([
+          {
+            id: 'room',
+            channel: 'slack',
+            projectId,
+            privacy: 'PRIVATE',
+            timezone: 'UTC',
+            since: basis.createdAt,
+            triggers: ['completion', 'repair_review'],
+          },
+        ]),
+      };
+      const run = () =>
+        runConfiguredDispatch(path, directory, env, { fetchImpl, clock: () => now });
+      expect(await run()).toEqual({ processed: 2, states: ['ACCEPTED', 'ACCEPTED'] });
+      expect(await run()).toEqual({ processed: 0, states: [] });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      for (const [, request] of fetchImpl.mock.calls) {
+        expect(String(request?.body)).toContain('live-repair');
+        expect(String(request?.body)).not.toContain('fixture-source');
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it('does not send twice across a restart or the two DST folds', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'dispatch-outbox-'));
     try {

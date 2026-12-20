@@ -741,6 +741,14 @@ export class DashboardData {
       orderedUnresolved?.find(
         (entry) => entry.invariantId != null && priorityInvariants.includes(entry.invariantId)
       ) ?? orderedUnresolved?.[0];
+    const finishedRepair =
+      !campaign && (run.status === 'completed' || run.status === 'failed')
+        ? repairs
+            .filter((entry) => entry.payload.finalResult)
+            .map((entry) => entry.updatedAt)
+            .sort((a, b) => Date.parse(a) - Date.parse(b))
+            .at(-1)
+        : undefined;
     const outcome = classifyCampaign({
       failed: campaign?.status === 'failed' || run.status === 'failed',
       completed: campaign?.status === 'completed',
@@ -757,7 +765,9 @@ export class DashboardData {
     });
     const start = campaign?.createdAt ?? run.createdAt;
     const completion =
-      campaign?.status === 'completed' || campaign?.status === 'failed' ? campaign.updatedAt : null;
+      campaign?.status === 'completed' || campaign?.status === 'failed'
+        ? campaign.updatedAt
+        : (finishedRepair ?? null);
     const outcomeSources = [
       campaignRef,
       ...incidentGroups.map((entry) => ref('incident', entry.fingerprint)),
@@ -901,7 +911,13 @@ export class DashboardData {
           ? [
               {
                 at: completion,
-                title: campaign?.status === 'failed' ? 'Campaign failed' : 'Campaign completed',
+                title: campaign
+                  ? campaign.status === 'failed'
+                    ? 'Campaign failed'
+                    : 'Campaign completed'
+                  : run.status === 'failed'
+                    ? 'Repair run failed'
+                    : 'Repair run completed',
                 source: campaignRef,
               },
             ]
