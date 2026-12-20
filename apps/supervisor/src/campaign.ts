@@ -1879,7 +1879,7 @@ async function runCampaignLoop(
               restartAt: null,
               outcome: 'abandoned',
               evidence: {
-                reason: 'model_request_budget_exhausted',
+                abandonReason: 'model_request_budget_exhausted',
                 recoveryNotStarted: true,
                 modelRequestBudgetExhausted: true,
               },

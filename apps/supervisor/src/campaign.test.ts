@@ -875,9 +875,17 @@ describe('campaign model request budgeting', () => {
       expect.objectContaining({
         id: interruption.id,
         outcome: 'abandoned',
-        evidence: expect.objectContaining({ reason: 'model_request_budget_exhausted' }),
+        evidence: expect.objectContaining({
+          reason: 'scheduled_interruption',
+          abandonReason: 'model_request_budget_exhausted',
+        }),
       })
     );
+    expect(
+      store!
+        .listCampaignEvidence(campaignId)!
+        .interruptions.filter((entry) => entry.evidence.reason === 'scheduled_interruption')
+    ).toHaveLength(1);
     expect(store!.listRecoveryReceipts(runId)).toHaveLength(0);
     artifactsRoot = mkdtempSync(join(tmpdir(), 'afterlife-supervisor-budget-'));
     expect(verifyCampaign(store!, artifactsRoot, campaignId).findings).not.toContain(
