@@ -1,6 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
+import { buildCampaignExport, listSignalableCampaignWorkers } from '@afterlife/supervisor';
 import {
+  campaignCommandRequestSchema,
+  campaignCommandResponseSchema,
+  campaignExportSchema,
+  campaignKillPreviewSchema,
   candidateQualitySchema,
   candidateSchema,
   experimentSchema,
@@ -113,6 +118,74 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
     const [resource, id, collection, itemId, action] = route;
     const method = request.method;
     const cursor = url.searchParams.get('cursor');
+    if (resource === 'campaigns') {
+      if (process.env.AFTERLIFE_LOCAL_DEMO !== 'true') {
+        throw new HttpError(503, 'Campaign routes require AFTERLIFE_LOCAL_DEMO=true');
+      }
+      if (method === 'POST' && route.length === 3 && id && collection === 'commands') {
+        const input = campaignCommandRequestSchema.safeParse(await body(request, host));
+        if (!input.success) throw new HttpError(400, 'Invalid campaign command');
+        if (input.data.confirmCampaignId !== id) {
+          throw new HttpError(409, 'Campaign confirmation does not match the route');
+        }
+        const campaign = found(store.getSupervisedCampaign(id), 'Campaign not found');
+        found(store.listCampaignEvidence(id), 'Campaign not found');
+        const activeWorkers = listSignalableCampaignWorkers(store, id);
+        const actualIds = activeWorkers.map((worker) => worker.id).sort();
+        const expectedIds = [...input.data.expectedWorkerIds].sort();
+        if (
+          actualIds.length !== expectedIds.length ||
+          actualIds.some((workerId, index) => workerId !== expectedIds[index])
+        ) {
+          throw new HttpError(409, 'Active worker set changed; refresh the kill preview');
+        }
+        const command = store.enqueueCampaignCommand({
+          campaignId: id,
+          ownerId: campaign.supervisorOwnerId,
+          fencingToken: campaign.supervisorFencingToken,
+          command: input.data.command,
+          requestedBy: 'local-dashboard',
+        });
+        return json(response, campaignCommandResponseSchema.parse(command), 202);
+      }
+      if (method !== 'GET') throw new HttpError(405, 'Method not allowed');
+      if (route.length === 1) {
+        return json(
+          response,
+          campaignExportSchema
+            .array()
+            .parse(
+              store
+                .listSupervisedCampaigns()
+                .map((campaign) => buildCampaignExport(store, artifactsRoot, campaign.id))
+            )
+        );
+      }
+      if (!id) throw new HttpError(404, 'Not found');
+      if (route.length === 3 && collection === 'kill-preview') {
+        found(store.listCampaignEvidence(id), 'Campaign not found');
+        const activeWorkers = listSignalableCampaignWorkers(store, id);
+        return json(
+          response,
+          campaignKillPreviewSchema.parse(
+            activeWorkers.map((worker) => ({
+              id: worker.id,
+              role: worker.role,
+              pid: worker.pid,
+              runId: worker.runId,
+              phase: worker.phase,
+            }))
+          )
+        );
+      }
+      if (route.length === 2) {
+        return json(
+          response,
+          campaignExportSchema.parse(buildCampaignExport(store, artifactsRoot, id))
+        );
+      }
+      throw new HttpError(404, 'Not found');
+    }
     if (method === 'POST' && resource === 'runs') {
       if (route.length === 1) {
         const input = startRequestSchema.safeParse(await body(request, host));
@@ -140,7 +213,11 @@ export function createDashboardApi(dbPath: string, artifactsRoot: string) {
       if (resource === 'health')
         return json(
           response,
-          healthSchema.parse({ status: 'ok', localDemoEnabled: false, runCreationEnabled: false })
+          healthSchema.parse({
+            status: 'ok',
+            localDemoEnabled: process.env.AFTERLIFE_LOCAL_DEMO === 'true',
+            runCreationEnabled: false,
+          })
         );
       if (resource === 'projects')
         return json(

@@ -35,6 +35,53 @@ export const healthSchema = z.object({
 });
 export type Health = z.infer<typeof healthSchema>;
 
+export const campaignVerificationSchema = z.object({
+  campaignId: z.string(),
+  ok: z.boolean(),
+  findings: z.array(z.string()),
+});
+export const campaignExportSchema = z.object({
+  campaign: z.record(z.string(), z.unknown()),
+  config: z.record(z.string(), z.unknown()),
+  workers: z.array(z.record(z.string(), z.unknown())),
+  interruptions: z.array(z.record(z.string(), z.unknown())),
+  recoveryReceipts: z.array(z.record(z.string(), z.unknown())),
+  verification: campaignVerificationSchema,
+});
+export type CampaignExport = z.infer<typeof campaignExportSchema>;
+
+export const campaignKillPreviewSchema = z.array(
+  z.object({
+    id: z.string(),
+    role: z.string(),
+    pid: z.number().int().positive(),
+    runId: z.string(),
+    phase: z.string(),
+  })
+);
+export type CampaignKillPreview = z.infer<typeof campaignKillPreviewSchema>;
+
+export const campaignCommandRequestSchema = z
+  .strictObject({
+    command: z.literal('kill_all_agents'),
+    confirmCampaignId: z.string().min(1),
+    expectedWorkerIds: z.array(z.string().min(1)),
+  })
+  .refine(({ expectedWorkerIds }) => new Set(expectedWorkerIds).size === expectedWorkerIds.length);
+export type CampaignCommandRequest = z.infer<typeof campaignCommandRequestSchema>;
+
+export const campaignCommandResponseSchema = z.object({
+  id: z.string(),
+  campaignId: z.string(),
+  command: z.literal('kill_all_agents'),
+  requestedAt: timestamp,
+  requestedBy: z.string(),
+  status: z.enum(['pending', 'applied', 'rejected']),
+  appliedAt: timestamp.nullable(),
+  resultJson: z.record(z.string(), z.unknown()).nullable(),
+});
+export type CampaignCommandResponse = z.infer<typeof campaignCommandResponseSchema>;
+
 export const projectComponentSchema = z.object({
   id: z.string(),
   name: z.string(),

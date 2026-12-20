@@ -60,7 +60,7 @@ function experimentCasesForRun(store: AfterlifeStore, runId: string) {
   return campaign === null ? [] : store.listExperimentCases(campaign.id);
 }
 
-function completedStepsAtResume(
+export function completedStepsAtResume(
   store: AfterlifeStore,
   run: Run,
   workflowKind: RecoveryWorkflowKind

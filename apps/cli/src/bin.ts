@@ -2,17 +2,27 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   executionModeSchema,
   compareCodeUnits,
   trustedChildPath,
   type Project,
+  type Run,
 } from '@afterlife/domain';
 import { DEFAULT_AFTERLIFE_MODEL, createExecutionProvider } from '@afterlife/agents';
 import { AfterlifeStore, RunArtifactStore, exportRunEventsJsonl } from '@afterlife/storage';
 import { resolveExecutable, TirionAdapter, VortexAdapter } from '@afterlife/integrations';
 import { runAfterlifeWorker } from '@afterlife/worker';
+import {
+  buildCampaignExport,
+  buildCampaignReport,
+  campaignConfigSchema,
+  expectedRunModeForRole,
+  resumeSupervisedCampaign,
+  startSupervisedCampaign,
+  verifyCampaign,
+} from '@afterlife/supervisor';
 import { ProviderRegistry } from '@future-agi/omega-core';
 import { buildRepairEvidencePackage } from '@afterlife/repair';
 import {
@@ -55,11 +65,24 @@ const COMMANDS = [
   'evidence',
   'repair',
   'notify',
+  'campaign',
 ] as const;
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function optionValue(args: readonly string[], name: string): string | undefined {
   const index = args.indexOf(name);
   return index === -1 ? undefined : args[index + 1];
+}
+
+function requestedRunId(args: readonly string[]): string | undefined {
+  const index = args.indexOf('--run-id');
+  if (index === -1) return undefined;
+  const runId = args[index + 1];
+  if (runId === undefined || runId.startsWith('--') || !UUID_PATTERN.test(runId)) {
+    throw new Error('--run-id must be a valid UUID.');
+  }
+  return runId;
 }
 
 function hasFlag(args: readonly string[], name: string): boolean {
@@ -78,6 +101,14 @@ function configuredModel(): string {
   return (
     process.env.AFTERLIFE_MODEL ?? process.env.AFTERLIFE_OMEGA_MODEL ?? DEFAULT_AFTERLIFE_MODEL
   );
+}
+
+function configuredWorkerLeaseDuration(): number {
+  const leaseDurationMs = Number(process.env.AFTERLIFE_WORKER_LEASE_MS ?? 30_000);
+  if (!Number.isSafeInteger(leaseDurationMs) || leaseDurationMs < 1) {
+    throw new Error('AFTERLIFE_WORKER_LEASE_MS must be a positive integer.');
+  }
+  return leaseDurationMs;
 }
 
 function artifactsPath(dbPath: string): string {
@@ -204,7 +235,7 @@ function createRun(
 ): string {
   const id = options.id ?? randomUUID();
   const now = new Date().toISOString();
-  store.saveRun({
+  const run: Run = {
     id,
     schemaVersion: 1,
     createdAt: now,
@@ -218,8 +249,13 @@ function createRun(
     attemptNumber: 1,
     evidenceReferences: [],
     metadata: { workspaceRoot: root, ...options.metadata },
+  };
+  if (!UUID_PATTERN.test(id)) throw new Error('Run ID must be a valid UUID.');
+  return store.transaction(() => {
+    if (store.getRun(id) !== null) throw new Error(`Run ID already exists: ${id}`);
+    store.saveRun(run);
+    return id;
   });
-  return id;
 }
 
 function integerOption(args: readonly string[], name: string, fallback: number): number {
@@ -256,7 +292,7 @@ function experimentBudgetFromArgs(args: readonly string[]): ExperimentBudget {
   });
 }
 
-function createCheckoutPlan(args: readonly string[], runId = randomUUID()) {
+function createCheckoutPlan(args: readonly string[], runId: string = randomUUID()) {
   return createCheckoutExperimentPlan({
     runId,
     variant: checkoutVariantSchema.parse(optionValue(args, '--variant') ?? 'reference'),
@@ -442,13 +478,15 @@ async function runOrResume(
   args: readonly string[],
   resumeRunId?: string
 ): Promise<void> {
+  const requestedId = resumeRunId === undefined ? requestedRunId(args) : undefined;
   const runId =
     resumeRunId ??
     createRun(
       store,
       getOrCreateProject(store, root, optionValue(args, '--model') ?? configuredModel()),
       executionModeSchema.parse(optionValue(args, '--mode') ?? 'live'),
-      root
+      root,
+      requestedId === undefined ? {} : { id: requestedId }
     );
   const replayResponses = readReplayResponses(optionValue(args, '--replay-file'));
   const result = await runAfterlifeWorker({
@@ -457,6 +495,7 @@ async function runOrResume(
     artifactsRoot: artifactsPath(dbPath),
     resume: resumeRunId !== undefined,
     model: optionValue(args, '--model') ?? configuredModel(),
+    leaseDurationMs: configuredWorkerLeaseDuration(),
     ...(replayResponses === undefined ? {} : { replayResponses }),
   });
   const notifications = hasFlag(args, '--notify')
@@ -559,7 +598,7 @@ async function handleRepairCommand(
     const modeValue = optionValue(args, '--mode');
     if (sourceRunId === undefined || modeValue === undefined) {
       throw new Error(
-        'Usage: afterlife repair start <source-run-id> --mode <live|fixture_test|recorded_replay>.'
+        'Usage: afterlife repair start <source-run-id> --mode <live|fixture_test|recorded_replay> [--run-id <uuid>].'
       );
     }
     const sourceRun = store.getRun(sourceRunId);
@@ -573,9 +612,11 @@ async function handleRepairCommand(
       throw new Error('Repair requires a completed Phase 02 campaign.');
     }
     const mode = executionModeSchema.parse(modeValue);
+    const requestedId = requestedRunId(args);
     const model = optionValue(args, '--model') ?? configuredModel();
     const project = getOrCreateProject(store, root, model);
     const runId = createRun(store, project, mode, root, {
+      ...(requestedId === undefined ? {} : { id: requestedId }),
       sourceRevision: sourceRun.sourceRevision,
       configurationHash: createConfigurationHash(root, model),
       metadata: {
@@ -623,6 +664,7 @@ async function handleRepairCommand(
       runId,
       artifactsRoot: artifactsPath(dbPath),
       model,
+      leaseDurationMs: configuredWorkerLeaseDuration(),
     });
     writeOutput(
       {
@@ -718,6 +760,171 @@ async function handleRepairCommand(
   throw new Error('Usage: afterlife repair <start|inspect|export> [source-run-id|task-id|run-id].');
 }
 
+function parseCampaignDuration(value: string): number {
+  const match = /^(\d+)(ms|s|m|h)$/i.exec(value);
+  if (match === null) throw new Error('Campaign durations must use ms, s, m, or h units.');
+  const amount = Number(match[1]);
+  const unit = match[2]?.toLowerCase();
+  const multiplier =
+    unit === 'ms' ? 1 : unit === 's' ? 1000 : unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : 0;
+  const duration = amount * multiplier;
+  if (!Number.isSafeInteger(duration) || duration < 0) {
+    throw new Error('Campaign duration must be a non-negative safe integer.');
+  }
+  return duration;
+}
+
+function parseCampaignRoles(value: string | undefined): string[] {
+  const roles = value?.split(',').map((role) => role.trim()) ?? ['experiment_campaign'];
+  return roles.map((role) => {
+    if (role === 'agent_workflow') return 'agent_review';
+    if (role === 'repair_workflow') return 'repair';
+    return role;
+  });
+}
+
+function campaignConfigFromArgs(args: readonly string[]) {
+  const mode = optionValue(args, '--mode');
+  const seed = optionValue(args, '--seed');
+  if (mode === undefined || seed === undefined) {
+    throw new Error('Campaign start requires --mode and --seed.');
+  }
+  const delayRange = optionValue(args, '--interrupt-delay-range') ?? '250ms,1500ms';
+  const delays = delayRange.split(',');
+  if (delays.length !== 2 || delays[0] === undefined || delays[1] === undefined) {
+    throw new Error('--interrupt-delay-range must contain two durations separated by a comma.');
+  }
+  const probabilityText = optionValue(args, '--interrupt-probability') ?? '0';
+  const probability = Number(probabilityText);
+  if (!Number.isFinite(probability)) throw new Error('--interrupt-probability must be numeric.');
+  return campaignConfigSchema.parse({
+    durationMs: parseCampaignDuration(optionValue(args, '--duration') ?? '6h'),
+    cycleIntervalMs: parseCampaignDuration(optionValue(args, '--cycle-interval') ?? '1s'),
+    roles: parseCampaignRoles(optionValue(args, '--roles')),
+    mode,
+    seed: integerOption(args, '--seed', 0),
+    maxInterruptions: integerOption(args, '--max-interruptions', 0),
+    minInterruptionIntervalMs: parseCampaignDuration(
+      optionValue(args, '--min-interruption-interval') ?? '0ms'
+    ),
+    interruptProbability: probability,
+    interruptDelayRangeMs: [parseCampaignDuration(delays[0]), parseCampaignDuration(delays[1])],
+    maxRecoveryAttempts: integerOption(args, '--max-recovery-attempts', 2),
+    recoveryTimeoutMs: parseCampaignDuration(optionValue(args, '--recovery-timeout') ?? '2m'),
+    maxModelRequests: integerOption(args, '--max-model-requests', 1000),
+    maxConcurrentWorkers: integerOption(args, '--max-concurrent-workers', 1),
+  });
+}
+
+async function handleCampaignCommand(
+  store: AfterlifeStore,
+  root: string,
+  dbPath: string,
+  args: readonly string[],
+  json: boolean
+): Promise<void> {
+  const action = args[0];
+  const campaignId = args[1];
+  const artifactsRoot = artifactsPath(dbPath);
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+  if (action === 'start') {
+    const config = campaignConfigFromArgs(args);
+    const controller = new AbortController();
+    const onSignal = () => controller.abort();
+    process.once('SIGTERM', onSignal);
+    process.once('SIGINT', onSignal);
+    try {
+      const campaign = await startSupervisedCampaign({
+        store,
+        repoRoot,
+        workspaceRoot: root,
+        dbPath,
+        artifactsRoot,
+        config,
+        signal: controller.signal,
+        onCampaignCreated: (id) => {
+          process.stdout.write(`${id}\n`);
+          for (const role of config.roles) {
+            const expectedMode = expectedRunModeForRole(role, config.mode);
+            if (expectedMode !== config.mode) {
+              process.stdout.write(`${role} campaign runs use ${expectedMode}\n`);
+            }
+          }
+        },
+      });
+      writeOutput(
+        {
+          campaignId: campaign.id,
+          status: campaign.status,
+          endReason: campaign.endReason,
+          config: campaign.configJson,
+        },
+        json
+      );
+    } finally {
+      process.off('SIGTERM', onSignal);
+      process.off('SIGINT', onSignal);
+    }
+    return;
+  }
+  if (campaignId === undefined) {
+    throw new Error('A campaign ID is required.');
+  }
+  if (action === 'resume') {
+    const campaign = await resumeSupervisedCampaign({
+      store,
+      repoRoot,
+      workspaceRoot: root,
+      dbPath,
+      artifactsRoot,
+      campaignId,
+    });
+    writeOutput(
+      { campaignId: campaign.id, status: campaign.status, endReason: campaign.endReason },
+      json
+    );
+    return;
+  }
+  if (action === 'status') {
+    const evidence = store.listCampaignEvidence(campaignId);
+    if (evidence === null) throw new Error('Supervised campaign was not found.');
+    writeOutput(evidence, json);
+    return;
+  }
+  if (action === 'stop') {
+    const campaign = store.getSupervisedCampaign(campaignId);
+    if (campaign === null || !['running', 'stopping'].includes(campaign.status)) {
+      throw new Error('Only a running campaign can be stopped.');
+    }
+    const command = store.enqueueCampaignCommand({
+      campaignId,
+      ownerId: campaign.supervisorOwnerId,
+      fencingToken: campaign.supervisorFencingToken,
+      command: 'stop',
+      requestedBy: `cli:${process.pid}`,
+    });
+    writeOutput({ campaignId, commandId: command.id, status: command.status }, json);
+    return;
+  }
+  if (action === 'verify') {
+    const result = verifyCampaign(store, artifactsRoot, campaignId);
+    writeOutput(result, json);
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  if (action === 'export') {
+    writeOutput(buildCampaignExport(store, artifactsRoot, campaignId), true);
+    return;
+  }
+  if (action === 'report') {
+    process.stdout.write(buildCampaignReport(store, campaignId));
+    return;
+  }
+  throw new Error(
+    'Usage: afterlife campaign <start|resume|status|stop|verify|export|report> [campaign-id].'
+  );
+}
+
 async function handleCommand(command: string, args: readonly string[]): Promise<void> {
   const root = workspaceRoot(args);
   const dbPath = databasePath(root);
@@ -761,6 +968,11 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
       return;
     }
 
+    if (command === 'campaign') {
+      await handleCampaignCommand(store, root, dbPath, args, json);
+      return;
+    }
+
     if (command === 'notify') {
       await handleNotifyCommand(store, root, args, json);
       return;
@@ -788,10 +1000,10 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
     if (command === 'experiment') {
       if (args[0] !== 'checkout') {
         throw new Error(
-          'Usage: afterlife experiment checkout [--variant reference|seeded_teaching].'
+          'Usage: afterlife experiment checkout [--variant reference|seeded_teaching] [--run-id <uuid>].'
         );
       }
-      const id = randomUUID();
+      const id = requestedRunId(args) ?? randomUUID();
       const plan = createCheckoutPlan(args, id);
       const model = optionValue(args, '--model') ?? configuredModel();
       const project = getOrCreateProject(store, root, model);
@@ -811,6 +1023,7 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
         runId: id,
         artifactsRoot: artifactsPath(dbPath),
         model,
+        leaseDurationMs: configuredWorkerLeaseDuration(),
       });
       const report = buildCheckoutCampaignReport(
         checkoutCampaignOptions(store, dbPath, id).options
