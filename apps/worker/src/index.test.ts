@@ -69,6 +69,15 @@ describe('worker execution failure persistence', () => {
       const events = store.listRunEvents(runId);
       expect(events).toEqual([
         expect.objectContaining({
+          eventType: 'worker.lease_acquired',
+          payload: {
+            fencingToken: 1,
+            takeover: false,
+            previousFencingToken: null,
+            previousLeaseExpired: false,
+          },
+        }),
+        expect.objectContaining({
           eventType: 'worker.execution_failed',
           payload: {
             errorName: 'ZodError',

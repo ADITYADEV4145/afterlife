@@ -10,7 +10,13 @@ import {
   type TirionVortexStatus,
 } from '@afterlife/integrations';
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
-import type { QualityStatus } from '@afterlife/domain';
+import type {
+  QualityStatus,
+  RecoveryReceipt,
+  RecoveryReceiptOutcome,
+  RecoveryWorkflowKind,
+  Run,
+} from '@afterlife/domain';
 import { checkoutExperimentPlanSchema } from '@afterlife/experiments';
 import { classifyWorkerFailure, formatWorkerFailureDiagnostic } from './diagnostics.js';
 import {
@@ -34,6 +40,161 @@ export interface WorkerResult {
   readonly runId: string;
   readonly status: string;
   readonly workflowStatus?: string;
+}
+
+interface RecoveryProgressCursor {
+  readonly runEventSequence: number;
+  readonly experimentAttemptIds: ReadonlySet<string>;
+  readonly repairTaskId: string | null;
+  readonly repairEventSequence: number;
+}
+
+function recoveryWorkflowKind(run: Run): RecoveryWorkflowKind {
+  if (run.metadata.workflowType === 'checkout-experiment') return 'experiment_campaign';
+  if (run.metadata.workflowType === 'repair') return 'repair';
+  return 'agent_review';
+}
+
+function experimentCasesForRun(store: AfterlifeStore, runId: string) {
+  const campaign = store.getExperimentCampaignForRun(runId);
+  return campaign === null ? [] : store.listExperimentCases(campaign.id);
+}
+
+function completedStepsAtResume(
+  store: AfterlifeStore,
+  run: Run,
+  workflowKind: RecoveryWorkflowKind
+): { checkpointId: string | null; steps: string[] } {
+  const checkpoint = store.getLatestCheckpoint(run.id);
+  if (workflowKind === 'agent_review') {
+    return {
+      checkpointId: checkpoint?.id ?? null,
+      steps: [...new Set(checkpoint?.completedNodes ?? [])],
+    };
+  }
+  if (workflowKind === 'experiment_campaign') {
+    return {
+      checkpointId: checkpoint?.id ?? null,
+      steps: experimentCasesForRun(store, run.id)
+        .filter((experimentCase) => experimentCase.status === 'completed')
+        .map((experimentCase) => experimentCase.experimentId),
+    };
+  }
+  const repairWorkflow = store.listRepairWorkflows(run.id)[0];
+  return {
+    checkpointId: checkpoint?.id ?? null,
+    steps:
+      repairWorkflow === undefined
+        ? []
+        : store
+            .listRepairWorkflowSteps(repairWorkflow.taskId)
+            .filter((step) => step.status === 'completed')
+            .map((step) => step.stepKey),
+  };
+}
+
+function recoveryProgressCursor(
+  store: AfterlifeStore,
+  runId: string,
+  workflowKind: RecoveryWorkflowKind
+): RecoveryProgressCursor {
+  const repairWorkflow =
+    workflowKind === 'repair' ? (store.listRepairWorkflows(runId)[0] ?? null) : null;
+  const experimentAttemptIds =
+    workflowKind === 'experiment_campaign'
+      ? new Set(
+          experimentCasesForRun(store, runId).flatMap((experimentCase) =>
+            store
+              .listExperimentCaseAttempts(experimentCase.experimentId)
+              .map((attempt) => attempt.attemptId)
+          )
+        )
+      : new Set<string>();
+  return {
+    runEventSequence: store.listRunEvents(runId).at(-1)?.sequenceNumber ?? -1,
+    experimentAttemptIds,
+    repairTaskId: repairWorkflow?.taskId ?? null,
+    repairEventSequence:
+      repairWorkflow === null
+        ? -1
+        : (store.listRepairWorkflowEvents(repairWorkflow.taskId).at(-1)?.sequenceNumber ?? -1),
+  };
+}
+
+function executedStepsAfterResume(
+  store: AfterlifeStore,
+  runId: string,
+  workflowKind: RecoveryWorkflowKind,
+  ownerId: string,
+  cursor: RecoveryProgressCursor
+): string[] {
+  if (workflowKind === 'agent_review') {
+    return [
+      ...new Set(
+        store
+          .listRunEvents(runId)
+          .filter(
+            (event) =>
+              event.sequenceNumber > cursor.runEventSequence &&
+              event.eventType === 'workflow.step.started' &&
+              typeof event.agentId === 'string'
+          )
+          .flatMap((event) => (event.agentId === undefined ? [] : [event.agentId]))
+      ),
+    ];
+  }
+  if (workflowKind === 'experiment_campaign') {
+    return [
+      ...new Set(
+        experimentCasesForRun(store, runId).flatMap((experimentCase) =>
+          store
+            .listExperimentCaseAttempts(experimentCase.experimentId)
+            .filter(
+              (attempt) =>
+                attempt.ownerId === ownerId && !cursor.experimentAttemptIds.has(attempt.attemptId)
+            )
+            .map(() => experimentCase.experimentId)
+        )
+      ),
+    ];
+  }
+  if (cursor.repairTaskId === null) return [];
+  return [
+    ...new Set(
+      store
+        .listRepairWorkflowEvents(cursor.repairTaskId)
+        .filter(
+          (event) =>
+            event.sequenceNumber > cursor.repairEventSequence &&
+            event.eventType.startsWith('repair.step.') &&
+            typeof event.payload.stepKey === 'string'
+        )
+        .map((event) => event.payload.stepKey as string)
+    ),
+  ];
+}
+
+function appendWorkerRunEvent(
+  store: AfterlifeStore,
+  run: Run,
+  eventType: string,
+  payload: Record<string, unknown>
+): void {
+  store.saveRunEvent({
+    id: randomUUID(),
+    schemaVersion: 1,
+    createdAt: new Date().toISOString(),
+    correlationId: run.id,
+    runId: run.id,
+    sequenceNumber: (store.listRunEvents(run.id).at(-1)?.sequenceNumber ?? -1) + 1,
+    eventType,
+    payload,
+    sourceRevision: run.sourceRevision,
+    configurationHash: run.configurationHash,
+    executionMode: run.executionMode,
+    attemptNumber: run.attemptNumber,
+    evidenceReferences: [],
+  });
 }
 
 function configuredModel(): string {
@@ -96,6 +257,9 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
   let leaseLost = false;
   let leaseRenewalClassification: ReturnType<typeof classifyWorkerFailure> | null = null;
   let cancelRequested = false;
+  let recoveryReceipt: RecoveryReceipt | null = null;
+  let progressCursor: RecoveryProgressCursor | null = null;
+  let recoveryOutcome: RecoveryReceiptOutcome = 'failed';
   const cancellation = new AbortController();
   const drain = new AbortController();
   const renewTimer = setInterval(
@@ -122,9 +286,41 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
 
   try {
     options.store.assertWorkerLease(runId, ownerId, lease.fencingToken);
+    appendWorkerRunEvent(options.store, run, 'worker.lease_acquired', {
+      fencingToken: lease.fencingToken,
+      takeover: lease.previousOwnerId !== null,
+      previousFencingToken: lease.previousFencingToken,
+      previousLeaseExpired: lease.previousLeaseExpired,
+    });
     if (options.resume) {
       run = options.store.beginRunResume(runId);
       run = options.store.updateRunStatus(runId, 'running');
+      const workflowKind = recoveryWorkflowKind(run);
+      const completed = completedStepsAtResume(options.store, run, workflowKind);
+      const resumedAt = new Date().toISOString();
+      recoveryReceipt = options.store.createRecoveryReceipt({
+        id: randomUUID(),
+        runId,
+        workflowKind,
+        previousOwnerId: lease.previousOwnerId,
+        previousFencingToken: lease.previousFencingToken,
+        previousLeaseExpiresAt: lease.previousLeaseExpiresAt,
+        newOwnerId: ownerId,
+        newFencingToken: lease.fencingToken,
+        resumedFromCheckpointId: completed.checkpointId,
+        completedStepsSkipped: completed.steps,
+        stepsExecutedAfterResume: [],
+        resumedAt,
+        completedAt: null,
+        outcome: null,
+      });
+      appendWorkerRunEvent(options.store, run, 'worker.resume_started', {
+        receiptId: recoveryReceipt.id,
+        workflowKind,
+        resumedFromCheckpointId: recoveryReceipt.resumedFromCheckpointId,
+        completedStepsSkippedCount: recoveryReceipt.completedStepsSkipped.length,
+      });
+      progressCursor = recoveryProgressCursor(options.store, runId, workflowKind);
     } else if (run.status === 'created' || run.status === 'queued') {
       run = options.store.updateRunStatus(runId, 'running');
     } else if (run.status !== 'running') {
@@ -323,12 +519,15 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
       run = currentRun;
     }
 
+    recoveryOutcome =
+      run.status === 'cancelled' ? 'cancelled' : run.status === 'failed' ? 'failed' : 'completed';
     return {
       runId: run.id,
       status: run.status,
       workflowStatus: workflowResult.status,
     };
   } catch (error) {
+    recoveryOutcome = cancelRequested ? 'cancelled' : 'failed';
     const classification = leaseRenewalClassification ?? classifyWorkerFailure(error);
     let currentRun: typeof run | null = null;
     try {
@@ -389,6 +588,33 @@ export async function runAfterlifeWorker(options: WorkerOptions): Promise<Worker
     clearInterval(cancelTimer);
     process.removeListener('SIGTERM', requestDrain);
     process.removeListener('SIGINT', requestDrain);
+    if (recoveryReceipt !== null && progressCursor !== null) {
+      try {
+        options.store.assertWorkerLease(run.id, ownerId, lease.fencingToken);
+        const completed = options.store.completeRecoveryReceipt(recoveryReceipt.id, {
+          completedAt: new Date().toISOString(),
+          outcome: recoveryOutcome,
+          stepsExecutedAfterResume: executedStepsAfterResume(
+            options.store,
+            run.id,
+            recoveryReceipt.workflowKind,
+            ownerId,
+            progressCursor
+          ),
+        });
+        appendWorkerRunEvent(options.store, run, 'worker.recovery_receipt', {
+          receiptId: completed.id,
+          workflowKind: completed.workflowKind,
+          outcome: completed.outcome,
+          completedStepsSkippedCount: completed.completedStepsSkipped.length,
+          stepsExecutedAfterResumeCount: completed.stepsExecutedAfterResume.length,
+        });
+      } catch (error) {
+        console.error(
+          `Recovery receipt persistence failed: ${formatWorkerFailureDiagnostic(classifyWorkerFailure(error))}`
+        );
+      }
+    }
     try {
       options.store.releaseWorkerLease(run.id, ownerId, lease.fencingToken);
     } catch {

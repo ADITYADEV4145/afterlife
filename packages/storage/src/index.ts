@@ -23,6 +23,7 @@ import {
   artifactSchema,
   externalOperationSchema,
   runEventSchema,
+  recoveryReceiptSchema,
   morningReportSchema,
   notificationDeliverySchema,
   transitionRunStatus,
@@ -49,6 +50,7 @@ import {
   type ExternalOperation,
   type RunEvent,
   type MorningReport,
+  type RecoveryReceipt,
 } from '@afterlife/domain';
 
 const { DatabaseSync } = createRequire(import.meta.url)(
@@ -116,6 +118,13 @@ export interface WorkerLease {
   fencingToken: number;
   expiresAt: string;
   updatedAt: string;
+}
+
+export interface AcquiredWorkerLease extends WorkerLease {
+  previousOwnerId: string | null;
+  previousFencingToken: number | null;
+  previousLeaseExpiresAt: string | null;
+  previousLeaseExpired: boolean;
 }
 
 export interface AcquireWorkerLeaseOptions {
@@ -979,6 +988,44 @@ export class AfterlifeStore {
           );
           CREATE INDEX idx_notification_deliveries_run_status
             ON notification_deliveries(run_id, status, created_at);
+        `,
+      },
+      {
+        version: 6,
+        name: 'durable_worker_recovery_receipts',
+        sql: `
+          CREATE TABLE recovery_receipts (
+            id TEXT PRIMARY KEY CHECK(length(id) > 0),
+            run_id TEXT NOT NULL CHECK(length(run_id) > 0),
+            workflow_kind TEXT NOT NULL CHECK(workflow_kind IN (
+              'agent_review', 'experiment_campaign', 'repair'
+            )),
+            previous_owner_id TEXT CHECK(previous_owner_id IS NULL OR length(previous_owner_id) > 0),
+            previous_fencing_token INTEGER CHECK(
+              previous_fencing_token IS NULL OR previous_fencing_token > 0
+            ),
+            previous_lease_expires_at TEXT CHECK(
+              previous_lease_expires_at IS NULL OR length(previous_lease_expires_at) > 0
+            ),
+            new_owner_id TEXT NOT NULL CHECK(length(new_owner_id) > 0),
+            new_fencing_token INTEGER NOT NULL CHECK(new_fencing_token > 0),
+            resumed_from_checkpoint_id TEXT,
+            completed_steps_skipped_json TEXT NOT NULL CHECK(length(completed_steps_skipped_json) > 0),
+            steps_executed_after_resume_json TEXT NOT NULL CHECK(length(steps_executed_after_resume_json) > 0),
+            resumed_at TEXT NOT NULL CHECK(length(resumed_at) > 0),
+            completed_at TEXT CHECK(completed_at IS NULL OR length(completed_at) > 0),
+            outcome TEXT CHECK(outcome IS NULL OR outcome IN ('completed', 'failed', 'cancelled')),
+            CHECK(
+              (previous_owner_id IS NULL AND previous_fencing_token IS NULL AND previous_lease_expires_at IS NULL)
+              OR
+              (previous_owner_id IS NOT NULL AND previous_fencing_token IS NOT NULL AND previous_lease_expires_at IS NOT NULL)
+            ),
+            CHECK(previous_fencing_token IS NULL OR new_fencing_token = previous_fencing_token + 1),
+            CHECK((completed_at IS NULL) = (outcome IS NULL)),
+            FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+          );
+          CREATE INDEX idx_recovery_receipts_run_resumed
+            ON recovery_receipts(run_id, resumed_at, id);
         `,
       },
     ];
@@ -2377,7 +2424,7 @@ export class AfterlifeStore {
     }
   }
 
-  public acquireWorkerLease(options: AcquireWorkerLeaseOptions): WorkerLease | null {
+  public acquireWorkerLease(options: AcquireWorkerLeaseOptions): AcquiredWorkerLease | null {
     this.validateLeaseOptions(options);
     return this.transaction(() => {
       const now = new Date(options.now ?? new Date().toISOString());
@@ -2410,6 +2457,11 @@ export class AfterlifeStore {
         fencingToken,
         expiresAt,
         updatedAt: nowIso,
+        previousOwnerId: existing?.owner_id ?? null,
+        previousFencingToken: existing?.fencing_token ?? null,
+        previousLeaseExpiresAt: existing?.expires_at ?? null,
+        previousLeaseExpired:
+          existing !== undefined && Date.parse(existing.expires_at) <= now.getTime(),
       };
     });
   }
@@ -2534,6 +2586,133 @@ export class AfterlifeStore {
       'run_id = ? ORDER BY sequence_number ASC',
       [runId]
     );
+  }
+
+  public createRecoveryReceipt(receipt: RecoveryReceipt): RecoveryReceipt {
+    const validated = recoveryReceiptSchema.parse(receipt);
+    assertPersistable(validated);
+    this.db
+      .prepare(
+        `INSERT INTO recovery_receipts (
+          id, run_id, workflow_kind, previous_owner_id, previous_fencing_token,
+          previous_lease_expires_at, new_owner_id, new_fencing_token,
+          resumed_from_checkpoint_id, completed_steps_skipped_json,
+          steps_executed_after_resume_json, resumed_at, completed_at, outcome
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        validated.id,
+        validated.runId,
+        validated.workflowKind,
+        validated.previousOwnerId,
+        validated.previousFencingToken,
+        validated.previousLeaseExpiresAt,
+        validated.newOwnerId,
+        validated.newFencingToken,
+        validated.resumedFromCheckpointId,
+        JSON.stringify(validated.completedStepsSkipped),
+        JSON.stringify(validated.stepsExecutedAfterResume),
+        validated.resumedAt,
+        validated.completedAt,
+        validated.outcome
+      );
+    return validated;
+  }
+
+  public completeRecoveryReceipt(
+    receiptId: string,
+    completion: {
+      readonly completedAt: string;
+      readonly outcome: NonNullable<RecoveryReceipt['outcome']>;
+      readonly stepsExecutedAfterResume: string[];
+    }
+  ): RecoveryReceipt {
+    return this.transaction(() => {
+      const current = this.getRecoveryReceipt(receiptId);
+      if (current === null) {
+        throw new Error(`Recovery receipt was not found: ${receiptId}`);
+      }
+      if (current.completedAt !== null || current.outcome !== null) {
+        throw new Error(`Recovery receipt is already complete: ${receiptId}`);
+      }
+      const updated = recoveryReceiptSchema.parse({ ...current, ...completion });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE recovery_receipts
+           SET steps_executed_after_resume_json = ?, completed_at = ?, outcome = ?
+           WHERE id = ? AND completed_at IS NULL AND outcome IS NULL`
+        )
+        .run(
+          JSON.stringify(updated.stepsExecutedAfterResume),
+          updated.completedAt,
+          updated.outcome,
+          receiptId
+        );
+      if (Number(result.changes) !== 1) {
+        throw new Error(`Recovery receipt could not be completed: ${receiptId}`);
+      }
+      return updated;
+    });
+  }
+
+  public listRecoveryReceipts(runId: string): RecoveryReceipt[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, run_id AS runId, workflow_kind AS workflowKind,
+                previous_owner_id AS previousOwnerId,
+                previous_fencing_token AS previousFencingToken,
+                previous_lease_expires_at AS previousLeaseExpiresAt,
+                new_owner_id AS newOwnerId, new_fencing_token AS newFencingToken,
+                resumed_from_checkpoint_id AS resumedFromCheckpointId,
+                completed_steps_skipped_json AS completedStepsSkippedJson,
+                steps_executed_after_resume_json AS stepsExecutedAfterResumeJson,
+                resumed_at AS resumedAt, completed_at AS completedAt, outcome
+         FROM recovery_receipts WHERE run_id = ? ORDER BY resumed_at, id`
+      )
+      .all(runId) as {
+      id: string;
+      runId: string;
+      workflowKind: RecoveryReceipt['workflowKind'];
+      previousOwnerId: string | null;
+      previousFencingToken: number | null;
+      previousLeaseExpiresAt: string | null;
+      newOwnerId: string;
+      newFencingToken: number;
+      resumedFromCheckpointId: string | null;
+      completedStepsSkippedJson: string;
+      stepsExecutedAfterResumeJson: string;
+      resumedAt: string;
+      completedAt: string | null;
+      outcome: RecoveryReceipt['outcome'];
+    }[];
+    return rows.map((row) =>
+      recoveryReceiptSchema.parse({
+        id: row.id,
+        runId: row.runId,
+        workflowKind: row.workflowKind,
+        previousOwnerId: row.previousOwnerId,
+        previousFencingToken:
+          row.previousFencingToken === null ? null : Number(row.previousFencingToken),
+        previousLeaseExpiresAt: row.previousLeaseExpiresAt,
+        newOwnerId: row.newOwnerId,
+        newFencingToken: Number(row.newFencingToken),
+        resumedFromCheckpointId: row.resumedFromCheckpointId,
+        completedStepsSkipped: JSON.parse(row.completedStepsSkippedJson) as string[],
+        stepsExecutedAfterResume: JSON.parse(row.stepsExecutedAfterResumeJson) as string[],
+        resumedAt: row.resumedAt,
+        completedAt: row.completedAt,
+        outcome: row.outcome,
+      })
+    );
+  }
+
+  private getRecoveryReceipt(id: string): RecoveryReceipt | null {
+    const row = this.db.prepare('SELECT run_id FROM recovery_receipts WHERE id = ?').get(id) as
+      { run_id: string } | undefined;
+    return row === undefined
+      ? null
+      : (this.listRecoveryReceipts(row.run_id).find((receipt) => receipt.id === id) ?? null);
   }
 
   public createRepairWorkflow(record: RepairWorkflowRecord): RepairWorkflowRecord {

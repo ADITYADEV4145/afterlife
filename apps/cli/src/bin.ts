@@ -1016,6 +1016,7 @@ async function handleCommand(command: string, args: readonly string[]): Promise<
           sourceRevision: run.sourceRevision,
           attemptNumber: run.attemptNumber,
           eventCount: store.listRunEvents(runId).length,
+          recoveryReceipts: store.listRecoveryReceipts(runId),
           checkpoints: store.listWorkflowCheckpoints(runId).map((checkpoint) => ({
             sequenceNumber: checkpoint.sequenceNumber,
             nodeId: checkpoint.nodeId,

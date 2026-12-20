@@ -113,6 +113,62 @@ export const workflowCheckpointSchema = baseRecordSchema.extend({
 });
 export type WorkflowCheckpoint = z.infer<typeof workflowCheckpointSchema>;
 
+export const recoveryWorkflowKindSchema = z.enum(['agent_review', 'experiment_campaign', 'repair']);
+export type RecoveryWorkflowKind = z.infer<typeof recoveryWorkflowKindSchema>;
+
+export const recoveryReceiptOutcomeSchema = z.enum(['completed', 'failed', 'cancelled']);
+export type RecoveryReceiptOutcome = z.infer<typeof recoveryReceiptOutcomeSchema>;
+
+export const recoveryReceiptSchema = z
+  .strictObject({
+    id: z.string().min(1),
+    runId: z.string().min(1),
+    workflowKind: recoveryWorkflowKindSchema,
+    previousOwnerId: z.string().min(1).nullable(),
+    previousFencingToken: z.number().int().positive().nullable(),
+    previousLeaseExpiresAt: z.string().datetime().nullable(),
+    newOwnerId: z.string().min(1),
+    newFencingToken: z.number().int().positive(),
+    resumedFromCheckpointId: z.string().min(1).nullable(),
+    completedStepsSkipped: z.array(z.string().min(1)),
+    stepsExecutedAfterResume: z.array(z.string().min(1)),
+    resumedAt: z.string().datetime(),
+    completedAt: z.string().datetime().nullable(),
+    outcome: recoveryReceiptOutcomeSchema.nullable(),
+  })
+  .superRefine((receipt, context) => {
+    const priorLeaseFields = [
+      receipt.previousOwnerId,
+      receipt.previousFencingToken,
+      receipt.previousLeaseExpiresAt,
+    ];
+    if (priorLeaseFields.some((field) => field === null) && priorLeaseFields.some(Boolean)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Previous lease fields must be populated together.',
+        path: ['previousFencingToken'],
+      });
+    }
+    if (
+      receipt.previousFencingToken !== null &&
+      receipt.newFencingToken !== receipt.previousFencingToken + 1
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'A replacement lease must increment its fencing token by one.',
+        path: ['newFencingToken'],
+      });
+    }
+    if ((receipt.completedAt === null) !== (receipt.outcome === null)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Receipt completion time and outcome must be set together.',
+        path: ['outcome'],
+      });
+    }
+  });
+export type RecoveryReceipt = z.infer<typeof recoveryReceiptSchema>;
+
 // 4. AgentIdentity
 export const agentIdentitySchema = baseRecordSchema.extend({
   name: z.string().min(1),

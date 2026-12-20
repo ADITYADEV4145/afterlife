@@ -25,6 +25,7 @@ import {
 import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import { buildRepairEvidencePackage } from '@afterlife/repair';
 import { afterEach, describe, expect, it } from 'vitest';
+import { assertRecoveryReceipt } from './recovery-receipt-assertions.js';
 
 const root = resolve('.');
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
@@ -418,6 +419,7 @@ describe('repair worker recovery', () => {
     expect(worker.signalCode).toBe('SIGKILL');
 
     const beforeResume = new AfterlifeStore(dbPath);
+    const checkpointBeforeResume = beforeResume.getLatestCheckpoint(repairRunId);
     const completedStep = beforeResume.getRepairWorkflowStep(evidence.task.taskId, blockedStep);
     beforeResume.close();
     expect(completedStep).toMatchObject({ status: 'completed' });
@@ -472,6 +474,10 @@ describe('repair worker recovery', () => {
       expect(recoveredStore.getRepairWorkflow(evidence.task.taskId)?.status, diagnostics).toBe(
         candidateVerification ? 'rejected' : 'ready_for_review'
       );
+      const receipt = assertRecoveryReceipt(recoveredStore, repairRunId, [blockedStep]);
+      expect(receipt.workflowKind).toBe('repair');
+      expect(receipt.resumedFromCheckpointId).toBe(checkpointBeforeResume?.id);
+      expect(receipt.stepsExecutedAfterResume.length).toBeGreaterThan(0);
     } finally {
       recoveredStore.close();
     }

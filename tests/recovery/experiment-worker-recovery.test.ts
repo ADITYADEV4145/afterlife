@@ -12,6 +12,7 @@ import {
   createCheckoutExperimentPlan,
 } from '@afterlife/experiments';
 import { afterEach, describe, expect, it } from 'vitest';
+import { assertRecoveryReceipt } from './recovery-receipt-assertions.js';
 
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const directories: string[] = [];
@@ -213,6 +214,7 @@ describe('checkout experiment worker recovery', () => {
     expect(worker.signalCode).toBe('SIGKILL');
 
     const beforeResume = new AfterlifeStore(dbPath);
+    const checkpointBeforeResume = beforeResume.getLatestCheckpoint(runId);
     const completedBefore = beforeResume
       .listExperimentCases(runId)
       .filter((entry) => entry.status === 'completed')
@@ -288,6 +290,14 @@ describe('checkout experiment worker recovery', () => {
           .map((attempt) => attempt.status)
       ).toEqual(['interrupted', 'completed']);
       expect(recoveredStore.listActiveExperimentOwnedProcesses(runId)).toHaveLength(0);
+      const receipt = assertRecoveryReceipt(
+        recoveredStore,
+        runId,
+        completedBefore.map((completed) => completed.experimentId)
+      );
+      expect(receipt.workflowKind).toBe('experiment_campaign');
+      expect(receipt.resumedFromCheckpointId).toBe(checkpointBeforeResume?.id);
+      expect(receipt.stepsExecutedAfterResume).toContain(interruptedCase.experimentId);
     } finally {
       recoveredStore.close();
     }
