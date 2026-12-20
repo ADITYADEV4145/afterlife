@@ -6,39 +6,16 @@ import { AfterlifeStore, RunArtifactStore } from '@afterlife/storage';
 import type { RepairTask } from './contracts.js';
 import { describe, expect, it, vi } from 'vitest';
 import { repairArtifactsAreAvailable, repairCandidateOriginIsIdentified } from './verification.js';
+import { seedRepairTestFixture } from './test-fixtures.js';
 
 describe('repair origin and artifact gates', () => {
   it('requires a fixture patch digest and verifies referenced artifact bytes', () => {
     const directory = mkdtempSync(join(tmpdir(), 'afterlife-repair-evidence-gates-'));
     const store = new AfterlifeStore(':memory:');
-    const projectId = randomUUID();
-    const runId = randomUUID();
-    const now = new Date().toISOString();
     try {
-      store.saveProject({
-        id: projectId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        name: 'Evidence gate fixture',
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        evidenceReferences: [],
-      });
-      store.saveRun({
-        id: runId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        projectId,
-        status: 'created',
-        executionMode: 'fixture_test',
-        sequenceNumber: 0,
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        attemptNumber: 1,
-        evidenceReferences: [],
-        metadata: {},
+      const { runId } = seedRepairTestFixture(store, {
+        projectName: 'Evidence gate fixture',
+        createWorkflow: false,
       });
       const artifactStore = new RunArtifactStore(store, join(directory, 'artifacts'));
       const bytes = Buffer.from('recorded repair patch');
@@ -120,8 +97,11 @@ describe('repair origin and artifact gates', () => {
 
   it('requires a completed Tirion operation with session evidence for live origin', () => {
     const store = new AfterlifeStore(':memory:');
-    const runId = randomUUID();
-    const projectId = randomUUID();
+    const { runId } = seedRepairTestFixture(store, {
+      projectName: 'Live origin fixture',
+      executionMode: 'live',
+      createWorkflow: false,
+    });
     const candidateId = 'live-candidate';
     const task = {} as unknown as RepairTask;
     const input = {
@@ -135,32 +115,6 @@ describe('repair origin and artifact gates', () => {
       artifactStore: {} as RunArtifactStore,
     };
     try {
-      const now = new Date().toISOString();
-      store.saveProject({
-        id: projectId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        name: 'Live origin fixture',
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        evidenceReferences: [],
-      });
-      store.saveRun({
-        id: runId,
-        schemaVersion: 1,
-        createdAt: now,
-        correlationId: runId,
-        projectId,
-        status: 'created',
-        executionMode: 'live',
-        sequenceNumber: 0,
-        sourceRevision: 'a'.repeat(40),
-        configurationHash: 'b'.repeat(64),
-        attemptNumber: 1,
-        evidenceReferences: [],
-        metadata: {},
-      });
       expect(repairCandidateOriginIsIdentified(input)).toBe(false);
       store.saveExternalOperation({
         id: randomUUID(),

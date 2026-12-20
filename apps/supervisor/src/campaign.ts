@@ -794,6 +794,44 @@ function recoveryAttemptsForRun(store: AfterlifeStore, campaignId: string, runId
   );
 }
 
+function scheduleRecoveryRetry(
+  store: AfterlifeStore,
+  owner: CampaignOwner,
+  active: ActiveWorker,
+  worker: CampaignWorkerRecord,
+  run: Run,
+  recoveryAttempt: number
+): ActiveWorker {
+  const interruption = buildInterruption(
+    owner,
+    worker,
+    run,
+    'recovery_retry',
+    { recoveryAttempt },
+    store
+  );
+  store.createCampaignInterruption({
+    campaignId: owner.campaign.id,
+    ownerId: owner.ownerId,
+    fencingToken: owner.fencingToken,
+    interruption,
+  });
+  const lease = store.getWorkerLease(active.runId);
+  return updateActive(active, {
+    worker,
+    phase: 'awaiting_lease',
+    child: null,
+    adopted: false,
+    closeResult: null,
+    interruption,
+    previousFencingToken: lease?.fencingToken ?? null,
+    restartAt: null,
+    recoveryDeadline: null,
+    leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
+    signalAccepted: false,
+  });
+}
+
 function recoveryReceiptFor(store: AfterlifeStore, runId: string, previousFencingToken: number) {
   return store
     .listRecoveryReceipts(runId)
@@ -1511,36 +1549,11 @@ async function runCampaignLoop(
           !isTerminalRun(run) &&
           attempts < config.maxRecoveryAttempts
         ) {
-          const retryInterruption = buildInterruption(
-            owner,
-            finishedWorker,
-            run,
-            'recovery_retry',
-            { recoveryAttempt: attempts + 1 },
-            store
-          );
-          store.createCampaignInterruption({
-            campaignId: owner.campaign.id,
-            ownerId: owner.ownerId,
-            fencingToken: owner.fencingToken,
-            interruption: retryInterruption,
-          });
-          const lease = store.getWorkerLease(active.runId);
+          active = scheduleRecoveryRetry(store, owner, active, finishedWorker, run, attempts + 1);
           active = updateActive(active, {
-            worker: finishedWorker,
-            phase: 'awaiting_lease',
-            child: null,
-            adopted: false,
-            closeResult: null,
-            interruption: retryInterruption,
-            previousFencingToken: lease?.fencingToken ?? null,
-            restartAt: null,
-            recoveryDeadline: null,
-            leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
             terminationKind: null,
             terminationDeadline: null,
             terminationInterruption: null,
-            signalAccepted: false,
           });
         } else {
           active = null;
@@ -1703,34 +1716,7 @@ async function runCampaignLoop(
             });
           }
         } else if (run !== null && !isTerminalRun(run) && attempts < config.maxRecoveryAttempts) {
-          const retryInterruption = buildInterruption(
-            owner,
-            finishedWorker,
-            run,
-            'recovery_retry',
-            { recoveryAttempt: attempts + 1 },
-            store
-          );
-          store.createCampaignInterruption({
-            campaignId: owner.campaign.id,
-            ownerId: owner.ownerId,
-            fencingToken: owner.fencingToken,
-            interruption: retryInterruption,
-          });
-          const lease = store.getWorkerLease(active.runId);
-          active = updateActive(active, {
-            worker: finishedWorker,
-            phase: 'awaiting_lease',
-            child: null,
-            adopted: false,
-            closeResult: null,
-            interruption: retryInterruption,
-            previousFencingToken: lease?.fencingToken ?? null,
-            restartAt: null,
-            recoveryDeadline: null,
-            leaseExpiresAt: lease === null ? Date.now() : Date.parse(lease.expiresAt),
-            signalAccepted: false,
-          });
+          active = scheduleRecoveryRetry(store, owner, active, finishedWorker, run, attempts + 1);
         } else {
           active = null;
         }

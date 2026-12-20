@@ -8,6 +8,7 @@ import {
   type PhoenixEvidenceErrorCode,
   type RepairEvidencePackage,
 } from '@afterlife/repair';
+import { seedRepairTestFixture } from '@afterlife/repair/test-fixtures';
 import { describe, expect, it } from 'vitest';
 import {
   buildPhoenixPromptView,
@@ -126,43 +127,9 @@ function expectPhoenixErrorCode(
 
 function makeStore() {
   const store = new AfterlifeStore(':memory:');
-  const runId = randomUUID();
-  const projectId = randomUUID();
-  const taskId = randomUUID();
-  const now = new Date().toISOString();
-  store.saveProject({
-    id: projectId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    name: 'PHOENIX failure-reason test',
-    sourceRevision: 'a'.repeat(40),
-    configurationHash: 'b'.repeat(64),
-    evidenceReferences: [],
-  });
-  store.saveRun({
-    id: runId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    projectId,
-    status: 'created',
-    executionMode: 'fixture_test',
-    sequenceNumber: 0,
-    sourceRevision: 'a'.repeat(40),
-    configurationHash: 'b'.repeat(64),
-    attemptNumber: 1,
-    evidenceReferences: [],
+  const { taskId } = seedRepairTestFixture(store, {
+    projectName: 'PHOENIX failure-reason test',
     metadata: { workflowType: 'repair' },
-  });
-  store.createRepairWorkflow({
-    taskId,
-    runId,
-    failureFingerprint: 'c'.repeat(64),
-    status: 'planned',
-    payload: {},
-    createdAt: now,
-    updatedAt: now,
   });
   return { store, taskId };
 }

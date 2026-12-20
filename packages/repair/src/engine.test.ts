@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +15,7 @@ import {
 import { REPAIR_FORBIDDEN_FILES } from './evidence.js';
 import { LOKI_PROTECTED_VERIFICATION_FILES } from './loki.js';
 import { candidateDiffAuditSchema } from './workspace.js';
+import { seedRepairTestFixture } from './test-fixtures.js';
 
 const validSha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 const directories: string[] = [];
@@ -25,43 +25,11 @@ function makeStore() {
   const directory = mkdtempSync(join(tmpdir(), 'afterlife-repair-step-'));
   directories.push(directory);
   const store = new AfterlifeStore(join(directory, 'afterlife.sqlite'));
-  const runId = randomUUID();
-  const projectId = randomUUID();
-  const taskId = randomUUID();
-  const now = new Date().toISOString();
-  store.saveProject({
-    id: projectId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    name: 'Repair durable step test',
-    sourceRevision: 'a'.repeat(40),
+  const { taskId } = seedRepairTestFixture(store, {
+    projectName: 'Repair durable step test',
     configurationHash: validSha,
-    evidenceReferences: [],
-  });
-  store.saveRun({
-    id: runId,
-    schemaVersion: 1,
-    createdAt: now,
-    correlationId: runId,
-    projectId,
-    status: 'created',
-    executionMode: 'fixture_test',
-    sequenceNumber: 0,
-    sourceRevision: 'a'.repeat(40),
-    configurationHash: validSha,
-    attemptNumber: 1,
-    evidenceReferences: [],
-    metadata: { workflowType: 'repair' },
-  });
-  store.createRepairWorkflow({
-    taskId,
-    runId,
     failureFingerprint: 'b'.repeat(64),
-    status: 'planned',
-    payload: {},
-    createdAt: now,
-    updatedAt: now,
+    metadata: { workflowType: 'repair' },
   });
   return { store, taskId };
 }
