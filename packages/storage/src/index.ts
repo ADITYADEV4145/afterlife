@@ -325,6 +325,8 @@ export const campaignWorkerRecordSchema = z.strictObject({
   campaignId: z.string().min(1),
   runId: z.string().min(1),
   role: supervisedCampaignRoleSchema,
+  expectedRunMode: z.enum(['live', 'fixture_test', 'recorded_replay']),
+  scheduleEvidence: z.record(z.string(), z.unknown()),
   phase: campaignWorkerPhaseSchema,
   pid: z.number().int().positive(),
   processStartTicks: z.string().regex(/^\d+$/),
@@ -452,6 +454,7 @@ export class AfterlifeStore {
   }
 
   private initDatabase(dbPath: string): void {
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA synchronous = FULL;');
     if (dbPath === ':memory:') {
@@ -1181,7 +1184,7 @@ export class AfterlifeStore {
             execution_mode TEXT NOT NULL CHECK(execution_mode IN (
               'live', 'fixture_test', 'recorded_replay'
             )),
-            config_json TEXT NOT NULL CHECK(length(config_json) > 1),
+            config_json TEXT NOT NULL CHECK(json_valid(config_json)),
             config_digest TEXT NOT NULL CHECK(length(config_digest) = 64),
             supervisor_owner_id TEXT NOT NULL CHECK(length(supervisor_owner_id) > 0),
             supervisor_fencing_token INTEGER NOT NULL CHECK(supervisor_fencing_token > 0),
@@ -1199,6 +1202,10 @@ export class AfterlifeStore {
             role TEXT NOT NULL CHECK(role IN (
               'agent_review', 'experiment_campaign', 'repair'
             )),
+            expected_run_mode TEXT NOT NULL CHECK(expected_run_mode IN (
+              'live', 'fixture_test', 'recorded_replay'
+            )),
+            schedule_evidence_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(schedule_evidence_json)),
             phase TEXT NOT NULL CHECK(phase IN ('start', 'resume')),
             pid INTEGER NOT NULL CHECK(pid > 0),
             process_start_ticks TEXT NOT NULL CHECK(length(process_start_ticks) > 0),
@@ -1223,7 +1230,7 @@ export class AfterlifeStore {
             last_confirmed_checkpoint_seq INTEGER CHECK(
               last_confirmed_checkpoint_seq IS NULL OR last_confirmed_checkpoint_seq >= 0
             ),
-            completed_before_json TEXT NOT NULL CHECK(length(completed_before_json) > 1),
+            completed_before_json TEXT NOT NULL CHECK(json_valid(completed_before_json)),
             terminated_at TEXT NOT NULL CHECK(length(terminated_at) > 0),
             restart_at TEXT CHECK(restart_at IS NULL OR length(restart_at) > 0),
             recovery_confirmed_at TEXT CHECK(
@@ -1231,19 +1238,19 @@ export class AfterlifeStore {
             ),
             recovery_ms INTEGER CHECK(recovery_ms IS NULL OR recovery_ms >= 0),
             repeated_completed_json TEXT CHECK(
-              repeated_completed_json IS NULL OR length(repeated_completed_json) > 1
+              repeated_completed_json IS NULL OR json_valid(repeated_completed_json)
             ),
             resumed_unfinished_json TEXT CHECK(
-              resumed_unfinished_json IS NULL OR length(resumed_unfinished_json) > 1
+              resumed_unfinished_json IS NULL OR json_valid(resumed_unfinished_json)
             ),
-            lost_work_json TEXT CHECK(lost_work_json IS NULL OR length(lost_work_json) > 1),
+            lost_work_json TEXT CHECK(lost_work_json IS NULL OR json_valid(lost_work_json)),
             outcome TEXT NOT NULL CHECK(outcome IN (
               'pending', 'recovered', 'failed', 'timed_out', 'abandoned'
             )),
             recovery_receipt_id TEXT CHECK(
               recovery_receipt_id IS NULL OR length(recovery_receipt_id) > 0
             ),
-            evidence_json TEXT NOT NULL CHECK(length(evidence_json) > 1),
+            evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
             FOREIGN KEY (campaign_id) REFERENCES supervised_campaigns(id) ON DELETE CASCADE,
             FOREIGN KEY (worker_id) REFERENCES campaign_workers(id) ON DELETE CASCADE,
             FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE,
@@ -1262,7 +1269,7 @@ export class AfterlifeStore {
             requested_by TEXT NOT NULL CHECK(length(requested_by) > 0),
             status TEXT NOT NULL CHECK(status IN ('pending', 'applied', 'rejected')),
             applied_at TEXT CHECK(applied_at IS NULL OR length(applied_at) > 0),
-            result_json TEXT CHECK(result_json IS NULL OR length(result_json) > 1),
+            result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
             FOREIGN KEY (campaign_id) REFERENCES supervised_campaigns(id) ON DELETE CASCADE
           );
           CREATE INDEX idx_campaign_commands_pending
@@ -2707,6 +2714,21 @@ export class AfterlifeStore {
     });
   }
 
+  public getWorkerLease(runId: string): WorkerLease | null {
+    const row = this.db
+      .prepare(
+        `SELECT run_id AS runId, owner_id AS ownerId, fencing_token AS fencingToken,
+                expires_at AS expiresAt, updated_at AS updatedAt
+         FROM worker_leases WHERE run_id = ?`
+      )
+      .get(runId) as WorkerLease | undefined;
+    if (row === undefined) return null;
+    return {
+      ...row,
+      fencingToken: Number(row.fencingToken),
+    };
+  }
+
   public renewWorkerLease(token: WorkerLeaseToken): WorkerLease {
     this.validateLeaseOptions(token);
     return this.transaction(() => {
@@ -3166,27 +3188,24 @@ export class AfterlifeStore {
     }
     assertPersistable(worker);
     return this.transaction(() => {
-      const campaign = this.assertSupervisedCampaignFence(
-        input.campaignId,
-        input.ownerId,
-        input.fencingToken
-      );
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
       const run = this.getRun(worker.runId);
-      if (run === null || run.executionMode !== campaign.executionMode) {
-        throw new Error('Campaign worker run is missing or has a different execution mode.');
-      }
+      if (run === null) throw new Error('Campaign worker run is missing.');
       this.db
         .prepare(
           `INSERT INTO campaign_workers (
-            id, campaign_id, run_id, role, phase, pid, process_start_ticks, started_at,
+            id, campaign_id, run_id, role, expected_run_mode, schedule_evidence_json,
+            phase, pid, process_start_ticks, started_at,
             ended_at, exit_code, exit_signal, terminated_by_supervisor
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           worker.id,
           worker.campaignId,
           worker.runId,
           worker.role,
+          worker.expectedRunMode,
+          JSON.stringify(worker.scheduleEvidence),
           worker.phase,
           worker.pid,
           worker.processStartTicks,
@@ -3197,6 +3216,37 @@ export class AfterlifeStore {
           worker.terminatedBySupervisor ? 1 : 0
         );
       return worker;
+    });
+  }
+
+  public updateCampaignWorkerScheduleEvidence(input: {
+    readonly campaignId: string;
+    readonly ownerId: string;
+    readonly fencingToken: number;
+    readonly workerId: string;
+    readonly scheduleEvidence: Record<string, unknown>;
+  }): CampaignWorkerRecord {
+    return this.transaction(() => {
+      this.assertSupervisedCampaignFence(input.campaignId, input.ownerId, input.fencingToken);
+      const worker = this.findCampaignWorker(input.workerId);
+      if (worker === null || worker.campaignId !== input.campaignId) {
+        throw new Error('Campaign worker was not found.');
+      }
+      const updated = campaignWorkerRecordSchema.parse({
+        ...worker,
+        scheduleEvidence: input.scheduleEvidence,
+      });
+      assertPersistable(updated);
+      const result = this.db
+        .prepare(
+          `UPDATE campaign_workers SET schedule_evidence_json = ?
+           WHERE id = ? AND campaign_id = ?`
+        )
+        .run(JSON.stringify(updated.scheduleEvidence), updated.id, updated.campaignId);
+      if (Number(result.changes) !== 1) {
+        throw new Error('Campaign worker schedule evidence was fenced.');
+      }
+      return updated;
     });
   }
 
@@ -3501,7 +3551,9 @@ export class AfterlifeStore {
   private findCampaignWorker(id: string): CampaignWorkerRecord | null {
     const row = this.db
       .prepare(
-        `SELECT id, campaign_id AS campaignId, run_id AS runId, role, phase, pid,
+        `SELECT id, campaign_id AS campaignId, run_id AS runId, role,
+                expected_run_mode AS expectedRunMode,
+                schedule_evidence_json AS scheduleEvidenceJson, phase, pid,
                 process_start_ticks AS processStartTicks, started_at AS startedAt,
                 ended_at AS endedAt, exit_code AS exitCode, exit_signal AS exitSignal,
                 terminated_by_supervisor AS terminatedBySupervisor
@@ -3513,6 +3565,8 @@ export class AfterlifeStore {
           campaignId: string;
           runId: string;
           role: SupervisedCampaignRole;
+          expectedRunMode: 'live' | 'fixture_test' | 'recorded_replay';
+          scheduleEvidenceJson: string;
           phase: CampaignWorkerPhase;
           pid: number;
           processStartTicks: string;
@@ -3523,20 +3577,23 @@ export class AfterlifeStore {
           terminatedBySupervisor: number;
         }
       | undefined;
-    return row === undefined
-      ? null
-      : campaignWorkerRecordSchema.parse({
-          ...row,
-          pid: Number(row.pid),
-          exitCode: row.exitCode === null ? null : Number(row.exitCode),
-          terminatedBySupervisor: row.terminatedBySupervisor === 1,
-        });
+    if (row === undefined) return null;
+    const { scheduleEvidenceJson, ...worker } = row;
+    return campaignWorkerRecordSchema.parse({
+      ...worker,
+      scheduleEvidence: JSON.parse(scheduleEvidenceJson) as Record<string, unknown>,
+      pid: Number(row.pid),
+      exitCode: row.exitCode === null ? null : Number(row.exitCode),
+      terminatedBySupervisor: row.terminatedBySupervisor === 1,
+    });
   }
 
   private listCampaignWorkers(campaignId: string): CampaignWorkerRecord[] {
     const rows = this.db
       .prepare(
-        `SELECT id, campaign_id AS campaignId, run_id AS runId, role, phase, pid,
+        `SELECT id, campaign_id AS campaignId, run_id AS runId, role,
+                expected_run_mode AS expectedRunMode,
+                schedule_evidence_json AS scheduleEvidenceJson, phase, pid,
                 process_start_ticks AS processStartTicks, started_at AS startedAt,
                 ended_at AS endedAt, exit_code AS exitCode, exit_signal AS exitSignal,
                 terminated_by_supervisor AS terminatedBySupervisor
@@ -3547,6 +3604,8 @@ export class AfterlifeStore {
       campaignId: string;
       runId: string;
       role: SupervisedCampaignRole;
+      expectedRunMode: 'live' | 'fixture_test' | 'recorded_replay';
+      scheduleEvidenceJson: string;
       phase: CampaignWorkerPhase;
       pid: number;
       processStartTicks: string;
@@ -3556,14 +3615,16 @@ export class AfterlifeStore {
       exitSignal: string | null;
       terminatedBySupervisor: number;
     }[];
-    return rows.map((row) =>
-      campaignWorkerRecordSchema.parse({
-        ...row,
+    return rows.map((row) => {
+      const { scheduleEvidenceJson, ...worker } = row;
+      return campaignWorkerRecordSchema.parse({
+        ...worker,
+        scheduleEvidence: JSON.parse(scheduleEvidenceJson) as Record<string, unknown>,
         pid: Number(row.pid),
         exitCode: row.exitCode === null ? null : Number(row.exitCode),
         terminatedBySupervisor: row.terminatedBySupervisor === 1,
-      })
-    );
+      });
+    });
   }
 
   private findCampaignInterruption(id: string): CampaignInterruptionRecord | null {

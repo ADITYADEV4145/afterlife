@@ -190,6 +190,8 @@ describe('AfterlifeStore & Migration Core', () => {
       campaignId,
       runId,
       role: 'experiment_campaign' as const,
+      expectedRunMode: 'fixture_test' as const,
+      scheduleEvidence: {},
       phase: 'start' as const,
       pid: 12345,
       processStartTicks: '123456789',
@@ -205,6 +207,21 @@ describe('AfterlifeStore & Migration Core', () => {
       fencingToken: 1,
       worker,
     });
+    const scheduledWorker = store.updateCampaignWorkerScheduleEvidence({
+      campaignId,
+      ownerId: 'supervisor-one',
+      fencingToken: 1,
+      workerId: worker.id,
+      scheduleEvidence: {
+        seed: 7,
+        decisionIndex: 0,
+        interrupt: true,
+        randomValue: 0.1,
+        delayMs: 50,
+      },
+    });
+    expect(scheduledWorker.scheduleEvidence).toMatchObject({ seed: 7, interrupt: true });
+    expect(store.listCampaignEvidence(campaignId)?.workers[0]).toEqual(scheduledWorker);
 
     const interruptionId = randomUUID();
     store.createCampaignInterruption({
