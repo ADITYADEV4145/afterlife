@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { trustedChildPath, type RecoveryWorkflowKind, type Run } from '@afterlife/domain';
+import { parseTirionMaxModelRequests } from '@afterlife/integrations';
 import {
   AfterlifeStore,
   type CampaignCommandRecord,
@@ -133,9 +134,10 @@ export function listSignalableCampaignWorkers(
   });
 }
 
-function makeChildEnvironment(
+export function makeChildEnvironment(
   options: CampaignRuntimeOptions,
-  mode: CampaignConfig['mode']
+  mode: CampaignConfig['mode'],
+  tirionMaxModelRequests?: number
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { PATH: trustedChildPath() };
   for (const name of ['HOME', 'LANG'] as const) {
@@ -146,6 +148,9 @@ function makeChildEnvironment(
   }
   env.AFTERLIFE_DB_PATH = options.dbPath;
   env.AFTERLIFE_ARTIFACTS_DIR = options.artifactsRoot;
+  if (tirionMaxModelRequests !== undefined) {
+    env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS = String(tirionMaxModelRequests);
+  }
   if (mode === 'live' && process.env.GOOGLE_API_KEY !== undefined) {
     env.GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
   }
@@ -593,7 +598,8 @@ function spawnWorkerProcess(
   role: SupervisedCampaignRole,
   runId: string,
   phase: 'start' | 'resume',
-  sourceRunId: string | null
+  sourceRunId: string | null,
+  tirionMaxModelRequests?: number
 ): {
   readonly child: ChildProcess;
   readonly readCloseResult: () => ProcessCloseResult | null;
@@ -614,7 +620,7 @@ function spawnWorkerProcess(
     ],
     {
       cwd: options.repoRoot,
-      env: makeChildEnvironment(options, owner.config.mode),
+      env: makeChildEnvironment(options, owner.config.mode, tirionMaxModelRequests),
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     }
@@ -645,7 +651,17 @@ async function registerSpawnedWorker(input: {
   readonly random: () => number;
   readonly decisionIndex: number;
   readonly interruptionAllowed: boolean;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
+  const expectedRunMode = expectedRunModeForRole(input.role, input.owner.config.mode);
+  const tirionMaxModelRequests =
+    expectedRunMode === 'live'
+      ? tirionMaxModelRequestsForWorker(
+          process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
+          input.owner.config.maxModelRequests,
+          modelRequestsUsed(input.options.store, input.owner.campaign.id)
+        )
+      : undefined;
+  if (expectedRunMode === 'live' && tirionMaxModelRequests === null) return null;
   const startedAt = new Date().toISOString();
   const spawned = spawnWorkerProcess(
     input.options,
@@ -653,7 +669,8 @@ async function registerSpawnedWorker(input: {
     input.role,
     input.runId,
     input.phase,
-    input.sourceRunId
+    input.sourceRunId,
+    tirionMaxModelRequests ?? undefined
   );
   const pid = spawned.child.pid;
   if (pid === undefined) throw new Error('Supervisor child process did not receive a PID.');
@@ -967,7 +984,23 @@ function startAllowed(
 ): boolean {
   const expectedRunMode = expectedRunModeForRole(role, owner.config.mode);
   if (expectedRunMode !== 'live') return true;
-  return modelRequestsUsed(store, owner.campaign.id) < owner.config.maxModelRequests;
+  return (
+    tirionMaxModelRequestsForWorker(
+      process.env.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS,
+      owner.config.maxModelRequests,
+      modelRequestsUsed(store, owner.campaign.id)
+    ) !== null
+  );
+}
+
+export function tirionMaxModelRequestsForWorker(
+  configuredValue: string | undefined,
+  maxModelRequests: number,
+  modelRequestsUsed: number
+): number | null {
+  const remaining = maxModelRequests - modelRequestsUsed;
+  if (!Number.isSafeInteger(remaining) || remaining <= 0) return null;
+  return Math.min(parseTirionMaxModelRequests(configuredValue), remaining);
 }
 
 async function launchInitialWorker(input: {
@@ -977,7 +1010,7 @@ async function launchInitialWorker(input: {
   readonly random: () => number;
   readonly decisionIndex: number;
   readonly allowed: boolean;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
   const runId = randomUUID();
   const sourceRunId =
     input.role === 'repair'
@@ -1002,7 +1035,7 @@ async function launchResumeWorker(input: {
   readonly previous: ActiveWorker;
   readonly previousFencingToken: number | null;
   readonly interruption: CampaignInterruptionRecord;
-}): Promise<ActiveWorker> {
+}): Promise<ActiveWorker | null> {
   const restartAt = new Date().toISOString();
   const resumed = await registerSpawnedWorker({
     options: input.options,
@@ -1015,6 +1048,7 @@ async function launchResumeWorker(input: {
     decisionIndex: 0,
     interruptionAllowed: false,
   });
+  if (resumed === null) return null;
   return updateActive(resumed, {
     interruption: input.interruption,
     previousFencingToken: input.previousFencingToken,
@@ -1118,9 +1152,7 @@ export async function reconcileOnResume(
     ) ?? null;
   if (alive && !isTerminalRun(run)) {
     const previousFencingToken =
-      pendingInterruption === null
-        ? null
-        : priorFencingTokenFrom(pendingInterruption.evidence);
+      pendingInterruption === null ? null : priorFencingTokenFrom(pendingInterruption.evidence);
     const signalAccepted =
       pendingInterruption?.workerId === activeWorker.id
         ? signalRegisteredWorker(options.store, owner, activeWorker.id, 'SIGKILL')
@@ -1785,7 +1817,18 @@ async function runCampaignLoop(
           previousFencingToken: active.previousFencingToken,
           interruption: active.interruption,
         });
-        active = resumed;
+        if (resumed === null) {
+          if (active.interruption.outcome === 'pending') {
+            completeInterruption(store, owner, active.interruption, {
+              restartAt: null,
+              outcome: 'abandoned',
+              evidence: { recoveryNotStarted: true, modelRequestBudgetExhausted: true },
+            });
+          }
+          active = null;
+        } else {
+          active = resumed;
+        }
       }
     }
 
@@ -1802,7 +1845,7 @@ async function runCampaignLoop(
         const canInterrupt =
           interruptionCount < config.maxInterruptions &&
           now - lastInterruptionAt >= config.minInterruptionIntervalMs;
-        active = await launchInitialWorker({
+        const started = await launchInitialWorker({
           options,
           owner,
           role: selected.role,
@@ -1810,8 +1853,11 @@ async function runCampaignLoop(
           decisionIndex,
           allowed: canInterrupt,
         });
-        decisionIndex += 1;
-        nextStartAt = Date.now() + config.cycleIntervalMs;
+        if (started !== null) {
+          active = started;
+          decisionIndex += 1;
+          nextStartAt = Date.now() + config.cycleIntervalMs;
+        }
       } else {
         await delay(50);
       }

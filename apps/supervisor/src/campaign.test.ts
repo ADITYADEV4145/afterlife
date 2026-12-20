@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { parseTirionMaxModelRequests } from '@afterlife/integrations';
 import {
   AfterlifeStore,
   type CampaignInterruptionRecord,
@@ -8,10 +9,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyKillAllAgentsCommand,
   listSignalableCampaignWorkers,
+  makeChildEnvironment,
   modelRequestsUsed,
   reconcileOnResume,
   recordSupervisorLeaseRevocation,
   resumeSupervisedCampaign,
+  tirionMaxModelRequestsForWorker,
 } from './campaign.js';
 import { campaignConfigSchema } from './config.js';
 import { readProcessStartTicks } from './process.js';
@@ -787,5 +790,32 @@ describe('campaign model request budgeting', () => {
     addTirionOperation(runId, configurationHash, 'tirion:unreported-count', {});
 
     expect(modelRequestsUsed(store!, campaignId)).toBe(1);
+  });
+
+  it('sets the live worker environment to the remaining valid Tirion budget', () => {
+    const { campaignId, runId, configurationHash } = setupLiveCampaign();
+    addTirionOperation(runId, configurationHash, 'tirion:prior-work', { model_steps: 2 });
+    const tirionMaxModelRequests = tirionMaxModelRequestsForWorker(
+      '8',
+      3,
+      modelRequestsUsed(store!, campaignId)
+    );
+    const environment = makeChildEnvironment(
+      {
+        store: store!,
+        repoRoot: '/repo',
+        workspaceRoot: '/workspace',
+        dbPath: ':memory:',
+        artifactsRoot: '/artifacts',
+      },
+      'live',
+      tirionMaxModelRequests ?? undefined
+    );
+
+    expect(environment.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS).toBe('1');
+    expect(parseTirionMaxModelRequests(environment.AFTERLIFE_TIRION_MAX_MODEL_REQUESTS)).toBe(1);
+    expect(tirionMaxModelRequestsForWorker(undefined, 12, 0)).toBe(8);
+    expect(tirionMaxModelRequestsForWorker('2', 12, 0)).toBe(2);
+    expect(tirionMaxModelRequestsForWorker('32', 3, 3)).toBeNull();
   });
 });
